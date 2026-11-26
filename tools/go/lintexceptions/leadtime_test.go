@@ -2,11 +2,36 @@ package lintexceptions
 
 import (
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+// TestExpiredUsesUTCDay checks local times on opposite sides of UTC midnight.
+func TestExpiredUsesUTCDay(t *testing.T) {
+	t.Parallel()
+	cases := [...]struct {
+		name   string
+		expiry string
+		today  time.Time
+		want   bool
+	}{
+		{"west of UTC", "2026-11-23", time.Date(2026, 11, 23, 23, 30, 0, 0, time.FixedZone("west", -2*3600)), true},
+		{"east of UTC", "2026-11-23", time.Date(2026, 11, 24, 0, 30, 0, 0, time.FixedZone("east", 2*3600)), false},
+	}
+	for i := 0; i < len(cases) && i < maxNodes; i++ {
+		c := cases[i]
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := Expired(c.expiry, c.today)
+			if err != nil || got != c.want {
+				t.Fatalf("Expired(%s, %s) = %v, %v; want %v", c.expiry, c.today, got, err, c.want)
+			}
+		})
+	}
+}
 
 // TestConfigEntries exercises dated rules, baselines, and invalid dates.
 func TestConfigEntries(t *testing.T) {
@@ -34,6 +59,22 @@ func TestConfigEntries(t *testing.T) {
 	bad := strings.Replace(rule, "expires 2026-10-29", "expires 2026-13-29", 1)
 	_, err = ConfigEntries(source, header+begin+bad+end, today)
 	requireErrorText(t, err, ".golangci.yml: line 9: expiry")
+}
+
+// TestConfigEntriesConsecutiveRules verifies each dated rule keeps its own fields.
+func TestConfigEntriesConsecutiveRules(t *testing.T) {
+	t.Parallel()
+	const source = ".golangci.yml"
+	const second = "      # category C, entered 2026-11-23, expires 2026-12-03, #141\n" +
+		"      - path: ^arr/b_test\\.go$\n        linters:\n          - funlen\n          - cyclop\n"
+	want := []Entry{
+		{Source: source, Line: 8, File: "arr/a_test.go", Rule: "gocognit", Expires: "2026-10-29"},
+		{Source: source, Line: 12, File: "arr/b_test.go", Rule: "funlen, cyclop", Expires: "2026-12-03"},
+	}
+	got, err := ConfigEntries(source, header+begin+rule+second+end, day(t, "2026-11-23"))
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("ConfigEntries = %v, %v; want %v", got, err, want)
+	}
 }
 
 // TestSourceReaders verifies fields and line numbers across the source formats.
@@ -84,6 +125,47 @@ func TestSourceReaders(t *testing.T) {
 	}
 }
 
+// TestOSVEntries verifies date aliases, table boundaries, and rule labels.
+func TestOSVEntries(t *testing.T) {
+	t.Parallel()
+	const source = "osv-scanner.toml"
+	cases := [...]struct {
+		name, data string
+		want       []Entry
+	}{
+		{
+			name: "consecutive ignores through EOF",
+			data: "[[IgnoredVulns]]\nid = 'GO-2026-1'\nignoreUntil = 2026-12-01\n" +
+				"[[IgnoredVulns]]\neffectiveUntil = 2026-12-02\nid = \"GO-2026-2\"",
+			want: []Entry{
+				{Source: source, Line: 3, Rule: "GO-2026-1", Expires: "2026-12-01"},
+				{Source: source, Line: 5, Rule: "GO-2026-2", Expires: "2026-12-02"},
+			},
+		},
+		{
+			name: "package override with name",
+			data: "[[PackageOverrides]]\nname = 'pkg#name\\part' # a literal name\neffectiveUntil = 2026-12-03\n",
+			want: []Entry{{Source: source, Line: 3, Rule: "pkg#name\\part", Expires: "2026-12-03"}},
+		},
+		{
+			name: "unnamed package override and unrelated tables",
+			data: "[[PackageOverrides]]\nignoreUntil = 2026-12-04\n[other]\neffectiveUntil = invalid\n" +
+				"[[IgnoredVulns]]\nid = \"GO-2026-3\"\n[[Other]]\nignoreUntil = invalid",
+			want: []Entry{{Source: source, Line: 2, Rule: "PackageOverrides", Expires: "2026-12-04"}},
+		},
+	}
+	for i := 0; i < len(cases) && i < maxNodes; i++ {
+		c := cases[i]
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := OSVEntries(source, []byte(c.data))
+			if err != nil || !slices.Equal(got, c.want) {
+				t.Fatalf("OSVEntries = %v, %v; want %v", got, err, c.want)
+			}
+		})
+	}
+}
+
 // TestSourceReadersRejectMalformedInput verifies errors retain the source location.
 func TestSourceReadersRejectMalformedInput(t *testing.T) {
 	t.Parallel()
@@ -95,6 +177,12 @@ func TestSourceReadersRejectMalformedInput(t *testing.T) {
 		{"YAML date", "expires: 2027-02-29", "expiry", YAMLEntries},
 		{"YAML non-scalar", "expires: [2027-01-16]", "scalar expires", YAMLEntries},
 		{"OSV date", "[[IgnoredVulns]]\nid = \"GO-1\"\nignoreUntil = yesterday", "expiry", OSVEntries},
+		{
+			"OSV duplicate dates", "[[IgnoredVulns]]\nignoreUntil = 2026-12-01\neffectiveUntil = 2026-12-02",
+			"fixture:3: duplicate OSV expiry", OSVEntries,
+		},
+		{"OSV unquoted ID", "[[IgnoredVulns]]\nid = GO-1\nignoreUntil = 2026-12-01", "fixture:2: parse OSV id", OSVEntries},
+		{"OSV invalid basic string", "[[PackageOverrides]]\nname = \"\\x\"", "fixture:2: parse OSV name", OSVEntries},
 		{"Semgrep absent", "# renamed filter\n", "missing exceptions assignment", SemgrepEntries},
 		{"Semgrep JSON", "exceptions='[}'\n", "decode exceptions JSON", SemgrepEntries},
 		{"Semgrep date", "exceptions='[{\"expires\":\"yesterday\"}]'\n", "expiry", SemgrepEntries},
@@ -238,6 +326,35 @@ func TestExpiringOrderAndMarkdown(t *testing.T) {
 	}
 	if empty := Markdown(nil, 3, today, LeadDays); !strings.Contains(empty, "None of the 3 dated exceptions expires within 14 days.") {
 		t.Errorf("empty Markdown = %q", empty)
+	}
+}
+
+// TestExpiringBreaksTiesByLine checks reverse-ordered entries in one YAML source.
+func TestExpiringBreaksTiesByLine(t *testing.T) {
+	t.Parallel()
+	today := day(t, "2026-11-23")
+	first := Entry{Source: "waivers.yml", Line: 4, Expires: "2026-12-07"}
+	second := Entry{Source: first.Source, Line: 8, Expires: first.Expires}
+	got, err := Expiring([]Entry{second, first}, today, LeadDays)
+	want := []Due{{Entry: first, DaysLeft: 14}, {Entry: second, DaysLeft: 14}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("Expiring = %v, %v; want %v", got, err, want)
+	}
+}
+
+// TestMarkdownEscapesBackslashBeforePipe verifies a field cannot add a table separator.
+func TestMarkdownEscapesBackslashBeforePipe(t *testing.T) {
+	t.Parallel()
+	entry := Entry{Source: "waivers.yml", Line: 4, File: "a.go", Rule: "a\\|b", Expires: "2026-12-07"}
+	report := Markdown([]Due{{Entry: entry, DaysLeft: 14}}, 1, day(t, "2026-11-23"), LeadDays)
+	lines := strings.Split(strings.TrimSpace(report), "\n")
+	row := lines[len(lines)-1]
+	if !strings.Contains(row, `| a\\\|b |`) {
+		t.Errorf("Markdown row did not escape the backslash and pipe: %q", row)
+	}
+	unescaped := regexp.MustCompile(`\\.`).ReplaceAllString(row, "")
+	if got := strings.Count(unescaped, "|"); got != 6 {
+		t.Errorf("Markdown row has %d unescaped separators, want 6: %q", got, row)
 	}
 }
 

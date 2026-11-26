@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	gitTimeout = 30 * time.Second
-	maxFiles   = 100000
+	gitTimeout  = 30 * time.Second
+	maxFiles    = 100000
+	maxGitError = 512
 )
 
 func main() {
@@ -59,6 +60,12 @@ func trackedFiles(ctx context.Context, root string) ([]string, error) {
 	cmd.Dir = root
 	body, err := cmd.Output()
 	if err != nil {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			stderr := strings.TrimSpace(string(exitErr.Stderr))
+			if stderr != "" {
+				return nil, fmt.Errorf("%s: git ls-files: %s: %w", root, stderr[:min(len(stderr), maxGitError)], err)
+			}
+		}
 		return nil, fmt.Errorf("%s: git ls-files: %w", root, err)
 	}
 	paths := strings.TrimSuffix(string(body), "\x00")

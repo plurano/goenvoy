@@ -6,11 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"go.yaml.in/yaml/v4"
+
+	"github.com/golusoris/goenvoy/tools/go/lintexceptions"
 )
 
 const fixtureYAML = "exceptions:\n" +
@@ -27,7 +30,8 @@ func TestRunReport(t *testing.T) {
 		{"stdout and summary", true},
 		{"stdout only", false},
 	}
-	for _, c := range cases {
+	for i := 0; i < len(cases) && i < maxTestCases; i++ {
+		c := cases[i]
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			checkRunReport(t, c.summary)
@@ -78,7 +82,9 @@ func TestRunRejectsSourceErrors(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	writeFixture(t, filepath.Join(root, "bad.yaml"), "expires: bad-date\n")
-	for _, source := range [2]string{"missing.yml", "bad.yaml"} {
+	sources := [2]string{"missing.yml", "bad.yaml"}
+	for i := 0; i < len(sources) && i < maxTestCases; i++ {
+		source := sources[i]
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()
 			var stdout strings.Builder
@@ -98,10 +104,12 @@ func TestRepositoryDiscoveryAndReaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, source := range [5]string{
+	sources := [5]string{
 		".golangci.yml", ".standards.yaml", "upstream/endpoints-allow.yaml",
 		"tools/go/osv-scanner.toml", "tools/semgrep-filter.sh",
-	} {
+	}
+	for i := 0; i < len(sources) && i < maxTestCases; i++ {
+		source := sources[i]
 		if !slices.Contains(files, source) {
 			t.Errorf("git ls-files did not find %s", source)
 		}
@@ -113,6 +121,42 @@ func TestRepositoryDiscoveryAndReaders(t *testing.T) {
 	}
 	if !strings.Contains(report.String(), "as of 2027-01-05") {
 		t.Fatalf("repository report = %q", report.String())
+	}
+}
+
+// TestTrackedFilesIncludesGitStderr verifies discovery errors report Git's diagnostic.
+func TestTrackedFilesIncludesGitStderr(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	_, err := trackedFiles(t.Context(), dir)
+	if err == nil || !strings.Contains(err.Error(), "not a git repository") {
+		t.Fatalf("trackedFiles = %v; want Git's not-a-repository diagnostic", err)
+	}
+}
+
+// TestExecuteDefaultsToUTC verifies the default report date at a UTC day boundary.
+func TestExecuteDefaultsToUTC(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join("..", "..", "..", "..")
+	today := time.Date(2026, 11, 23, 23, 30, 0, 0, time.FixedZone("west", -2*3600))
+	var stdout strings.Builder
+	if err := execute(t.Context(), []string{"-root", root}, today, &stdout, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(stdout.String(), "### Dated exceptions expiring within 14 days (as of 2026-11-24)\n") {
+		t.Fatalf("repository report = %q; want heading dated 2026-11-24", stdout.String())
+	}
+}
+
+// TestExecuteRejectsPositionalArgument verifies stray arguments fail before discovery.
+func TestExecuteRejectsPositionalArgument(t *testing.T) {
+	t.Parallel()
+	var stdout strings.Builder
+	err := execute(t.Context(), []string{"-root", t.TempDir(), "stray"}, reportDay(), &stdout, "")
+	if err == nil || !strings.Contains(err.Error(), "unexpected arguments") {
+		t.Fatalf("execute = %v; want unexpected arguments error", err)
 	}
 }
 
@@ -128,8 +172,17 @@ func TestExecuteRejectsBadDate(t *testing.T) {
 
 const (
 	listingCommand     = "go run ./lintexceptions/expiring -root ../.."
+	listingLine        = listingCommand + ` && exit "$$check_status"; \`
 	lintExceptionsStep = "make lint-exceptions"
+	maxTestCases       = 32
+	maxWorkflowSteps   = 256
+	maxMakefileLines   = 10000
 )
+
+// leadTimeText is the report window advertised in the Makefile and workflow.
+func leadTimeText() string {
+	return strconv.Itoa(lintexceptions.LeadDays) + " days"
+}
 
 // TestRepositoryWiring fails when the listing is unwired from the lint-exceptions target or the CI step.
 func TestRepositoryWiring(t *testing.T) {
@@ -143,28 +196,58 @@ func TestRepositoryWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	makefile, workflow := string(makefileData), string(workflowData)
-	const exitLine = `exit "$$check_status"; \`
-	withoutListing := strings.Replace(makefile, "\t\t"+listingCommand+" && "+exitLine, "\t\t"+exitLine, 1)
-	withoutStep := strings.Replace(workflow, "run: "+lintExceptionsStep, "run: make lint", 1)
-	if withoutListing == makefile {
-		t.Error("Makefile mutation did not remove the listing command")
-	}
-	if withoutStep == workflow {
-		t.Error("CI workflow mutation did not remove the lint-exceptions step")
-	}
+	t.Run("repository", func(t *testing.T) {
+		t.Parallel()
+		assertWiringError(t, checkWiring(makefile, workflow), "")
+	})
+	t.Run("target missing", func(t *testing.T) {
+		t.Parallel()
+		assertWiringError(t, checkListingRecipe("other-target:\n\t"+listingLine+"\n"), "missing lint-exceptions target")
+	})
+	checkMakefileMutations(t, makefile)
+	checkWorkflowMutations(t, makefile, workflow)
+}
 
-	cases := [4]struct {
-		name, makefile, workflow, wantError string
-	}{
-		{"repository", makefile, workflow, ""},
-		{"listing removed", withoutListing, workflow, listingCommand},
-		{"CI step removed", makefile, withoutStep, lintExceptionsStep},
-		{"target missing", "other-target:\n\t" + listingCommand + "\n", workflow, "missing lint-exceptions target"},
+type wiringMutation struct {
+	name, before, after, wantError string
+}
+
+func checkMakefileMutations(t *testing.T, makefile string) {
+	t.Helper()
+	leadTime := leadTimeText()
+	cases := []wiringMutation{
+		{"listing removed", listingLine, `exit "$$check_status"; \`, listingCommand},
+		{"check status dropped", listingLine, listingCommand + `; \`, listingCommand},
+		{"listing commented out", listingLine, "# " + listingLine, listingCommand},
+		{"help lead time changed", "expiring within " + leadTime, "expiring within 7 days", leadTime},
 	}
-	for _, c := range cases {
+	checkWiringMutations(t, makefile, cases, checkListingRecipe)
+}
+
+func checkWorkflowMutations(t *testing.T, makefile, workflow string) {
+	t.Helper()
+	const runLine = "        run: " + lintExceptionsStep
+	leadTime := leadTimeText()
+	cases := []wiringMutation{
+		{"CI step removed", runLine, "        run: make lint", lintExceptionsStep},
+		{"CI continue on error", runLine, runLine + "\n        continue-on-error: true", "continue-on-error"},
+		{"CI conditional step", runLine, runLine + "\n        if: false", "if"},
+		{"CI step lead time changed", "expiring within " + leadTime, "expiring within 7 days", leadTime},
+	}
+	checkWiringMutations(t, workflow, cases, func(mutated string) error { return checkWiring(makefile, mutated) })
+}
+
+func checkWiringMutations(t *testing.T, contents string, cases []wiringMutation, check func(string) error) {
+	t.Helper()
+	for i := 0; i < len(cases) && i < maxTestCases; i++ {
+		c := cases[i]
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			assertWiringError(t, checkWiring(c.makefile, c.workflow), c.wantError)
+			mutated := strings.Replace(contents, c.before, c.after, 1)
+			if mutated == contents {
+				t.Fatalf("mutation did not replace %q", c.before)
+			}
+			assertWiringError(t, check(mutated), c.wantError)
 		})
 	}
 }
@@ -188,41 +271,64 @@ func checkWiring(makefile, workflow string) error {
 	}
 	var ci struct {
 		Jobs map[string]struct {
-			Steps []struct{ Name, Run string }
+			Steps []struct {
+				Name, Run       string
+				If              string `yaml:"if"`
+				ContinueOnError any    `yaml:"continue-on-error"`
+			}
 		}
 	}
 	if err := yaml.Unmarshal([]byte(workflow), &ci); err != nil {
 		return fmt.Errorf("decode CI workflow: %w", err)
 	}
-	for _, step := range ci.Jobs["lint-exceptions"].Steps {
-		if strings.TrimSpace(step.Run) == lintExceptionsStep {
-			return nil
+	steps := ci.Jobs["lint-exceptions"].Steps
+	for i := 0; i < len(steps) && i < maxWorkflowSteps; i++ {
+		step := steps[i]
+		if strings.TrimSpace(step.Run) != lintExceptionsStep {
+			continue
 		}
+		if step.If != "" || step.ContinueOnError != nil {
+			return fmt.Errorf("CI step %q must run without if or continue-on-error", lintExceptionsStep)
+		}
+		if leadTime := leadTimeText(); !strings.Contains(step.Name, leadTime) {
+			return fmt.Errorf("CI step %q name must mention %s", lintExceptionsStep, leadTime)
+		}
+		return nil
 	}
 	return fmt.Errorf("CI lint-exceptions job is missing the %q step", lintExceptionsStep)
 }
 
 func checkListingRecipe(makefile string) error {
-	var foundTarget bool
-	for _, line := range strings.Split(makefile, "\n") {
-		if !foundTarget {
-			foundTarget = strings.HasPrefix(line, "lint-exceptions:")
+	lines := strings.SplitN(makefile, "\n", maxMakefileLines+1)
+	for i := 0; i < len(lines) && i < maxMakefileLines; i++ {
+		line := lines[i]
+		if !strings.HasPrefix(line, "lint-exceptions:") {
 			continue
 		}
-		if strings.HasPrefix(line, "#") {
+		_, help, _ := strings.Cut(line, "## ")
+		if leadTime := leadTimeText(); !strings.Contains(help, leadTime) {
+			return fmt.Errorf("Makefile lint-exceptions help must mention %s", leadTime)
+		}
+		return checkListingCommand(lines[i+1:])
+	}
+	return errors.New("Makefile is missing lint-exceptions target")
+}
+
+func checkListingCommand(lines []string) error {
+	for i := 0; i < len(lines) && i < maxMakefileLines; i++ {
+		line := lines[i]
+		command := strings.TrimLeft(line, "\t ")
+		if strings.HasPrefix(command, "#") {
 			continue
 		}
 		if !strings.HasPrefix(line, "\t") {
 			break
 		}
-		if strings.Contains(line, listingCommand) {
+		if command == listingLine {
 			return nil
 		}
 	}
-	if !foundTarget {
-		return errors.New("Makefile is missing lint-exceptions target")
-	}
-	return fmt.Errorf("Makefile lint-exceptions recipe is missing the listing command %q", listingCommand)
+	return fmt.Errorf("Makefile lint-exceptions recipe is missing the listing command %q", listingLine)
 }
 
 func writeFixture(t *testing.T, path, contents string) {
