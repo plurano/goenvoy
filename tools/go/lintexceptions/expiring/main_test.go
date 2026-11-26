@@ -214,6 +214,7 @@ type wiringMutation struct {
 	name, before, after, wantError string
 }
 
+// checkMakefileMutations checks for rejection of an omitted listing, a dropped exit status, and incorrect lead-time help.
 func checkMakefileMutations(t *testing.T, makefile string) {
 	t.Helper()
 	leadTime := leadTimeText()
@@ -226,6 +227,7 @@ func checkMakefileMutations(t *testing.T, makefile string) {
 	checkWiringMutations(t, makefile, cases, checkListingRecipe)
 }
 
+// checkWorkflowMutations checks for rejection of changes to the CI step's command, conditions, error handling, and lead-time wording.
 func checkWorkflowMutations(t *testing.T, makefile, workflow string) {
 	t.Helper()
 	const runLine = "        run: " + lintExceptionsStep
@@ -239,6 +241,7 @@ func checkWorkflowMutations(t *testing.T, makefile, workflow string) {
 	checkWiringMutations(t, workflow, cases, func(mutated string) error { return checkWiring(makefile, mutated) })
 }
 
+// checkWiringMutations verifies that each replacement changes the input and produces the expected error.
 func checkWiringMutations(t *testing.T, contents string, cases []wiringMutation, check func(string) error) {
 	t.Helper()
 	for i := 0; i < len(cases) && i < maxTestCases; i++ {
@@ -267,6 +270,7 @@ func assertWiringError(t *testing.T, err error, want string) {
 	}
 }
 
+// checkWiring verifies the Makefile listing recipe and an unconditional CI step that reports the lead time and fails on error.
 func checkWiring(makefile, workflow string) error {
 	if err := checkListingRecipe(makefile); err != nil {
 		return err
@@ -300,6 +304,7 @@ func checkWiring(makefile, workflow string) error {
 	return fmt.Errorf("CI lint-exceptions job is missing the %q step", lintExceptionsStep)
 }
 
+// checkListingRecipe verifies that the lint-exceptions target advertises the lead time and runs the listing command.
 func checkListingRecipe(makefile string) error {
 	lines := strings.SplitN(makefile, "\n", maxMakefileLines+1)
 	for i := 0; i < len(lines) && i < maxMakefileLines; i++ {
@@ -316,6 +321,7 @@ func checkListingRecipe(makefile string) error {
 	return errors.New("Makefile is missing lint-exceptions target")
 }
 
+// checkListingCommand verifies that the recipe includes the listing command and preserves the check's exit status.
 func checkListingCommand(lines []string) error {
 	for i := 0; i < len(lines) && i < maxMakefileLines; i++ {
 		line := lines[i]
