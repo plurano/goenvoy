@@ -130,6 +130,8 @@ func TestTrackedFilesIncludesGitStderr(t *testing.T) {
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// Why: Git translates the diagnostic this test asserts.
+	t.Setenv("LC_ALL", "C")
 	_, err := trackedFiles(t.Context(), dir)
 	if err == nil || !strings.Contains(err.Error(), "not a git repository") {
 		t.Fatalf("trackedFiles = %v; want Git's not-a-repository diagnostic", err)
