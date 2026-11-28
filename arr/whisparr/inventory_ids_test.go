@@ -13,6 +13,8 @@ import (
 	"github.com/golusoris/goenvoy/arr/whisparr"
 )
 
+// newCountingServer starts an httptest server that checks each request URI against wantURI,
+// replies with body as JSON, and returns the server URL and a request counter.
 func newCountingServer(t *testing.T, wantURI, body string) (string, *atomic.Int32) {
 	t.Helper()
 	var hits atomic.Int32
@@ -30,6 +32,8 @@ func newCountingServer(t *testing.T, wantURI, body string) (string, *atomic.Int3
 	return ts.URL, &hits
 }
 
+// assertEqual reports a test error when got and want are not equal, labeling the failure with
+// name.
 func assertEqual[T comparable](t *testing.T, name string, got, want T) {
 	t.Helper()
 	if got != want {
@@ -37,6 +41,8 @@ func assertEqual[T comparable](t *testing.T, name string, got, want T) {
 	}
 }
 
+// assertStrings reports a test error unless got and want hold the same elements and are both
+// nil or both non-nil.
 func assertStrings(t *testing.T, name string, got, want []string) {
 	t.Helper()
 	if !slices.Equal(got, want) || (got == nil) != (want == nil) {
@@ -44,6 +50,8 @@ func assertStrings(t *testing.T, name string, got, want []string) {
 	}
 }
 
+// TestV3GetAllMoviesAdditiveFields checks that V3 GetAllMovies decodes the additive movie
+// fields when present, leaves them zero when absent, and makes one request.
 func TestV3GetAllMoviesAdditiveFields(t *testing.T) {
 	t.Parallel()
 	url, hits := newCountingServer(t, "/api/v3/movie", `[
@@ -79,6 +87,8 @@ func TestV3GetAllMoviesAdditiveFields(t *testing.T) {
 	assertEqual(t, "http requests", hits.Load(), 1)
 }
 
+// TestGetEpisodesAdditiveFields checks that GetEpisodes decodes TvdbID when present, leaves
+// it zero when absent, and makes one request to the seriesId query.
 func TestGetEpisodesAdditiveFields(t *testing.T) {
 	t.Parallel()
 	url, hits := newCountingServer(t, "/api/v3/episode?seriesId=1", `[{"id":1,"tvdbId":5001},{"id":2}]`)
@@ -98,6 +108,8 @@ func TestGetEpisodesAdditiveFields(t *testing.T) {
 	}
 }
 
+// TestMalformedAdditiveFields checks that wrongly typed additive movie and episode fields
+// cause a decode error naming the offending field.
 func TestMalformedAdditiveFields(t *testing.T) {
 	t.Parallel()
 	movies := func(t *testing.T, ctx context.Context, url string) error {
@@ -140,6 +152,8 @@ func TestMalformedAdditiveFields(t *testing.T) {
 	}
 }
 
+// TestAdditiveFieldsOmittedOnWrite checks that zero-valued Movie and Episode values marshal
+// to JSON without their additive keys.
 func TestAdditiveFieldsOmittedOnWrite(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
