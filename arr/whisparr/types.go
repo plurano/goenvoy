@@ -104,6 +104,7 @@ type Episode struct {
 	AbsoluteEpisodeNumber *int    `json:"absoluteEpisodeNumber,omitempty"`
 	Actors                []Actor `json:"actors,omitempty"`
 	Images                []Image `json:"images,omitempty"`
+	TvdbID                int     `json:"tvdbId,omitempty"`
 }
 
 // EpisodeFile represents a downloaded scene file in Whisparr v2.
@@ -183,6 +184,10 @@ type Movie struct {
 	StashID             string           `json:"stashId,omitempty"`
 	Credits             []Credit         `json:"credits,omitempty"`
 	ItemType            string           `json:"itemType,omitempty"`
+	TmdbID              int              `json:"tmdbId,omitempty"`
+	ImdbID              string           `json:"imdbId,omitempty"`
+	TpdbID              string           `json:"tpdbId,omitempty"`
+	PerformerForeignIDs []string         `json:"performerForeignIds,omitempty"`
 }
 
 // AddMovieOptions controls behavior when adding a new movie in Whisparr v3.
