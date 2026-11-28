@@ -30,6 +30,20 @@ func newCountingServer(t *testing.T, wantURI, body string) (string, *atomic.Int3
 	return ts.URL, &hits
 }
 
+func assertEqual[T comparable](t *testing.T, name string, got, want T) {
+	t.Helper()
+	if got != want {
+		t.Errorf("%s = %v, want %v", name, got, want)
+	}
+}
+
+func assertStrings(t *testing.T, name string, got, want []string) {
+	t.Helper()
+	if !slices.Equal(got, want) || (got == nil) != (want == nil) {
+		t.Errorf("%s = %#v, want %#v", name, got, want)
+	}
+}
+
 func TestV3GetAllMoviesAdditiveFields(t *testing.T) {
 	t.Parallel()
 	url, hits := newCountingServer(t, "/api/v3/movie", `[
@@ -43,19 +57,26 @@ func TestV3GetAllMoviesAdditiveFields(t *testing.T) {
 	if err != nil || len(movies) != 2 {
 		t.Fatalf("GetAllMovies() = %d movies, err %v; want 2, nil", len(movies), err)
 	}
-	full, legacy := movies[0], movies[1]
-	if full.TmdbID != 1001 || full.ImdbID != "tt1" || full.TpdbID != "tp-a" ||
-		full.ForeignID != "f-a" || full.StashID != "s-a" ||
-		!slices.Equal(full.PerformerForeignIDs, []string{"p3", "p1"}) {
-		t.Errorf("full movie = %+v", full)
-	}
-	if legacy.TmdbID != 0 || legacy.ImdbID != "" || legacy.TpdbID != "" || legacy.PerformerForeignIDs != nil ||
-		legacy.ForeignID != "f-b" || legacy.StashID != "s-b" {
-		t.Errorf("legacy movie = %+v", legacy)
-	}
-	if got := hits.Load(); got != 1 {
-		t.Errorf("http requests = %d, want 1", got)
-	}
+
+	// Row 0: every additive field populated.
+	full := movies[0]
+	assertEqual(t, "full.TmdbID", full.TmdbID, 1001)
+	assertEqual(t, "full.ImdbID", full.ImdbID, "tt1")
+	assertEqual(t, "full.TpdbID", full.TpdbID, "tp-a")
+	assertEqual(t, "full.ForeignID", full.ForeignID, "f-a")
+	assertEqual(t, "full.StashID", full.StashID, "s-a")
+	assertStrings(t, "full.PerformerForeignIDs", full.PerformerForeignIDs, []string{"p3", "p1"})
+
+	// Row 1: legacy payload; omitted fields stay zero-valued (nil slice).
+	legacy := movies[1]
+	assertEqual(t, "legacy.TmdbID", legacy.TmdbID, 0)
+	assertEqual(t, "legacy.ImdbID", legacy.ImdbID, "")
+	assertEqual(t, "legacy.TpdbID", legacy.TpdbID, "")
+	assertEqual(t, "legacy.ForeignID", legacy.ForeignID, "f-b")
+	assertEqual(t, "legacy.StashID", legacy.StashID, "s-b")
+	assertStrings(t, "legacy.PerformerForeignIDs", legacy.PerformerForeignIDs, nil)
+
+	assertEqual(t, "http requests", hits.Load(), 1)
 }
 
 func TestGetEpisodesAdditiveFields(t *testing.T) {
