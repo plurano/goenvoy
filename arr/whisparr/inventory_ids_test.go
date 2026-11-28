@@ -119,6 +119,21 @@ func assertNoJSONKeys(t *testing.T, raw string, keys []string) {
 	}
 }
 
+// assertJSONFields reports a test error unless raw JSON contains every key in want with exactly
+// the given JSON value, so an absent key is never mistaken for a zero value.
+func assertJSONFields(t *testing.T, raw string, want map[string]string) {
+	t.Helper()
+	doc := mustUnmarshalJSON[map[string]json.RawMessage](t, raw)
+	for key, w := range want {
+		got, ok := doc[key]
+		if !ok {
+			t.Errorf("request body missing %q: %s", key, raw)
+			continue
+		}
+		assertEqual(t, "request body "+key, string(got), w)
+	}
+}
+
 // TestV3GetAllMoviesAdditiveFields checks that ClientV3.GetAllMovies decodes TMDb, TPDB, and
 // StashDB rows across populated, empty non-nil, omitted v3.1.0 inline-credits, and explicit-null
 // shapes in one request.
@@ -309,7 +324,9 @@ func TestAdditiveFieldsOmittedOnWrite(t *testing.T) {
 		if _, err := c.UpdateMovie(t.Context(), m, false); err != nil {
 			t.Fatalf("UpdateMovie: %v", err)
 		}
+		assertJSONFields(t, bodies[0], map[string]string{"title": `"Scene"`, "qualityProfileId": "1", "monitored": "true"})
 		assertNoJSONKeys(t, bodies[0], []string{"tmdbId", "imdbId", "tpdbId", "performerForeignIds"})
+		assertJSONFields(t, bodies[1], map[string]string{"id": "2", "title": `"Scene"`, "path": `"/movies/scene"`, "qualityProfileId": "1", "monitored": "false"})
 		assertNoJSONKeys(t, bodies[1], []string{"foreignId", "stashId", "tmdbId", "imdbId", "tpdbId", "performerForeignIds"})
 		assertEqual(t, "http requests", hits.Load(), 2)
 	})
@@ -329,7 +346,9 @@ func TestAdditiveFieldsOmittedOnWrite(t *testing.T) {
 		if _, err := c.UpdateEpisode(t.Context(), &whisparr.Episode{ID: 10, SeriesID: 1, Monitored: true}); err != nil {
 			t.Fatalf("UpdateEpisode: %v", err)
 		}
+		assertJSONFields(t, bodies[0], map[string]string{"id": "1", "title": `"Site"`, "qualityProfileId": "1", "monitored": "true"})
 		assertNoJSONKeys(t, bodies[0], []string{"tvdbId"})
+		assertJSONFields(t, bodies[1], map[string]string{"id": "10", "seriesId": "1", "monitored": "true"})
 		assertNoJSONKeys(t, bodies[1], []string{"tvdbId"})
 		assertEqual(t, "http requests", hits.Load(), 2)
 	})
