@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/plurano/goenvoy/compare/arr/whisparr/v1.6.2...arr/whisparr/v1.7.0) (2026-11-28)
+
+
+### Features
+
+* **whisparr:** expose identifiers from bulk inventories ([#392](https://github.com/plurano/goenvoy/issues/392)) ([83da0f2](https://github.com/plurano/goenvoy/commit/83da0f2c7c42c47ae38b43d45a57aa724c51e49b))
+
 ## [1.6.2](https://github.com/golusoris/goenvoy/compare/arr/whisparr/v1.6.1...arr/whisparr/v1.6.2) (2026-11-20)
 
 
