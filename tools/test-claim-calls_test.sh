@@ -108,6 +108,243 @@ func TestHelper(t *testing.T) { helper /* note */ () }
 GO
 expect_pass spaced_call "${SUT[@]}" "$WORK/spaced_call"
 
+track_fixture generic_missing generic_missing_test.go <<'GO'
+package p
+
+func TestMissing(t *testing.T) {
+  // checks Map[int](
+  Map[string](x)
+  Map(x)
+}
+GO
+expect_status generic_missing 1 'generic_missing_test.go:4: comment claims Map[int](' "${SUT[@]}" "$WORK/generic_missing"
+
+track_fixture generic_satisfied generic_satisfied_test.go <<'GO'
+package p
+
+func TestSatisfied(t *testing.T) {
+  // verifies pkg.Map[string, int](
+  // checks that Map[string,int](
+  pkg.Map[string,int](x)
+}
+GO
+expect_pass generic_satisfied "${SUT[@]}" "$WORK/generic_satisfied"
+
+track_fixture generic_nested generic_nested_test.go <<'GO'
+package p
+
+func TestNested(t *testing.T) {
+  // ensures Wrap[map[string][]Box[Inner[int]], pkg.T](
+  // tests Box[Inner[int]](
+  a.Wrap [ map[string][]Box[Inner[int]] , pkg.T ] (v)
+  Box[ Inner[int] ](v)
+}
+GO
+expect_pass generic_nested "${SUT[@]}" "$WORK/generic_nested"
+
+track_fixture generic_masked generic_masked_test.go <<'GO'
+package p
+
+func TestMasked(t *testing.T) {
+  // checks Do[int](
+  // checks Run[pkg.T, []int](
+  Do[int] /* sep */ (x)
+  Run /* a */ [pkg.T, []int] /* b */ (x)
+}
+GO
+expect_pass generic_masked "${SUT[@]}" "$WORK/generic_masked"
+
+track_fixture generic_decoy generic_decoy_test.go <<'GO'
+package p
+
+func TestDecoy(t *testing.T) {
+  // checks Foo[int](
+  s := `Foo[int](x)`
+  // Foo[int](x)
+  /* Foo[int](x) */
+  Foo[string](x)
+  foo[int](x)
+  Foo(x)
+}
+GO
+expect_status generic_decoy 1 'generic_decoy_test.go:4: comment claims Foo[int](' "${SUT[@]}" "$WORK/generic_decoy"
+
+track_fixture generic_case generic_case_test.go <<'GO'
+package p
+
+func TestCase(t *testing.T) {
+  // checks Pkg.Map[Int](
+  pkg.Map[Int](x)
+  Pkg.Map[int](x)
+}
+GO
+expect_status generic_case 1 'generic_case_test.go:4: comment claims Pkg.Map[Int](' "${SUT[@]}" "$WORK/generic_case"
+
+track_fixture index_review_indexed_function_value_call_in_index index_review_indexed_function_value_call_in_index_test.go <<'GO'
+package p
+
+// checks pick(x)
+func run(x, y int) {
+	handlers[pick(x)](y)
+}
+GO
+expect_pass index_review_indexed_function_value_call_in_index "${SUT[@]}" "$WORK/index_review_indexed_function_value_call_in_index"
+
+track_fixture index_review_indexed_function_value_missing_claim index_review_indexed_function_value_missing_claim_test.go <<'GO'
+package p
+
+// checks missing(x)
+func run(x, y int) {
+	handlers[pick(x)](y)
+}
+GO
+expect_status index_review_indexed_function_value_missing_claim 1 'comment claims missing( but the function never calls missing(' "${SUT[@]}" "$WORK/index_review_indexed_function_value_missing_claim"
+
+track_fixture index_review_indexed_function_value_nested_argument_call index_review_indexed_function_value_nested_argument_call_test.go <<'GO'
+package p
+
+// checks inner(y)
+func run(x, y int) {
+	handlers[pick(x)](outer(inner(y)))
+}
+GO
+expect_pass index_review_indexed_function_value_nested_argument_call "${SUT[@]}" "$WORK/index_review_indexed_function_value_nested_argument_call"
+
+track_fixture index_review_generic_qualified_claim_retained index_review_generic_qualified_claim_retained_test.go <<'GO'
+package p
+
+// checks Map[int](x)
+func run(x int) {
+	Map[int](x)
+}
+GO
+expect_pass index_review_generic_qualified_claim_retained "${SUT[@]}" "$WORK/index_review_generic_qualified_claim_retained"
+
+track_fixture member_review_type_literal_method_is_not_call member_review_type_literal_method_is_not_call_test.go <<'GO'
+package sample
+
+func run() {
+	// checks Method()
+	Lookup[interface{ Method() }](nil)
+}
+GO
+expect_status member_review_type_literal_method_is_not_call 1 'comment claims Method( but the function never calls Method(' "${SUT[@]}" "$WORK/member_review_type_literal_method_is_not_call"
+
+track_fixture member_review_nested_anonymous_type_method_is_not_call member_review_nested_anonymous_type_method_is_not_call_test.go <<'GO'
+package sample
+
+func run() {
+	// checks Method()
+	Lookup[struct{ F interface{ Method() } }](nil)
+}
+GO
+expect_status member_review_nested_anonymous_type_method_is_not_call 1 'comment claims Method( but the function never calls Method(' "${SUT[@]}" "$WORK/member_review_nested_anonymous_type_method_is_not_call"
+
+track_fixture member_review_real_call_after_type_literal_same_line member_review_real_call_after_type_literal_same_line_test.go <<'GO'
+package sample
+
+func run() {
+	// checks Method()
+	Lookup[interface{ Method() }](nil); Method()
+}
+GO
+expect_pass member_review_real_call_after_type_literal_same_line "${SUT[@]}" "$WORK/member_review_real_call_after_type_literal_same_line"
+
+track_fixture member_review_indexed_function_value_call member_review_indexed_function_value_call_test.go <<'GO'
+package sample
+
+func run() {
+	// checks pick()
+	handlers[pick(x)](y)
+}
+GO
+expect_pass member_review_indexed_function_value_call "${SUT[@]}" "$WORK/member_review_indexed_function_value_call"
+
+track_fixture member_review_nested_indexed_call member_review_nested_indexed_call_test.go <<'GO'
+package sample
+
+func run() {
+	// checks inner()
+	handlers[other[inner(x)](z)](y)
+}
+GO
+expect_pass member_review_nested_indexed_call "${SUT[@]}" "$WORK/member_review_nested_indexed_call"
+
+track_fixture context_review_uncalled_generic_instantiation_with_anonymous_interface context_review_uncalled_generic_instantiation_with_anonymous_interface_test.go <<'GO'
+package sample
+
+// TestLookup verifies that Method() runs.
+func TestLookup(t *testing.T) {
+	f := Lookup[interface{ Method() }]
+	_ = f
+}
+GO
+expect_status context_review_uncalled_generic_instantiation_with_anonymous_interface 1 'comment claims Method( but the function never calls Method(' "${SUT[@]}" "$WORK/context_review_uncalled_generic_instantiation_with_anonymous_interface"
+
+track_fixture context_review_type_assertion_to_anonymous_interface_is_not_a_call context_review_type_assertion_to_anonymous_interface_is_not_a_call_test.go <<'GO'
+package sample
+
+// TestShape checks that Close() is invoked.
+func TestShape(t *testing.T) {
+	var v any
+	if _, ok := v.(interface{ Close() }); !ok {
+		t.Fatal("missing")
+	}
+}
+GO
+expect_status context_review_type_assertion_to_anonymous_interface_is_not_a_call 1 'comment claims Close( but the function never calls Close(' "${SUT[@]}" "$WORK/context_review_type_assertion_to_anonymous_interface_is_not_a_call"
+
+track_fixture context_review_function_literal_parameter_anonymous_interface context_review_function_literal_parameter_anonymous_interface_test.go <<'GO'
+package sample
+
+// TestVisit verifies that Stop() runs.
+func TestVisit(t *testing.T) {
+	visit := func(s interface{ Stop() }) {}
+	_ = visit
+}
+GO
+expect_status context_review_function_literal_parameter_anonymous_interface 1 'comment claims Stop( but the function never calls Stop(' "${SUT[@]}" "$WORK/context_review_function_literal_parameter_anonymous_interface"
+
+track_fixture context_review_generic_call_with_matching_anonymous_interface_argument context_review_generic_call_with_matching_anonymous_interface_argument_test.go <<'GO'
+package sample
+
+// TestLookup checks that Lookup[interface{ Method() }]( resolves.
+func TestLookup(t *testing.T) {
+	_ = Lookup[interface{ Method() }](x)
+}
+GO
+expect_pass context_review_generic_call_with_matching_anonymous_interface_argument "${SUT[@]}" "$WORK/context_review_generic_call_with_matching_anonymous_interface_argument"
+
+track_fixture context_review_generic_call_with_competing_anonymous_interface_argument context_review_generic_call_with_competing_anonymous_interface_argument_test.go <<'GO'
+package sample
+
+// TestLookup checks that Lookup[interface{ Method() }]( resolves.
+func TestLookup(t *testing.T) {
+	_ = Lookup[interface{ Other() }](x)
+}
+GO
+expect_status context_review_generic_call_with_competing_anonymous_interface_argument 1 'comment claims Lookup[interface{Method()}]( but the function never calls Lookup[interface{Method()}](' "${SUT[@]}" "$WORK/context_review_generic_call_with_competing_anonymous_interface_argument"
+
+track_fixture context_review_indexed_handler_call_keeps_inner_call context_review_indexed_handler_call_keeps_inner_call_test.go <<'GO'
+package sample
+
+// TestDispatch ensures pick( chooses the handler.
+func TestDispatch(t *testing.T) {
+	handlers[pick(x)](y)
+}
+GO
+expect_pass context_review_indexed_handler_call_keeps_inner_call "${SUT[@]}" "$WORK/context_review_indexed_handler_call_keeps_inner_call"
+
+track_fixture context_review_struct_composite_value_call_after_type_literal context_review_struct_composite_value_call_after_type_literal_test.go <<'GO'
+package sample
+
+// TestBuild tests that Build( feeds the struct.
+func TestBuild(t *testing.T) {
+	_ = struct{ Name string }{Name: Build()}
+}
+GO
+expect_pass context_review_struct_composite_value_call_after_type_literal "${SUT[@]}" "$WORK/context_review_struct_composite_value_call_after_type_literal"
+
 track_fixture declared_name declared_name_test.go <<'GO'
 package example
 

@@ -4,14 +4,13 @@ BEGIN {
   identifier = "[[:alpha:]_][[:alnum:]_]*"
   boundary = "(^|[^[:alnum:]_\200-\377])"
   verb = "(checks?|asserts?|verif(y|ies)|proves?|ensures?|tests?)"
-  claim_pattern = boundary verb "[[:blank:]]+(that[[:blank:]]+)?" identifier "([.]" identifier ")*[(]"
+  claim_pattern = boundary verb "[[:blank:]]+(that[[:blank:]]+)?" identifier "([.]" identifier ")*[([]"
   selector = identifier "([[:blank:]]*[.][[:blank:]]*" identifier ")*"
-  type_args = "[[]([^][]|[[][^][]*[]])*[]]"
-  call_tail = "[[:blank:]]*(" type_args "[[:blank:]]*)?[(]"
-  call_pattern = boundary selector call_tail
+  call_pattern = boundary selector "[[:blank:]]*[([]"
   declaration_pattern = "^[[:blank:]]*func([[:blank:]]+|[[:blank:]]*[(][^)]*[)][[:blank:]]*)" identifier
   type_literal_keyword = boundary "(struct|interface)[[:space:]]*$"
   signature_continuation_keyword = boundary "(chan|func|interface|map|struct)[[:space:]]*$"
+  type_literal_open = boundary "(struct|interface)[[:space:]]*[{]"
 }
 
 function masked_width(pair,    ch) {
@@ -55,31 +54,107 @@ function code_only(line,    code, limit, i, pair, ch) {
   return code
 }
 
-function record_claims(line,    limit, i, name) {
+# Why: bracket depth is counted so nested type arguments are matched at any depth.
+function type_args_end(text, start,    limit, i, ch, depth) {
+  limit = length(text)
+  for (i = start; i <= limit; i++) {
+    ch = substr(text, i, 1)
+    if (ch == "[") {
+      depth++
+    } else if (ch == "]" && --depth == 0) {
+      if (substr(text, start + 1, i - start - 1) ~ /[^[:blank:]]/) return i
+      return 0
+    }
+  }
+  return 0
+}
+
+function record_claims(line,    limit, i, name, opener, finish) {
   limit = length(line)
   for (i = 0; i < limit && match(tolower(line), claim_pattern); i++) {
     name = substr(line, RSTART, RLENGTH - 1)
+    opener = RSTART + RLENGTH - 1
     sub(/^.*[[:blank:]]/, "", name)
+    line = substr(line, opener)
+    if (substr(line, 1, 1) == "[") {
+      finish = type_args_end(line, 1)
+      if (!finish || substr(line, finish + 1, 1) != "(") continue
+      name = name substr(line, 1, finish)
+      gsub(/[[:blank:]]/, "", name)
+    }
     claim_names[++claim_count] = name
     claim_lines[claim_count] = NR
-    line = substr(line, RSTART + RLENGTH - 1)
   }
 }
 
-function record_calls(line,    limit, i, j, name) {
+# Why: methods listed in a type literal are declarations, not calls.
+function mask_type_literals(text,    result, start, depth, i, ch, body) {
+  while (match(text, type_literal_open)) {
+    start = RSTART + RLENGTH
+    result = result substr(text, 1, start - 1)
+    text = substr(text, start)
+    depth = 1
+    for (i = 1; i <= length(text) && depth; i++) {
+      ch = substr(text, i, 1)
+      if (ch == "{") depth++
+      else if (ch == "}") depth--
+    }
+    if (depth) {
+      body = text
+      text = ""
+    } else {
+      body = substr(text, 1, i - 2)
+      text = substr(text, i - 1)
+    }
+    # Why: blanking keeps offsets aligned with the original line.
+    gsub(/./, " ", body)
+    result = result body
+  }
+  return result text
+}
+
+function record_call(name, args,    j) {
+  # Why: each dot starts a suffix that a shorter claim can name.
+  calls[name] = 1
+  calls[name args] = 1
+  for (j = 1; j <= length(name); j++) {
+    if (substr(name, j, 1) == ".") {
+      calls[substr(name, j + 1)] = 1
+      calls[substr(name, j + 1) args] = 1
+    }
+  }
+}
+
+function record_calls(line,    raw, limit, i, name, args, opener, finish, rest) {
+  raw = line
+  line = mask_type_literals(line)
   limit = length(line)
   for (i = 0; i < limit && match(line, call_pattern); i++) {
-    name = substr(line, RSTART, RLENGTH)
-    # Why: the opening parenthesis can be the boundary for a nested call.
-    line = substr(line, RSTART + RLENGTH - 1)
+    name = substr(line, RSTART, RLENGTH - 1)
+    opener = RSTART + RLENGTH - 1
     sub(/^[^[:alnum:]_]/, "", name)
-    sub(call_tail "$", "", name)
     gsub(/[[:blank:]]/, "", name)
-    # Why: each dot starts a suffix that a shorter claim can name.
-    calls[name] = 1
-    for (j = 1; j <= length(name); j++) {
-      if (substr(name, j, 1) == ".") calls[substr(name, j + 1)] = 1
+    args = ""
+    # Why: the opening parenthesis can be the boundary for a nested call.
+    line = substr(line, opener)
+    raw = substr(raw, opener)
+    if (substr(line, 1, 1) == "[") {
+      finish = type_args_end(line, 1)
+      if (finish) {
+        rest = substr(line, finish + 1)
+        if (match(rest, /^[[:blank:]]*[(]/)) {
+          args = substr(raw, 1, finish)
+          gsub(/[[:blank:]]/, "", args)
+          # Why: an index expression can contain calls, so keep scanning after its opening bracket.
+          line = substr(line, 2)
+          raw = substr(raw, 2)
+        } else {
+          finish = 0
+        }
+      }
+      if (!finish) continue
     }
+    record_call(name, args)
   }
 }
 
