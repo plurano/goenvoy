@@ -2,14 +2,18 @@ package whisparr_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/golusoris/goenvoy/arr/v2"
 	"github.com/golusoris/goenvoy/arr/whisparr"
 )
 
@@ -246,38 +250,131 @@ func TestGetEpisodeDetailsDecoding(t *testing.T) {
 	}
 }
 
-// TestEpisodeDetailsErrors checks HTTP and decoding errors are returned.
+// detailsCall is one episode read replayed under failure, with the operation prefix it adds.
+type detailsCall struct {
+	name   string
+	prefix string
+	call   func(context.Context, *whisparr.Client) error
+}
+
+// detailsCalls lists the two episode reads that wrap shared helper errors.
+func detailsCalls() []detailsCall {
+	return []detailsCall{
+		{"details", "whisparr: get episode details 42: ", func(ctx context.Context, c *whisparr.Client) error {
+			_, err := c.GetEpisodeDetails(ctx, 42)
+			return err
+		}},
+		{"list", "whisparr: list episodes with options: ", func(ctx context.Context, c *whisparr.Client) error {
+			_, err := c.GetEpisodesWithOptions(ctx, whisparr.EpisodeListOptions{SeriesID: 7})
+			return err
+		}},
+	}
+}
+
+// errorReplay is one failure mode and the typed cause it must leave reachable.
+type errorReplay struct {
+	name   string
+	client func(*testing.T) *whisparr.Client
+	cancel bool
+	check  func(*testing.T, error)
+}
+
+// errorReplays lists HTTP, decode, transport and cancellation failures.
+func errorReplays() []errorReplay {
+	return []errorReplay{
+		{"http error", statusClient(http.StatusInternalServerError, `{"message":"boom"}`), false, checkStatus500},
+		{"bad json", statusClient(http.StatusOK, `{"id":`), false, func(t *testing.T, err error) {
+			t.Helper()
+			requireAs[*json.SyntaxError](t, err)
+		}},
+		{"network", closedServerClient, false, func(t *testing.T, err error) {
+			t.Helper()
+			requireAs[*url.Error](t, err)
+		}},
+		{"canceled", func(t *testing.T) *whisparr.Client {
+			t.Helper()
+			return newDetailsClient(t, rejectHandler(t))
+		}, true, checkCanceled},
+	}
+}
+
+// statusClient returns a client factory whose server answers with status and body.
+func statusClient(status int, body string) func(*testing.T) *whisparr.Client {
+	return func(t *testing.T) *whisparr.Client {
+		t.Helper()
+		return newDetailsClient(t, statusHandler(t, status, body))
+	}
+}
+
+// closedServerClient returns a client for a server that is already closed.
+func closedServerClient(t *testing.T) *whisparr.Client {
+	t.Helper()
+	srv := httptest.NewServer(rejectHandler(t))
+	srv.Close()
+	client, err := whisparr.New(srv.URL, detailsKey)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return client
+}
+
+// requireAs fails t unless the chain of err holds a T, and returns it.
+func requireAs[T error](t *testing.T, err error) T {
+	t.Helper()
+	var target T
+	if !errors.As(err, &target) {
+		t.Fatalf("error %q holds no %T", err, target)
+	}
+	return target
+}
+
+// checkStatus500 requires the shared helper's *arr.APIError with status 500.
+func checkStatus500(t *testing.T, err error) {
+	t.Helper()
+	if got := requireAs[*arr.APIError](t, err).StatusCode; got != http.StatusInternalServerError {
+		t.Errorf("APIError.StatusCode = %d, want %d", got, http.StatusInternalServerError)
+	}
+}
+
+// checkCanceled requires context.Canceled to stay reachable through errors.Is.
+func checkCanceled(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("errors.Is(%q, context.Canceled) = false", err)
+	}
+}
+
+// checkWrapped requires the operation prefix and keeps the API key out of the message.
+func checkWrapped(t *testing.T, err error, prefix string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !strings.HasPrefix(err.Error(), prefix) {
+		t.Errorf("error %q lacks operation prefix %q", err, prefix)
+	}
+	if strings.Contains(err.Error(), detailsKey) {
+		t.Error("error text contains the API key")
+	}
+}
+
+// TestEpisodeDetailsErrors replays each failure against both reads: the error carries the
+// operation prefix and its typed cause stays reachable through errors.Is and errors.As.
 func TestEpisodeDetailsErrors(t *testing.T) {
 	t.Parallel()
-	calls := []struct {
-		name string
-		call func(*whisparr.Client) error
-	}{
-		{"details", func(c *whisparr.Client) error {
-			_, err := c.GetEpisodeDetails(context.Background(), 42)
-			return err
-		}},
-		{"list", func(c *whisparr.Client) error {
-			_, err := c.GetEpisodesWithOptions(context.Background(), whisparr.EpisodeListOptions{SeriesID: 7})
-			return err
-		}},
-	}
-	responses := []struct {
-		name   string
-		status int
-		body   string
-	}{
-		{"http error", http.StatusInternalServerError, `{"message":"boom"}`},
-		{"bad json", http.StatusOK, `{"id":`},
-	}
-	for _, c := range calls {
-		for _, resp := range responses {
-			t.Run(c.name+"/"+resp.name, func(t *testing.T) {
+	for _, c := range detailsCalls() {
+		for _, r := range errorReplays() {
+			t.Run(c.name+"/"+r.name, func(t *testing.T) {
 				t.Parallel()
-				client := newDetailsClient(t, statusHandler(t, resp.status, resp.body))
-				if err := c.call(client); err == nil {
-					t.Error("expected error")
+				ctx := t.Context()
+				if r.cancel {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithCancel(ctx)
+					cancel()
 				}
+				err := c.call(ctx, r.client(t))
+				checkWrapped(t, err, c.prefix)
+				r.check(t, err)
 			})
 		}
 	}

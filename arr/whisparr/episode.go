@@ -51,7 +51,11 @@ func (c *Client) GetEpisodeDetails(ctx context.Context, id int) (*EpisodeDetails
 	if err := checkEpisodeID(id); err != nil {
 		return nil, err
 	}
-	return arr.GetOne[EpisodeDetails](ctx, c.base, fmt.Sprintf("/api/v3/episode/%d", id))
+	ep, err := arr.GetOne[EpisodeDetails](ctx, c.base, fmt.Sprintf("/api/v3/episode/%d", id))
+	if err != nil {
+		return nil, fmt.Errorf("whisparr: get episode details %d: %w", id, err)
+	}
+	return ep, nil
 }
 
 // GetEpisodesWithOptions lists episodes for a series or for explicit episode IDs, optionally
@@ -61,7 +65,11 @@ func (c *Client) GetEpisodesWithOptions(ctx context.Context, opts EpisodeListOpt
 	if err != nil {
 		return nil, err
 	}
-	return arr.GetList[EpisodeDetails](ctx, c.base, "/api/v3/episode?"+q.Encode())
+	eps, err := arr.GetList[EpisodeDetails](ctx, c.base, "/api/v3/episode?"+q.Encode())
+	if err != nil {
+		return nil, fmt.Errorf("whisparr: list episodes with options: %w", err)
+	}
+	return eps, nil
 }
 
 // checkEpisodeID reports an error unless id is a positive episode ID.
