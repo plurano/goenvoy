@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -287,7 +288,7 @@ func errorReplays() []errorReplay {
 			t.Helper()
 			requireAs[*json.SyntaxError](t, err)
 		}},
-		{"network", closedServerClient, false, func(t *testing.T, err error) {
+		{"network", droppingClient, false, func(t *testing.T, err error) {
 			t.Helper()
 			requireAs[*url.Error](t, err)
 		}},
@@ -306,12 +307,31 @@ func statusClient(status int, body string) func(*testing.T) *whisparr.Client {
 	}
 }
 
-// closedServerClient returns a client for a server that is already closed.
-func closedServerClient(t *testing.T) *whisparr.Client {
+// droppingURL returns an http URL whose port stays bound for the test and drops every connection.
+// Why: a closed server's port can be taken by a parallel test's server, which then answers.
+func droppingURL(t *testing.T) string {
 	t.Helper()
-	srv := httptest.NewServer(rejectHandler(t))
-	srv.Close()
-	client, err := whisparr.New(srv.URL, detailsKey)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for range 256 {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	return "http://" + ln.Addr().String()
+}
+
+// droppingClient returns a client whose server closes every connection before answering.
+func droppingClient(t *testing.T) *whisparr.Client {
+	t.Helper()
+	client, err := whisparr.New(droppingURL(t), detailsKey)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
