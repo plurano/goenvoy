@@ -2,7 +2,10 @@ package whisparr
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
 
 	"github.com/golusoris/goenvoy/arr/v2"
 )
@@ -20,6 +23,80 @@ func (c *Client) GetEpisodes(ctx context.Context, seriesID int) ([]Episode, erro
 func (c *Client) GetEpisode(ctx context.Context, id int) (*Episode, error) {
 	path := fmt.Sprintf("/api/v3/episode/%d", id)
 	return arr.GetOne[Episode](ctx, c.base, path)
+}
+
+// EpisodeDetails is a read-only projection of an episode with optional nested data.
+// It is distinct from [Episode], so [Client.UpdateEpisode] payloads are unchanged. Series and
+// EpisodeFile are nil when Whisparr omits them or returns null. IDs and namespace values
+// such as TvdbID are kept exactly as returned.
+type EpisodeDetails struct {
+	Episode
+	Series      *Series      `json:"series,omitempty"`
+	EpisodeFile *EpisodeFile `json:"episodeFile,omitempty"`
+}
+
+// EpisodeListOptions selects episodes for [Client.GetEpisodesWithOptions].
+// SeriesID takes precedence over EpisodeIDs, as in Whisparr v2, so EpisodeIDs are not sent
+// when SeriesID is set. One of them is required. Include flags are sent only when true.
+type EpisodeListOptions struct {
+	SeriesID           int
+	EpisodeIDs         []int
+	IncludeEpisodeFile bool
+	IncludeSeries      bool
+}
+
+// GetEpisodeDetails returns a single episode by ID, including the nested series and
+// episode file that Whisparr returns for GET /api/v3/episode/{id}.
+func (c *Client) GetEpisodeDetails(ctx context.Context, id int) (*EpisodeDetails, error) {
+	if err := checkEpisodeID(id); err != nil {
+		return nil, err
+	}
+	return arr.GetOne[EpisodeDetails](ctx, c.base, fmt.Sprintf("/api/v3/episode/%d", id))
+}
+
+// GetEpisodesWithOptions lists episodes for a series or for explicit episode IDs, optionally
+// requesting nested episode files and series. It fails locally when no valid filter is given.
+func (c *Client) GetEpisodesWithOptions(ctx context.Context, opts EpisodeListOptions) ([]EpisodeDetails, error) {
+	q, err := episodeListQuery(opts)
+	if err != nil {
+		return nil, err
+	}
+	return arr.GetList[EpisodeDetails](ctx, c.base, "/api/v3/episode?"+q.Encode())
+}
+
+// checkEpisodeID reports an error unless id is a positive episode ID.
+func checkEpisodeID(id int) error {
+	if id <= 0 {
+		return fmt.Errorf("whisparr: episode id must be positive, got %d", id)
+	}
+	return nil
+}
+
+// episodeListQuery builds the validated query values for an episode list request.
+func episodeListQuery(opts EpisodeListOptions) (url.Values, error) {
+	q := url.Values{}
+	switch {
+	case opts.SeriesID < 0:
+		return nil, fmt.Errorf("whisparr: series id must be positive, got %d", opts.SeriesID)
+	case opts.SeriesID > 0:
+		q.Set("seriesId", strconv.Itoa(opts.SeriesID))
+	case len(opts.EpisodeIDs) == 0:
+		return nil, errors.New("whisparr: series id or at least one episode id is required")
+	default:
+		for _, id := range opts.EpisodeIDs {
+			if err := checkEpisodeID(id); err != nil {
+				return nil, err
+			}
+			q.Add("episodeIds", strconv.Itoa(id))
+		}
+	}
+	if opts.IncludeEpisodeFile {
+		q.Set("includeEpisodeFile", "true")
+	}
+	if opts.IncludeSeries {
+		q.Set("includeSeries", "true")
+	}
+	return q, nil
 }
 
 // GetEpisodeFiles returns all episode files for a series.
