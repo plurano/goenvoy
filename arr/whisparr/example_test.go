@@ -158,3 +158,71 @@ func ExampleClientV3_GetManualImportCandidates() {
 	// Output:
 	// scene.mkv
 }
+
+// ExampleClient_GetEpisodeDetails shows reading an episode with nested series and file.
+func ExampleClient_GetEpisodeDetails() {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		const body = `{"id":42,"title":"Episode One","series":{"id":7,"title":"Series One"},
+			"episodeFile":{"id":9,"path":"/media/a.mkv"}}`
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := fmt.Fprint(w, body); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	}))
+	defer server.Close()
+
+	client, err := whisparr.New(server.URL, "test-key")
+	if err != nil {
+		return
+	}
+	details, err := client.GetEpisodeDetails(context.Background(), 42)
+	if err != nil {
+		return
+	}
+	fmt.Println(details.Title)
+	if details.Series != nil {
+		fmt.Println(details.Series.Title)
+	}
+	if details.EpisodeFile != nil {
+		fmt.Println(details.EpisodeFile.Path)
+	}
+	// Output:
+	// Episode One
+	// Series One
+	// /media/a.mkv
+}
+
+// ExampleClient_GetEpisodesWithOptions shows listing a series' episodes with their files.
+func ExampleClient_GetEpisodesWithOptions() {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Println(r.URL.RawQuery)
+		const body = `[{"id":42,"title":"Episode One","episodeFile":{"id":9,"path":"/media/a.mkv"}}]`
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := fmt.Fprint(w, body); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	}))
+	defer server.Close()
+
+	client, err := whisparr.New(server.URL, "test-key")
+	if err != nil {
+		return
+	}
+	eps, err := client.GetEpisodesWithOptions(context.Background(), whisparr.EpisodeListOptions{
+		SeriesID:           7,
+		IncludeEpisodeFile: true,
+	})
+	if err != nil {
+		return
+	}
+	for _, ep := range eps {
+		fmt.Println(ep.Title)
+		if ep.EpisodeFile != nil {
+			fmt.Println(ep.EpisodeFile.Path)
+		}
+	}
+	// Output:
+	// includeEpisodeFile=true&seriesId=7
+	// Episode One
+	// /media/a.mkv
+}
