@@ -349,7 +349,8 @@ jobs:
           # the primary checkout (cleaner than stash + checkout).
           PREV_WT=$(mktemp -d)
           git worktree add --detach --quiet "$PREV_WT" "$PREV_TAG"
-          trap 'git worktree remove --force "$PREV_WT" >/dev/null 2>&1 || true' EXIT
+          # Why: under bash -e a failing EXIT-trap command replaces the step status, so the removal is tested and reported instead.
+          trap 'if ! git worktree remove --force "$PREV_WT" >/dev/null; then echo "::warning::could not remove worktree $PREV_WT"; fi' EXIT
 
           # If the module path has been renamed between PREV_TAG and HEAD
           # (lusoris → golusoris, or a /vN major-version path bump), apidiff
