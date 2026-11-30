@@ -117,6 +117,11 @@ tools-tidy-check: ## tools/go go.mod and go.sum match go mod tidy: planted cases
 	bash tools/tools-tidy_test.sh
 	bash tools/tools-tidy.sh tools/go
 
+.PHONY: examples-check
+examples-check: ## Godoc examples have a playable form on pkg.go.dev: planted cases, then every _test.go file
+	cd tools/go && go vet ./examplecheck/ && go test -count=1 ./examplecheck/
+	cd tools/go && go run ./examplecheck -root ../..
+
 lint-exceptions: ## Check lint exceptions and list repository exceptions expiring within 14 days
 # Why: Run the listing even when the check fails so the job summary still shows what is due, then exit with the check's status.
 	cd tools/go && { \
@@ -197,6 +202,7 @@ verify-all:
 	@$(MAKE) --no-print-directory release-config-check
 	@$(MAKE) --no-print-directory release-scripts-check
 	@$(MAKE) --no-print-directory tools-tidy-check
+	@$(MAKE) --no-print-directory examples-check
 	@$(MAKE) --no-print-directory module-scripts-check
 	@$(MAKE) --no-print-directory ci-all
 

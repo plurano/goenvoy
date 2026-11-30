@@ -150,6 +150,12 @@ jobs:
         run: make upstream-specs
       - name: Check that tools/go is tidy
         run: make tools-tidy-check
+      # Why: examplecheck reads Go source through go/parser and go/doc only, so
+      # its result is the same on every OS and it runs on Linux with the other
+      # tools checks. It runs unfiltered because a _test.go file in any module
+      # can add an example, and the step took about 1 s on #408.
+      - name: Check that godoc examples have a playable form
+        run: make examples-check
 
   # The complexity limits hold for every Go file; the dated per-file test
   # exceptions in .golangci.yml expire, and this job fails once one has (#141).
