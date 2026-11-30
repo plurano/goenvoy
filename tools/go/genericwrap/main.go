@@ -17,7 +17,6 @@ import (
 	"io"
 	"log"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -25,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
 )
 
 const (
@@ -100,6 +101,9 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments %q", flags.Args())
 	}
+	if strings.HasPrefix(*base, "-") {
+		return fmt.Errorf("-base %q: want a revision, not an option", *base)
+	}
 	changed, err := changedLines(ctx, *root, *base)
 	if err != nil {
 		return err
@@ -122,42 +126,27 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 // changedLines returns the lines added since the merge base of base and HEAD, per Go file,
 // counting uncommitted edits and untracked files.
 func changedLines(ctx context.Context, root, base string) (map[string]*lineSet, error) {
-	mergeBase, err := gitOutput(ctx, root, "merge-base", base, "HEAD")
+	mergeBase, err := gitout.Output(ctx, root, gitTimeout, "merge-base", base, "HEAD")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("changed lines: %w", err)
 	}
-	diff, err := gitOutput(ctx, root, "diff", "-U0", "--no-color", "--no-ext-diff", "--diff-filter=d",
+	diff, err := gitout.Output(ctx, root, gitTimeout, "diff", "-U0", "--no-color", "--no-ext-diff", "--diff-filter=d",
 		"--src-prefix=a/", "--dst-prefix=b/", strings.TrimSpace(mergeBase), "--", "*.go")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("changed lines: %w", err)
 	}
 	changed, err := parseDiff(diff)
 	if err != nil {
 		return nil, err
 	}
-	untracked, err := gitOutput(ctx, root, "ls-files", "--others", "--exclude-standard", "--", "*.go")
+	untracked, err := gitout.Output(ctx, root, gitTimeout, "ls-files", "--others", "--exclude-standard", "--", "*.go")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("changed lines: %w", err)
 	}
 	for name := range strings.FieldsFuncSeq(untracked, func(r rune) bool { return r == '\n' }) {
 		changed[name] = &lineSet{all: true}
 	}
 	return changed, nil
-}
-
-// gitOutput runs git in root under a deadline and returns its standard output.
-func gitOutput(ctx context.Context, root string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = root
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
-	}
-	return string(out), nil
 }
 
 // parseDiff reads git diff -U0 output and returns the added line numbers per file.
@@ -169,24 +158,31 @@ func parseDiff(diff string) (map[string]*lineSet, error) {
 	changed := map[string]*lineSet{}
 	var current *lineSet
 	for i := 0; i < len(lines) && i < maxDiffLines; i++ {
-		switch line := lines[i]; {
-		case strings.HasPrefix(line, "+++ "):
-			name, err := diffPath(line[len("+++ "):])
-			if err != nil {
-				return nil, err
-			}
-			current = nil
-			if name != "" {
-				current = &lineSet{lines: map[int]bool{}}
-				changed[name] = current
-			}
-		case strings.HasPrefix(line, "@@ ") && current != nil:
-			if err := addHunk(current, line); err != nil {
-				return nil, err
-			}
+		next, err := diffLine(changed, current, lines[i])
+		if err != nil {
+			return nil, err
 		}
+		current = next
 	}
 	return changed, nil
+}
+
+// diffLine applies one diff line: a +++ header starts a file in changed, a hunk header marks
+// the lines it adds to current. It returns the file that later hunk headers belong to.
+func diffLine(changed map[string]*lineSet, current *lineSet, line string) (*lineSet, error) {
+	if header, ok := strings.CutPrefix(line, "+++ "); ok {
+		name, err := diffPath(header)
+		if err != nil || name == "" {
+			return nil, err
+		}
+		set := &lineSet{lines: map[int]bool{}}
+		changed[name] = set
+		return set, nil
+	}
+	if strings.HasPrefix(line, "@@ ") && current != nil {
+		return current, addHunk(current, line)
+	}
+	return current, nil
 }
 
 // diffPath returns the path in a +++ header, or "" for /dev/null.
@@ -236,30 +232,48 @@ func addHunk(set *lineSet, header string) error {
 
 // checkFiles parses each changed non-test Go file and keeps the findings on changed lines.
 func checkFiles(root string, changed map[string]*lineSet) ([]finding, error) {
-	names := slices.Sorted(func(yield func(string) bool) {
-		for name := range changed {
-			if checked(name) && !yield(name) {
-				return
-			}
-		}
-	})
+	names := checkedNames(changed)
 	if len(names) > maxFiles {
 		return nil, fmt.Errorf("changed Go files exceed %d", maxFiles)
 	}
 	var found []finding
 	for _, name := range names {
-		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name))) // #nosec G304 -- name comes from git diff of the repository at root
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", name, err)
-		}
-		inFile, err := fileFindings(name, src)
+		inFile, err := changedFindings(root, name, changed[name])
 		if err != nil {
 			return nil, err
 		}
-		for _, f := range inFile {
-			if changed[name].has(f.line) || (f.via > 0 && changed[name].has(f.via)) {
-				found = append(found, f)
-			}
+		found = append(found, inFile...)
+	}
+	return found, nil
+}
+
+// checkedNames returns the names in changed that the check covers, sorted.
+func checkedNames(changed map[string]*lineSet) []string {
+	var names []string
+	for name := range changed {
+		if checked(name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// changedFindings reads and parses one file below root and keeps its findings on lines that set
+// marks as changed.
+func changedFindings(root, name string, set *lineSet) ([]finding, error) {
+	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name))) // #nosec G304 -- name comes from git diff of the repository at root
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
+	inFile, err := fileFindings(name, src)
+	if err != nil {
+		return nil, err
+	}
+	var found []finding
+	for _, f := range inFile {
+		if set.has(f.line) || (f.via > 0 && set.has(f.via)) {
+			found = append(found, f)
 		}
 	}
 	return found, nil

@@ -171,6 +171,15 @@ func TestRunRejectsBadInput(t *testing.T) {
 	}
 }
 
+// TestRunRejectsOptionBase checks that a -base starting with "-" stops before git reads it as an option.
+func TestRunRejectsOptionBase(t *testing.T) {
+	t.Parallel()
+	err := run(context.Background(), []string{"-C", t.TempDir(), "-base", "--output=planted"}, &strings.Builder{})
+	if err == nil || !strings.Contains(err.Error(), "want a revision") {
+		t.Errorf("got %v, want a -base revision error", err)
+	}
+}
+
 // git runs git in dir with a fixed identity and no user configuration.
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()

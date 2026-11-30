@@ -174,7 +174,7 @@ module-scripts-check: ## Module discovery and per-module lint scripts: planted c
 # Why: BASE defaults to origin/main; CI passes the pull request's target branch.
 .PHONY: wrapcheck-new
 wrapcheck-new: ## Errors returned unwrapped on Go lines changed since BASE: planted cases, then the branch
-	cd tools/go && go vet ./genericwrap/ && go test -count=1 ./genericwrap/
+	cd tools/go && go vet ./genericwrap/ ./internal/gitout/ && go test -count=1 ./genericwrap/ ./internal/gitout/
 	bash tools/wrapcheck-new_test.sh
 	bash tools/wrapcheck-new.sh $(or $(BASE),origin/main)
 
