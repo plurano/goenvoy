@@ -108,7 +108,7 @@ func TestRunErrors(t *testing.T) {
 		{name: "no arguments", args: nil, want: "usage: examplecheck -root DIR"},
 		{name: "wrong flag", args: []string{"-dir", broken}, want: "usage: examplecheck -root DIR"},
 		{name: "extra argument", args: []string{"-root", broken, "x"}, want: "usage: examplecheck -root DIR"},
-		{name: "missing root", args: []string{"-root", filepath.Join(broken, "absent")}, want: "walk "},
+		{name: "missing root", args: []string{"-root", filepath.Join(broken, "absent")}, want: "open "},
 		{name: "no test files", args: []string{"-root", empty}, want: "no _test.go files under "},
 		{name: "parse error", args: []string{"-root", broken}, want: "parse "},
 	} {

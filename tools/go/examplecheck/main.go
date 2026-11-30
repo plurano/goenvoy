@@ -23,32 +23,43 @@ func main() {
 	}
 }
 
-// run checks every _test.go file under -root DIR, writes one line per example without a playable form, and returns an error when it found any.
-func run(args []string, out io.Writer) error {
+// run opens -root DIR, checks every _test.go file under it, and returns an error when it found an example without a playable form.
+func run(args []string, out io.Writer) (err error) {
 	if len(args) != 2 || args[0] != "-root" {
 		return errors.New("usage: examplecheck -root DIR")
 	}
-	files, err := testFiles(args[1])
+	// Why: os.Root keeps every walk and read inside DIR, symlinks included (gosec G703).
+	root, err := os.OpenRoot(args[1])
+	if err != nil {
+		return fmt.Errorf("open %s: %w", args[1], err)
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("close %s: %w", args[1], closeErr)
+		}
+	}()
+	return check(root.FS(), args[1], out)
+}
+
+// check writes one line per example in fsys without a playable form and returns an error when it found any; dir names fsys in messages.
+func check(fsys fs.FS, dir string, out io.Writer) error {
+	files, err := testFiles(fsys)
 	if err != nil {
 		return err
 	}
 	if len(files) == 0 {
-		return fmt.Errorf("no _test.go files under %s", args[1])
+		return fmt.Errorf("no _test.go files under %s", dir)
 	}
 	var total, count int
 	for _, path := range files {
-		names, examples, err := unplayable(path)
+		names, examples, err := unplayable(fsys, path)
 		if err != nil {
 			return err
 		}
 		total += len(names)
 		count += examples
-		rel, err := filepath.Rel(args[1], path)
-		if err != nil {
-			return fmt.Errorf("relative path for %s: %w", path, err)
-		}
 		for _, name := range names {
-			fmt.Fprintf(out, "%s: %s has no playable form; go/doc needs a _test package and only names declared in the example's own file, imported or predeclared\n", rel, name)
+			fmt.Fprintf(out, "%s: %s has no playable form; go/doc needs a _test package and only names declared in the example's own file, imported or predeclared\n", filepath.FromSlash(path), name)
 		}
 	}
 	if total > 0 {
@@ -58,21 +69,21 @@ func run(args []string, out io.Writer) error {
 	return nil
 }
 
-// testFiles lists the _test.go files under root, skipping hidden, testdata, vendor and node_modules directories.
-func testFiles(root string) ([]string, error) {
+// testFiles lists the _test.go files in fsys, skipping hidden, testdata, vendor and node_modules directories.
+func testFiles(fsys fs.FS) ([]string, error) {
 	var files []string
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(fsys, ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return fmt.Errorf("walk %s: %w", path, err)
 		}
-		keep, walkErr := visit(root, path, entry)
+		keep, walkErr := visit(path, entry)
 		if keep {
 			files = append(files, path)
 		}
 		return walkErr
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list test files under %s: %w", root, err)
+		return nil, fmt.Errorf("list test files: %w", err)
 	}
 	if len(files) > 5000 {
 		return nil, errors.New("more than 5000 test files")
@@ -81,11 +92,11 @@ func testFiles(root string) ([]string, error) {
 	return files, nil
 }
 
-// visit reports whether entry is a regular _test.go file, and returns fs.SkipDir for a directory below root that testFiles skips.
-func visit(root, path string, entry fs.DirEntry) (bool, error) {
+// visit reports whether entry is a regular _test.go file, and returns fs.SkipDir for a directory below the root that testFiles skips.
+func visit(path string, entry fs.DirEntry) (bool, error) {
 	name := entry.Name()
 	if entry.IsDir() {
-		if path != root && skippedDir(name) {
+		if path != "." && skippedDir(name) {
 			return false, fs.SkipDir
 		}
 		return false, nil
@@ -98,10 +109,15 @@ func skippedDir(name string) bool {
 	return strings.HasPrefix(name, ".") || name == "testdata" || name == "vendor" || name == "node_modules"
 }
 
-// unplayable parses one test file and returns the examples go/doc gives no playable form, and how many examples the file holds.
-func unplayable(path string) (names []string, examples int, err error) {
+// unplayable reads and parses one test file in fsys and returns the examples go/doc gives no playable form, and how many examples the file holds.
+func unplayable(fsys fs.FS, path string) (names []string, examples int, err error) {
+	src, err := fs.ReadFile(fsys, path)
+	if err != nil {
+		err = fmt.Errorf("read %s: %w", path, err)
+		return
+	}
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+	file, err := parser.ParseFile(fset, path, src, parser.ParseComments)
 	if err != nil {
 		err = fmt.Errorf("parse %s: %w", path, err)
 		return
