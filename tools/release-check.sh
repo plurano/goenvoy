@@ -24,6 +24,7 @@ fi
 
 BIN_DIR=$(mktemp -d)
 PREV_WT=""
+# Why: drop the tool directory and the previous-tag worktree on every exit path.
 cleanup() {
   rm -rf "$BIN_DIR"
   if [ -n "$PREV_WT" ] && [ -d "$PREV_WT" ]; then
