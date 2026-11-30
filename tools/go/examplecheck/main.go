@@ -32,6 +32,9 @@ func run(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if len(files) == 0 {
+		return fmt.Errorf("no _test.go files under %s", args[1])
+	}
 	var total, count int
 	for _, path := range files {
 		names, examples, err := unplayable(path)
