@@ -145,6 +145,8 @@ jobs:
         run: make upstream-specs
       - name: Check that tools/go is tidy
         run: make tools-tidy-check
+      - name: Check that godoc examples have a playable form
+        run: make examples-check
 
   # The complexity limits hold for every Go file; the dated per-file test
   # exceptions in .golangci.yml expire, and this job fails once one has (#141).

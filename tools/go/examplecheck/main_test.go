@@ -74,7 +74,7 @@ func TestRun(t *testing.T) {
 		{name: "type from another test file", files: map[string]string{"a_test.go": helperType}, wantErr: "1 example(s) without a playable form", want: "a_test.go: ExampleCandidates has no playable form"},
 		{name: "internal test package", files: map[string]string{"a_test.go": internalPackage}, wantErr: "1 example(s) without a playable form", want: "a_test.go: ExampleInternal has no playable form"},
 		{name: "no examples", files: map[string]string{"a_test.go": noExamples}, want: "examplecheck: 0 example(s) in 1 file(s) playable"},
-		{name: "skipped directories", files: map[string]string{"testdata/a_test.go": helperType, ".git/b_test.go": helperType, "vendor/c_test.go": helperType, "node_modules/d_test.go": playable}, want: "examplecheck: 1 example(s) in 1 file(s) playable"},
+		{name: "skipped directories", files: map[string]string{"testdata/a_test.go": helperType, ".git/b_test.go": helperType, "vendor/c_test.go": helperType, "node_modules/d_test.go": helperType, "e_test.go": playable}, want: "examplecheck: 1 example(s) in 1 file(s) playable"},
 		{name: "two findings in two files", files: map[string]string{"a_test.go": helperType, "sub/b_test.go": internalPackage, "c_test.go": playable}, wantErr: "2 example(s) without a playable form", want: filepath.Join("sub", "b_test.go") + ": ExampleInternal has no playable form"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
