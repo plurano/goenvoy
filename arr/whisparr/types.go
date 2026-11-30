@@ -31,6 +31,7 @@ type Ratings struct {
 }
 
 // Actor represents a performer credit on a v2 episode.
+// TpdbID carries the numeric performer ForeignId from Whisparr v2 SkyHook metadata.
 type Actor struct {
 	TpdbID    int     `json:"tpdbId,omitempty"`
 	Name      string  `json:"name"`
@@ -40,6 +41,9 @@ type Actor struct {
 }
 
 // Series represents a site/series in Whisparr v2.
+// TvdbID carries the numeric site ForeignId from https://api.whisparr.com/v3/site/{id}
+// (SkyHookProxy.MapSeries), not a TheTVDB identifier; scope positive values to a
+// Whisparr/TPDB namespace so they do not collide with Sonarr series IDs.
 type Series struct {
 	ID               int               `json:"id"`
 	Title            string            `json:"title"`
@@ -90,6 +94,10 @@ type SeriesStatistics struct {
 }
 
 // Episode represents a scene/episode in Whisparr v2.
+// TvdbID carries the numeric scene ForeignId from https://api.whisparr.com/v3/site/{id}
+// (SkyHookProxy.MapEpisode), not a TheTVDB identifier, and REST responses omit scene
+// ExternalId; scope positive values to a Whisparr/TPDB namespace so they do not collide
+// with Sonarr episode IDs.
 type Episode struct {
 	ID                    int     `json:"id"`
 	SeriesID              int     `json:"seriesId"`
@@ -104,6 +112,7 @@ type Episode struct {
 	AbsoluteEpisodeNumber *int    `json:"absoluteEpisodeNumber,omitempty"`
 	Actors                []Actor `json:"actors,omitempty"`
 	Images                []Image `json:"images,omitempty"`
+	TvdbID                int     `json:"tvdbId,omitempty"`
 }
 
 // EpisodeFile represents a downloaded scene file in Whisparr v2.
@@ -149,6 +158,20 @@ type SeasonPassSeries struct {
 }
 
 // Movie represents a movie or scene in Whisparr v3.
+//
+// Identifier and cast fields across server versions:
+//   - ForeignID stores "<tmdbId>" for TMDb movies, "tpdbid:<tpdbId>" (or "tpdbId:<tpdbId>"
+//     before Whisparr-Eros migration 247) for TPDB movies, and "<stashId>" for StashDB scenes;
+//     ItemType is "movie" or "scene", and StashID repeats the StashDB scene UUID when set.
+//   - TmdbID, ImdbID, and TpdbID (migration 011) hold provider-specific movie identifiers when
+//     populated and zero values when unset.
+//   - Credits carries inline cast on pinned v3.1.0 responses; Whisparr-Eros 3.6.x drops
+//     MovieMetadata.Credits (migration 018) and exposes stored cast via ClientV3.GetCredits.
+//   - PerformerForeignIDs lists StashDB performer UUIDs cached on MovieMetadata in
+//     Whisparr-Eros 3.6.x (migration 016), omitting TMDb/TPDB cast without a StashDB UUID.
+//     It decodes as nil when omitted or SQL NULL (pre-3.6 servers and unrefreshed pre-016 rows)
+//     and as []string{} when MovieMetadata initializes an empty list (bulk SkyHook MapMovie
+//     imports or refreshed items with zero Stash-linked performers).
 type Movie struct {
 	ID                  int              `json:"id"`
 	Title               string           `json:"title"`
@@ -183,6 +206,10 @@ type Movie struct {
 	StashID             string           `json:"stashId,omitempty"`
 	Credits             []Credit         `json:"credits,omitempty"`
 	ItemType            string           `json:"itemType,omitempty"`
+	TmdbID              int              `json:"tmdbId,omitempty"`
+	ImdbID              string           `json:"imdbId,omitempty"`
+	TpdbID              string           `json:"tpdbId,omitempty"`
+	PerformerForeignIDs []string         `json:"performerForeignIds,omitempty"`
 }
 
 // AddMovieOptions controls behavior when adding a new movie in Whisparr v3.

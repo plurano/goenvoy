@@ -65,7 +65,7 @@ jobs:
           while IFS= read -r mod; do
             [ -z "$mod" ] && continue
             echo "::group::Validating $mod"
-            if ! (cd "$mod" && go build ./... && go vet ./... && go test -race -count=1 -timeout=5m ./...); then
+            if ! (cd "$mod" && go build ./... && go vet ./... && go test -race -count=1 -timeout=5m ./... ); then
               echo "::error::Validation failed for $mod"
               failed=1
             fi
