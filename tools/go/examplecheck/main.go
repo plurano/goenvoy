@@ -81,27 +81,49 @@ func report(out io.Writer, path string, names []string) error {
 	return nil
 }
 
-// testFiles lists the _test.go files in fsys, skipping hidden, testdata, vendor and node_modules directories.
-func testFiles(fsys fs.FS) ([]string, error) {
-	var files []string
-	err := fs.WalkDir(fsys, ".", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return fmt.Errorf("walk %s: %w", path, err)
-		}
-		keep, walkErr := visit(path, entry)
-		if keep {
-			files = append(files, path)
-		}
-		return walkErr
-	})
+// maxEntries bounds the directory entries testFiles visits; the repository root holds about 1,200 outside the skipped directories.
+const maxEntries = 100000
+
+// maxTestFiles bounds the _test.go files testFiles returns.
+const maxTestFiles = 5000
+
+// errTooLarge marks a tree that passes maxEntries or maxTestFiles.
+var errTooLarge = errors.New("tree too large")
+
+// walker collects the _test.go files of one walk and counts the entries it visits.
+type walker struct {
+	files   []string
+	entries int
+}
+
+// step is the fs.WalkDirFunc of testFiles: it keeps path when it names a test file and stops the walk as soon as a bound is passed.
+func (w *walker) step(path string, entry fs.DirEntry, err error) error {
 	if err != nil {
+		return fmt.Errorf("walk %s: %w", path, err)
+	}
+	w.entries++
+	if w.entries > maxEntries {
+		return fmt.Errorf("%w: more than %d directory entries", errTooLarge, maxEntries)
+	}
+	keep, walkErr := visit(path, entry)
+	if !keep {
+		return walkErr
+	}
+	if len(w.files) == maxTestFiles {
+		return fmt.Errorf("%w: more than %d test files", errTooLarge, maxTestFiles)
+	}
+	w.files = append(w.files, path)
+	return nil
+}
+
+// testFiles lists the _test.go files in fsys, skipping hidden, testdata, vendor and node_modules directories, and fails once the walk passes maxEntries or maxTestFiles.
+func testFiles(fsys fs.FS) ([]string, error) {
+	var w walker
+	if err := fs.WalkDir(fsys, ".", w.step); err != nil {
 		return nil, fmt.Errorf("list test files: %w", err)
 	}
-	if len(files) > 5000 {
-		return nil, errors.New("more than 5000 test files")
-	}
-	sort.Strings(files)
-	return files, nil
+	sort.Strings(w.files)
+	return w.files, nil
 }
 
 // visit reports whether entry is a regular _test.go file, and returns fs.SkipDir for a directory below the root that testFiles skips.
