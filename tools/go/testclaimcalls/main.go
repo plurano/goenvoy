@@ -308,36 +308,68 @@ func closers(text string) map[int]int {
 	return pairs
 }
 
-// normalize returns the Go tokens of s without comments or semicolons, separated by one space only where two names,
-// keywords or literals meet, so claim and call type arguments compare equal; literals keep their text.
+// normalize returns the Go tokens of s without comments, separated by one space only where two tokens written
+// together would scan as another token, as a and int or & and ^ do, so claim and call type arguments compare equal;
+// literals keep their text. Each run of written or line-end semicolons becomes one ";", dropped before a closing }
+// and at the end, where Go lets it be left out.
 func normalize(s string) string {
-	fset := token.NewFileSet()
-	var sc scanner.Scanner
-	// Why: a scan error only yields text that matches no claim, so no error handler is needed.
-	sc.Init(fset.AddFile("", fset.Base(), len(s)), []byte(s), nil, 0)
+	sc := newScanner(s)
 	var b strings.Builder
-	prevWord := false
+	prev, separated := "", false
 	// Why: every token but EOF and one semicolon the scanner inserts at the end consumes at least one byte.
 	for range len(s) + 2 {
 		_, tok, lit := sc.Scan()
-		switch {
-		case tok == token.EOF:
+		if tok == token.EOF {
 			return b.String()
-		case tok == token.SEMICOLON:
-			// Why: a line end can stand in for a written field separator, as in struct{a int; b int} over three lines.
-			continue
-		case lit == "":
-			lit = tok.String()
 		}
-		word := tok.IsLiteral() || tok.IsKeyword()
-		if word && prevWord {
-			// Why: func(a int) and func(aint) differ only in this space.
+		if tok == token.SEMICOLON {
+			// Why: a line end stands in for a written field separator, as in struct{a int; b int} over three lines.
+			separated = true
+			continue
+		}
+		if separated && tok != token.RBRACE {
+			// Why: struct{a; b} embeds two types where struct{a b} declares one field a of type b.
+			b.WriteByte(';')
+			prev = ";"
+		}
+		separated = false
+		text := tokenText(tok, lit)
+		if joins(prev, text) {
+			// Why: func(a int) and func(aint), or A&^B and A & ^B, differ only in this space.
 			b.WriteByte(' ')
 		}
-		b.WriteString(lit)
-		prevWord = word
+		b.WriteString(text)
+		prev = text
 	}
 	return b.String()
+}
+
+// joins reports whether the token texts a and b, written with no space between them, scan as a first token other
+// than a; an empty a joins nothing.
+func joins(a, b string) bool {
+	if a == "" {
+		return false
+	}
+	_, tok, lit := newScanner(a + b).Scan()
+	return tokenText(tok, lit) != a
+}
+
+// newScanner returns a scanner over src that skips comments and reports no errors.
+func newScanner(src string) *scanner.Scanner {
+	var sc scanner.Scanner
+	fset := token.NewFileSet()
+	// Why: a scan error only yields text that matches no claim, so no error handler is needed.
+	sc.Init(fset.AddFile("", fset.Base(), len(src)), []byte(src), nil, 0)
+	return &sc
+}
+
+// tokenText returns the source text of a scanned token: its literal text, or the operator's spelling when the
+// scanner reports none.
+func tokenText(tok token.Token, lit string) string {
+	if lit == "" {
+		return tok.String()
+	}
+	return lit
 }
 
 // callee is the name of one call's function: its dotted selector base and its normalized bracketed index, if any.

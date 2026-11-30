@@ -651,7 +651,90 @@ func run() {
 	Map[struct{ ab }](0)
 }
 GO
-expect_status type_arg_field_boundary 1 'type_arg_field_boundary_test.go:3: comment claims Map[struct{a b}]( but the function never calls Map[struct{a b}](' "${SUT[@]}" "$WORK/type_arg_field_boundary"
+expect_status type_arg_field_boundary 1 'type_arg_field_boundary_test.go:3: comment claims Map[struct{a;b}]( but the function never calls Map[struct{a;b}](' "${SUT[@]}" "$WORK/type_arg_field_boundary"
+
+track_fixture type_arg_embedded_fields type_arg_embedded_fields_test.go <<'GO'
+package sample
+
+// run checks Map[struct{a; b}](0).
+func run() {
+	Map[struct{ a b }](0)
+}
+GO
+expect_status type_arg_embedded_fields 1 'type_arg_embedded_fields_test.go:3: comment claims Map[struct{a;b}]( but the function never calls Map[struct{a;b}](' "${SUT[@]}" "$WORK/type_arg_embedded_fields"
+
+track_fixture type_arg_named_field type_arg_named_field_test.go <<'GO'
+package sample
+
+// run checks Map[struct{a b}](0).
+func run() {
+	Map[struct {
+		a
+		b
+	}](0)
+}
+GO
+expect_status type_arg_named_field 1 'type_arg_named_field_test.go:3: comment claims Map[struct{a b}]( but the function never calls Map[struct{a b}](' "${SUT[@]}" "$WORK/type_arg_named_field"
+
+track_fixture type_arg_separator_once type_arg_separator_once_test.go <<'GO'
+package sample
+
+// run checks Map[struct{a; b c}](0).
+func run() {
+	Map[struct{ a; b; c }](0)
+}
+GO
+expect_status type_arg_separator_once 1 'type_arg_separator_once_test.go:3: comment claims Map[struct{a;b c}]( but the function never calls Map[struct{a;b c}](' "${SUT[@]}" "$WORK/type_arg_separator_once"
+
+track_fixture type_arg_and_not_boundary type_arg_and_not_boundary_test.go <<'GO'
+package sample
+
+// run checks Lookup[[A &^ B]int](0).
+func run() {
+	Lookup[[A & ^B]int](0)
+}
+GO
+expect_status type_arg_and_not_boundary 1 'type_arg_and_not_boundary_test.go:3: comment claims Lookup[[A&^B]int]( but the function never calls Lookup[[A&^B]int](' "${SUT[@]}" "$WORK/type_arg_and_not_boundary"
+
+track_fixture index_logical_and_boundary index_logical_and_boundary_test.go <<'GO'
+package sample
+
+// run checks handlers[a && b](1).
+func run() {
+	handlers[a & &b](1)
+}
+GO
+expect_status index_logical_and_boundary 1 'index_logical_and_boundary_test.go:3: comment claims handlers[a&&b]( but the function never calls handlers[a&&b](' "${SUT[@]}" "$WORK/index_logical_and_boundary"
+
+track_fixture operator_text_kept operator_text_kept_test.go <<'GO'
+package sample
+
+// run checks Lookup[[A &^ B]int](0), checks handlers[a && b](1) and checks Pair[[N - -1]int, string](0).
+func run() {
+	Lookup[[A&^B]int](0)
+	handlers[a&&b](1)
+	Pair[[N - - 1]int, string](0)
+}
+GO
+expect_pass operator_text_kept "${SUT[@]}" "$WORK/operator_text_kept"
+
+track_fixture multiline_embedded_fields multiline_embedded_fields_test.go <<'GO'
+package sample
+
+// run checks Map[struct{a; b}](0), checks Pair[interface{ M(); N() }](0) and checks Lookup[struct{a int;}](0).
+func run() {
+	Map[struct {
+		a
+		b
+	}](0)
+	Pair[interface {
+		M()
+		N()
+	}](0)
+	Lookup[struct{ a int }](0)
+}
+GO
+expect_pass multiline_embedded_fields "${SUT[@]}" "$WORK/multiline_embedded_fields"
 
 track_fixture paren_callee paren_callee_test.go <<'GO'
 package sample
