@@ -32,7 +32,7 @@ coverage-check-all: ## Enforce per-module coverage thresholds from tools/coverag
 			continue; \
 		fi; \
 		if [ "$$cov" = "0.0" ]; then \
-			cov_lines=$$(grep -cv '^mode:' "$$file" || true); \
+			cov_lines=$$(awk '!/^mode:/ { n++ } END { print n + 0 }' "$$file"); \
 			if [ "$$cov_lines" -eq 0 ]; then \
 				echo "==> Coverage $$key: no executable statements, skipping"; \
 				continue; \
@@ -47,7 +47,7 @@ coverage-check-all: ## Enforce per-module coverage thresholds from tools/coverag
 
 cover-all: test-all ## Generate coverage.html per module
 	@for mod in $(MODULES); do \
-		(cd $$mod && go tool cover -html=coverage.out -o coverage.html) || true; \
+		(cd $$mod && go tool cover -html=coverage.out -o coverage.html) || exit 1; \
 	done
 
 lint-all: ## golangci-lint run, all modules
@@ -119,6 +119,11 @@ tools-tidy-check: ## tools/go go.mod and go.sum match go mod tidy: planted cases
 	bash tools/tools-tidy_test.sh
 	bash tools/tools-tidy.sh tools/go
 
+.PHONY: examples-check
+examples-check: ## Godoc examples have a playable form on pkg.go.dev: planted cases, then every _test.go file
+	cd tools/go && go vet ./examplecheck/ && go test -count=1 ./examplecheck/
+	cd tools/go && go run ./examplecheck -root ../..
+
 lint-exceptions: ## Check lint exceptions and list repository exceptions expiring within 14 days
 # Why: Run the listing even when the check fails so the job summary still shows what is due, then exit with the check's status.
 	cd tools/go && { \
@@ -165,7 +170,9 @@ release-scripts-check: ## Release manifest, tagging, notes, publishing and relea
 	bash tools/release-publish_test.sh
 
 .PHONY: module-scripts-check
-module-scripts-check: ## Module discovery and per-module lint scripts: planted cases, then the repository
+module-scripts-check: ## Module discovery, per-module lint scripts, and test-comment claims: planted cases, then the repository
+	bash tools/test-claim-calls_test.sh
+	bash tools/test-claim-calls.sh
 	bash tools/module-dirs_test.sh
 	bash tools/golangci-modules_test.sh
 	bash tools/redact-parity_test.sh
@@ -204,6 +211,7 @@ verify-all:
 	@$(MAKE) --no-print-directory release-config-check
 	@$(MAKE) --no-print-directory release-scripts-check
 	@$(MAKE) --no-print-directory tools-tidy-check
+	@$(MAKE) --no-print-directory examples-check
 	@$(MAKE) --no-print-directory module-scripts-check
 	@$(MAKE) --no-print-directory wrapcheck-new
 	@$(MAKE) --no-print-directory ci-all
