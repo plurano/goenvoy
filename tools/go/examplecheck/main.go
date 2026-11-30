@@ -58,14 +58,26 @@ func check(fsys fs.FS, dir string, out io.Writer) error {
 		}
 		total += len(names)
 		count += examples
-		for _, name := range names {
-			fmt.Fprintf(out, "%s: %s has no playable form; go/doc needs a _test package and only names declared in the example's own file, imported or predeclared\n", filepath.FromSlash(path), name)
+		if err := report(out, path, names); err != nil {
+			return err
 		}
 	}
 	if total > 0 {
 		return fmt.Errorf("%d example(s) without a playable form", total)
 	}
-	fmt.Fprintf(out, "examplecheck: %d example(s) in %d file(s) playable\n", count, len(files))
+	if _, err := fmt.Fprintf(out, "examplecheck: %d example(s) in %d file(s) playable\n", count, len(files)); err != nil {
+		return fmt.Errorf("write report: %w", err)
+	}
+	return nil
+}
+
+// report writes one line to out for each example in names that path declares without a playable form.
+func report(out io.Writer, path string, names []string) error {
+	for _, name := range names {
+		if _, err := fmt.Fprintf(out, "%s: %s has no playable form; go/doc needs a _test package and only names declared in the example's own file, imported or predeclared\n", filepath.FromSlash(path), name); err != nil {
+			return fmt.Errorf("write report: %w", err)
+		}
+	}
 	return nil
 }
 

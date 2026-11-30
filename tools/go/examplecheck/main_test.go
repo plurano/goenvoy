@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,6 +119,37 @@ func TestRunErrors(t *testing.T) {
 			err := run(tc.args, &out)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("run(%q) err = %v; want it to contain %q", tc.args, err, tc.want)
+			}
+		})
+	}
+}
+
+// errDiskFull stands in for the error a full disk returns from a write.
+var errDiskFull = errors.New("disk full")
+
+// failWriter fails every write with errDiskFull.
+type failWriter struct{}
+
+// Write returns errDiskFull and writes nothing.
+func (failWriter) Write([]byte) (int, error) { return 0, errDiskFull }
+
+// TestRunWriteErrors checks that a failed write of a finding line or of the summary line fails the run with the write error wrapped.
+func TestRunWriteErrors(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+	}{
+		{name: "summary line", files: map[string]string{"a_test.go": playable}},
+		{name: "finding line", files: map[string]string{"a_test.go": helperType}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeFiles(t, dir, tc.files)
+			err := run([]string{"-root", dir}, failWriter{})
+			if !errors.Is(err, errDiskFull) || !strings.Contains(err.Error(), "write report: ") {
+				t.Fatalf("run err = %v; want a write report error wrapping %v", err, errDiskFull)
 			}
 		})
 	}
