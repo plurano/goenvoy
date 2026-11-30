@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -27,18 +29,17 @@ const (
 	maxStdinBytes = 64 << 20
 	// maxChain bounds the selector depth followed for one call name.
 	maxChain = 64
-	// wordBytes lists the ASCII bytes that continue an identifier.
-	wordBytes = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
 	// usage is the command line the tool accepts.
 	usage = "usage: testclaimcalls -root <dir> < NUL-separated paths"
 )
 
-// claimRE matches a verb followed by a call name and the bracket that opens its arguments or type arguments.
+// claimRE matches a verb followed by a call name and the bracket that opens its arguments or type arguments; names use
+// the Go identifier classes (letter or '_', then letters, Nd digits or '_'), so non-ASCII names are claims too.
 //
-// Why: case folding stays on the verb and "that"; on the name, [A-Za-z] would also fold to U+017F and U+212A.
+// Why: case folding stays on the verb and "that"; on the name it would widen the classes, for example to U+017F.
 var claimRE = regexp.MustCompile(
 	`((?i:checks?|asserts?|verif(?:y|ies)|proves?|ensures?|tests?))[ \t]+(?:(?i:that)[ \t]+)?` +
-		`([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)([(\[])`)
+		`([\p{L}_][\p{L}\p{Nd}_]*(?:\.[\p{L}_][\p{L}\p{Nd}_]*)*)([(\[])`)
 
 // claim is one call a comment says its function makes.
 type claim struct {
@@ -168,7 +169,7 @@ func unmetClaims(fset *token.FileSet, src []byte, groups []*ast.CommentGroup, fd
 	if len(claims) == 0 {
 		return nil
 	}
-	names := callNames(fset, src, fd.Body)
+	names := callNames(fset, src, fd)
 	var lines []string
 	for _, c := range claims {
 		if !names[c.name] {
@@ -257,13 +258,15 @@ func claimNames(text string) []string {
 	return names
 }
 
-// wordStart reports whether the byte before start cannot continue an identifier; a non-ASCII byte can.
+// wordStart reports whether the rune before start cannot continue a Go identifier.
 func wordStart(text string, start int) bool {
-	if start == 0 {
-		return true
-	}
-	b := text[start-1]
-	return b < 0x80 && strings.IndexByte(wordBytes, b) < 0
+	r, size := utf8.DecodeLastRuneInString(text[:start])
+	return size == 0 || !identRune(r)
+}
+
+// identRune reports whether r can continue a Go identifier: a letter, a decimal digit (Nd) or '_'.
+func identRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.Is(unicode.Nd, r)
 }
 
 // claimAt returns the call name of match m, or false when a type argument list is empty, unclosed or not
@@ -309,16 +312,27 @@ func stripSpace(s string) string {
 	return strings.Join(strings.Fields(s), "")
 }
 
-// callNames returns every name, with and without explicit type arguments, that body calls.
-func callNames(fset *token.FileSet, src []byte, body *ast.BlockStmt) map[string]bool {
+// callee is the name of one call's function: its dotted selector base and its bracketed index source, if any.
+type callee struct {
+	base, args string
+	// indexed is true when args index a value, such as handlers[i](x), rather than instantiate a generic function.
+	indexed bool
+}
+
+// callNames returns every name, with and without explicit type arguments, that fd's body calls, including calls in
+// function literals whether or not the test invokes the literal.
+//
+// Why: tests run literals through t.Run, defer, go and table fields; telling invoked from stored ones needs data flow.
+func callNames(fset *token.FileSet, src []byte, fd *ast.FuncDecl) map[string]bool {
 	set := make(map[string]bool)
-	if body == nil {
+	if fd.Body == nil {
 		return set
 	}
-	ast.Inspect(body, func(n ast.Node) bool {
+	locals := localValues(fd)
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		if call, ok := n.(*ast.CallExpr); ok {
-			if base, args, named := funName(fset, src, call.Fun); named {
-				record(set, base, args)
+			if c, named := funName(fset, src, call.Fun, locals); named {
+				record(set, c)
 			}
 		}
 		return true
@@ -326,20 +340,114 @@ func callNames(fset *token.FileSet, src []byte, body *ast.BlockStmt) map[string]
 	return set
 }
 
-// funName returns the selector name of a call's function and its explicit type arguments, if any.
-func funName(fset *token.FileSet, src []byte, fun ast.Expr) (base, args string, ok bool) {
+// funName returns the callee of a call's function expression, or false when it ends in no name.
+func funName(fset *token.FileSet, src []byte, fun ast.Expr, locals map[string]bool) (callee, bool) {
 	switch x := fun.(type) {
 	case *ast.Ident, *ast.SelectorExpr:
-		base, ok = selectorBase(x)
-		return base, "", ok
+		base, ok := selectorBase(x)
+		return callee{base: base}, ok
 	case *ast.IndexExpr:
-		base, ok = selectorBase(x.X)
-		return base, indexArgs(fset, src, []ast.Expr{x.Index}), ok
+		base, ok := selectorBase(x.X)
+		indexed := indexesValue(x, locals)
+		return callee{base: base, args: indexArgs(fset, src, []ast.Expr{x.Index}), indexed: indexed}, ok
 	case *ast.IndexListExpr:
-		base, ok = selectorBase(x.X)
-		return base, indexArgs(fset, src, x.Indices), ok
+		base, ok := selectorBase(x.X)
+		return callee{base: base, args: indexArgs(fset, src, x.Indices)}, ok
 	}
-	return "", "", false
+	return callee{}, false
+}
+
+// indexesValue reports whether x selects an element of a value rather than instantiating a generic function: its base
+// is a local value, or its index is a literal, a call, an operator or starts with a local value. A package-level base
+// indexed by a package-level name still reads as an instantiation.
+//
+// Why: both have the same syntax, and this check reads syntax only, without type information.
+func indexesValue(x *ast.IndexExpr, locals map[string]bool) bool {
+	if id, ok := x.X.(*ast.Ident); ok && locals[id.Name] {
+		return true
+	}
+	switch idx := x.Index.(type) {
+	case *ast.BasicLit, *ast.CallExpr, *ast.BinaryExpr, *ast.UnaryExpr, *ast.CompositeLit, *ast.FuncLit,
+		*ast.TypeAssertExpr, *ast.SliceExpr:
+		return true
+	default:
+		name, ok := leftmostName(idx)
+		return ok && locals[name]
+	}
+}
+
+// leftmostName returns the first name of an index expression such as s.field, *p, ids[0] or (i), at most maxChain
+// steps deep, or false when it starts with no name.
+func leftmostName(e ast.Expr) (string, bool) {
+	x := e
+	for range maxChain {
+		switch t := x.(type) {
+		case *ast.Ident:
+			return t.Name, true
+		case *ast.SelectorExpr:
+			x = t.X
+		case *ast.StarExpr:
+			x = t.X
+		case *ast.IndexExpr:
+			x = t.X
+		case *ast.ParenExpr:
+			x = t.X
+		default:
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// localValues returns the names fd declares as values: receivers, parameters and results of fd and of its function
+// literals, variables and constants, := and range variables.
+func localValues(fd *ast.FuncDecl) map[string]bool {
+	names := make(map[string]bool)
+	addFields(names, fd.Recv)
+	addFields(names, fd.Type.Params)
+	addFields(names, fd.Type.Results)
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.FuncLit:
+			addFields(names, x.Type.Params)
+			addFields(names, x.Type.Results)
+		case *ast.AssignStmt:
+			if x.Tok == token.DEFINE {
+				addIdents(names, x.Lhs...)
+			}
+		case *ast.RangeStmt:
+			if x.Tok == token.DEFINE {
+				addIdents(names, x.Key, x.Value)
+			}
+		case *ast.ValueSpec:
+			for _, id := range x.Names {
+				names[id.Name] = true
+			}
+		}
+		return true
+	})
+	return names
+}
+
+// addFields adds the names of every field in list to names.
+func addFields(names map[string]bool, list *ast.FieldList) {
+	if list == nil {
+		return
+	}
+	for _, field := range list.List {
+		for _, id := range field.Names {
+			names[id.Name] = true
+		}
+	}
+}
+
+// addIdents adds every expression in exprs that is a plain name to names.
+func addIdents(names map[string]bool, exprs ...ast.Expr) {
+	for _, e := range exprs {
+		if id, ok := e.(*ast.Ident); ok {
+			names[id.Name] = true
+		}
+	}
 }
 
 // selectorBase returns the dotted names at the end of a selector chain, at most maxChain of them, or false when
@@ -378,14 +486,22 @@ func indexArgs(fset *token.FileSet, src []byte, idx []ast.Expr) string {
 	return "[" + strings.Join(texts, ",") + "]"
 }
 
-// record adds base and every dotted suffix of it to set, each with and without args.
-func record(set map[string]bool, base, args string) {
-	set[base] = true
-	set[base+args] = true
-	for i := range len(base) {
-		if base[i] == '.' {
-			set[base[i+1:]] = true
-			set[base[i+1:]+args] = true
+// record adds c's base and every dotted suffix of it to set, each with its args and, unless c indexes a value,
+// without them.
+//
+// Why: handlers[i](x) calls an element, so it meets a claim for handlers[i]( but not one for handlers(.
+func record(set map[string]bool, c callee) {
+	set[c.base+c.args] = true
+	if !c.indexed {
+		set[c.base] = true
+	}
+	for i := range len(c.base) {
+		if c.base[i] != '.' {
+			continue
+		}
+		set[c.base[i+1:]+c.args] = true
+		if !c.indexed {
+			set[c.base[i+1:]] = true
 		}
 	}
 }

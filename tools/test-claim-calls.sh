@@ -9,24 +9,22 @@ fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 2
 ROOT="$(git -C "${1-.}" rev-parse --show-toplevel)" || exit 2
-LIST="$(mktemp)" || exit 2
-trap 'rm -f "$LIST"' EXIT
-git -C "$ROOT" ls-files -z --deduplicate -- '*_test.go' > "$LIST" || exit 2
-mapfile -d '' -t files < "$LIST" || exit 2
 
-# Why: check the call claims in one Go test file and send diagnostics to stderr.
-scan_file() {
-  LC_ALL=C CLAIM_PATH="$1" awk -f "$HERE/test-claim-calls.awk" "$ROOT/$1" >&2
-}
+# Why: TESTCLAIMCALLS_BIN lets the fixture script build the checker once instead of once per fixture.
+BIN="${TESTCLAIMCALLS_BIN-}"
+if [[ -z "$BIN" ]]; then
+  BUILD="$(mktemp -d)" || exit 2
+  trap 'rm -rf "$BUILD"' EXIT
+  BIN="$BUILD/testclaimcalls"
+  (cd "$HERE/go" && go build -o "$BIN" ./testclaimcalls) || exit 2
+fi
 
-failed=0
-for file in "${files[@]}"; do
-  if scan_file "$file"; then
-    continue
-  else
-    status=$?
-    if (( status != 3 )); then exit 2; fi
-    failed=1
-  fi
-done
-exit "$failed"
+# Why: testclaimcalls exits 3 when it printed findings; this script keeps its 0 pass, 1 finding, 2 error contract.
+if git -C "$ROOT" ls-files -z --deduplicate -- '*_test.go' | "$BIN" -root "$ROOT"; then
+  exit 0
+else
+  status=("${PIPESTATUS[@]}")
+fi
+if (( status[0] != 0 )); then exit 2; fi
+if (( status[1] == 3 )); then exit 1; fi
+exit 2

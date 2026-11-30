@@ -2,6 +2,11 @@
 # Why: planted fixtures check that Go calls satisfy claims and literal or comment text cannot.
 set -euo pipefail
 
+if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+  echo "test-claim-calls_test.sh: needs bash >= 4 (mapfile in testlib.sh); macOS: install a current bash" >&2
+  exit 2
+fi
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECKER="${1-$HERE/test-claim-calls.sh}"
 if (( $# > 1 )) || [[ "$CHECKER" != /* ]]; then
@@ -26,6 +31,10 @@ track_fixture() {
 }
 
 SUT=(bash "$CHECKER")
+
+# Why: one build serves every fixture; the build_path and go_failure cases below clear it to cover the checker's own build.
+(cd "$HERE/go" && go build -o "$WORK/testclaimcalls" ./testclaimcalls)
+export TESTCLAIMCALLS_BIN="$WORK/testclaimcalls"
 
 track_fixture planted planted_test.go <<'GO'
 package example
@@ -325,6 +334,101 @@ func TestLookup(t *testing.T) {
 GO
 expect_status context_review_generic_call_with_competing_anonymous_interface_argument 1 'comment claims Lookup[interface{Method()}]( but the function never calls Lookup[interface{Method()}](' "${SUT[@]}" "$WORK/context_review_generic_call_with_competing_anonymous_interface_argument"
 
+track_fixture indexed_local_base indexed_local_base_test.go <<'GO'
+package sample
+
+// TestDispatch checks handlers(1).
+func TestDispatch(t *testing.T, handlers map[string]func(int)) {
+	handlers["a"](1)
+}
+GO
+expect_status indexed_local_base 1 'indexed_local_base_test.go:3: comment claims handlers( but the function never calls handlers(' "${SUT[@]}" "$WORK/indexed_local_base"
+
+track_fixture indexed_local_index indexed_local_index_test.go <<'GO'
+package sample
+
+// TestDispatch checks handlers(x).
+func TestDispatch(t *testing.T) {
+	for i := range 3 {
+		handlers[i](x)
+	}
+}
+GO
+expect_status indexed_local_index 1 'indexed_local_index_test.go:3: comment claims handlers(' "${SUT[@]}" "$WORK/indexed_local_index"
+
+track_fixture indexed_literal_index indexed_literal_index_test.go <<'GO'
+package sample
+
+// TestDispatch checks handlers(x).
+func TestDispatch(t *testing.T) {
+	handlers[0](x)
+}
+GO
+expect_status indexed_literal_index 1 'indexed_literal_index_test.go:3: comment claims handlers(' "${SUT[@]}" "$WORK/indexed_literal_index"
+
+track_fixture indexed_field_index indexed_field_index_test.go <<'GO'
+package sample
+
+// TestDispatch checks handlers(1).
+func TestDispatch(t *testing.T) {
+	check := func(s state) { handlers[s.mode](1) }
+	check(state{})
+}
+GO
+expect_status indexed_field_index 1 'indexed_field_index_test.go:3: comment claims handlers(' "${SUT[@]}" "$WORK/indexed_field_index"
+
+track_fixture indexed_exact_claim indexed_exact_claim_test.go <<'GO'
+package sample
+
+// TestDispatch checks handlers[i](x) and checks handlers[0](x).
+func TestDispatch(t *testing.T) {
+	for i := range 3 {
+		handlers[i](x)
+	}
+	handlers[0](x)
+}
+GO
+expect_pass indexed_exact_claim "${SUT[@]}" "$WORK/indexed_exact_claim"
+
+track_fixture generic_type_param generic_type_param_test.go <<'GO'
+package sample
+
+// run checks Map[T](x), checks Map(x), checks pkg.Lookup[pkg.Type](x) and checks Pair[K, V](x).
+func run[T any, K comparable, V any](x T) {
+	Map[T](x)
+	pkg.Lookup[pkg.Type](x)
+	Pair[K, V](x)
+}
+GO
+expect_pass generic_type_param "${SUT[@]}" "$WORK/generic_type_param"
+
+track_fixture multiline_type_literal_method multiline_type_literal_method_test.go <<'GO'
+package sample
+
+func run() {
+	// checks Method()
+	Lookup[interface {
+		Method()
+	}](nil)
+}
+GO
+expect_status multiline_type_literal_method 1 'multiline_type_literal_method_test.go:4: comment claims Method( but the function never calls Method(' "${SUT[@]}" "$WORK/multiline_type_literal_method"
+
+track_fixture multiline_calls multiline_calls_test.go <<'GO'
+package sample
+
+// TestMulti checks Map[int, string](x) and checks errors.Is(err, target).
+func TestMulti(t *testing.T) {
+	Map[
+		int,
+		string,
+	](x)
+	errors.
+		Is(err, target)
+}
+GO
+expect_pass multiline_calls "${SUT[@]}" "$WORK/multiline_calls"
+
 track_fixture context_review_indexed_handler_call_keeps_inner_call context_review_indexed_handler_call_keeps_inner_call_test.go <<'GO'
 package sample
 
@@ -491,7 +595,34 @@ package example
 // f checks café().
 func f() {}
 GO
-expect_pass non_ascii "${SUT[@]}" "$WORK/non_ascii"
+expect_status non_ascii 1 'non_ascii_test.go:3: comment claims café( but the function never calls café(' "${SUT[@]}" "$WORK/non_ascii"
+
+track_fixture non_ascii_met non_ascii_met_test.go <<'GO'
+package example
+
+// f checks café() and verifies Größe.Maß2(x).
+func f() {
+	café()
+	s.Größe.Maß2(x)
+}
+GO
+expect_pass non_ascii_met "${SUT[@]}" "$WORK/non_ascii_met"
+
+track_fixture non_ascii_boundary non_ascii_boundary_test.go <<'GO'
+package example
+
+// f «checks café()».
+func f() {}
+GO
+expect_status non_ascii_boundary 1 'non_ascii_boundary_test.go:3: comment claims café(' "${SUT[@]}" "$WORK/non_ascii_boundary"
+
+track_fixture non_ascii_word non_ascii_word_test.go <<'GO'
+package example
+
+// f déverifies thé(), which is one word and no claim.
+func f() {}
+GO
+expect_pass non_ascii_word "${SUT[@]}" "$WORK/non_ascii_word"
 
 track_fixture prose prose_test.go <<'GO'
 package example
@@ -627,14 +758,24 @@ func TestRedact(t *testing.T) {
 GO
 expect_status multiline_block_comment 1 'multiline_block_comment_test.go:3: comment claims redactError(' "${SUT[@]}" "$WORK/multiline_block_comment"
 
-mkdir "$WORK/awk-bin"
-cat > "$WORK/awk-bin/awk" <<'BASH'
+TESTCLAIMCALLS_BIN='' expect_status build_path 1 'planted_test.go:3: comment claims redactError(' "${SUT[@]}" "$WORK/planted"
+
+mkdir "$WORK/go-bin"
+cat > "$WORK/go-bin/go" <<'BASH'
 #!/usr/bin/env bash
-printf 'planted awk failure\n' >&2
+printf 'planted go failure\n' >&2
 exit 1
 BASH
-chmod +x "$WORK/awk-bin/awk"
-PATH="$WORK/awk-bin:$PATH" expect_status awk_failure 2 'planted awk failure' "${SUT[@]}" "$WORK/fixed"
+chmod +x "$WORK/go-bin/go"
+PATH="$WORK/go-bin:$PATH" TESTCLAIMCALLS_BIN='' expect_status go_failure 2 'planted go failure' "${SUT[@]}" "$WORK/fixed"
+
+cat > "$WORK/go-bin/testclaimcalls" <<'BASH'
+#!/usr/bin/env bash
+printf 'planted checker crash\n' >&2
+exit 7
+BASH
+chmod +x "$WORK/go-bin/testclaimcalls"
+TESTCLAIMCALLS_BIN="$WORK/go-bin/testclaimcalls" expect_status checker_crash 2 'planted checker crash' "${SUT[@]}" "$WORK/fixed"
 
 track_fixture missing_file missing_file_test.go <<'GO'
 package example
