@@ -26,7 +26,7 @@ specs:
     tag: v7.0.3.10918
     commit: af772b051ac27a0615c7f8b7f78622b6dc183be0
     path: src/Radarr.Api.V3/openapi.json
-    sha256: 95ea9062485118d6a8abed8250b9bfbf94e4de0f55e9c5611da6805864f9a26e
+    sha256: 01520188df1e1039d41f03f9dfb22e488dc04365195762ea92e0825e7ecb217f
     license: GPL-3.0
   - name: lidarr
     repository: Lidarr/Lidarr
