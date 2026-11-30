@@ -125,10 +125,13 @@ jobs:
           set -euo pipefail
           # shellcheck source=/dev/null
           . tools/tool-versions.env
-          curl -q --proto '=https' --proto-redir '=https' -fsSL --max-time 120 -o "$RUNNER_TEMP/osv-scanner" \
-            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
-          echo "${OSV_SCANNER_LINUX_X64_SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
-          chmod +x "$RUNNER_TEMP/osv-scanner"
+          bin="$RUNNER_TEMP/osv-scanner"
+          url="https://github.com/google/osv-scanner/releases/download"
+          curl -q --proto '=https' --proto-redir '=https' -fsSL \
+            --max-time 120 -o "$bin" \
+            "$url/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_LINUX_X64_SHA256}  $bin" | sha256sum -c -
+          chmod +x "$bin"
 
       # Verify OSV detection on a planted vulnerable module
       - name: Verify OSV detection (planted case)
@@ -137,12 +140,15 @@ jobs:
           set -euo pipefail
           plant="$RUNNER_TEMP/osv-planted"
           mkdir -p "$plant"
-          printf 'module example.com/osv-planted\n\ngo 1.21\n\nrequire golang.org/x/net v0.16.0\n' > "$plant/go.mod"
+          printf '%s\n' 'module example.com/osv-planted' '' 'go 1.21' '' \
+            'require golang.org/x/net v0.16.0' > "$plant/go.mod"
           rc=0
-          output=$("$RUNNER_TEMP/osv-scanner" scan source --config tools/go/osv-scanner.toml --no-call-analysis=go -L "$plant/go.mod") || rc=$?
+          output=$("$RUNNER_TEMP/osv-scanner" scan source \
+            --config tools/go/osv-scanner.toml --no-call-analysis=go \
+            -L "$plant/go.mod") || rc=$?
           echo "$output"
           if [ "$rc" -ne 1 ] || ! echo "$output" | grep -q "GO-2023-2102"; then
-            echo "::error::Planted vulnerability GO-2023-2102 not reported by osv-scanner (rc $rc)"
+            echo "::error::osv-scanner missed planted GO-2023-2102 (rc $rc)"
             exit 1
           fi
           rm -rf "$plant"
