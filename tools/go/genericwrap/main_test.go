@@ -1,0 +1,195 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+const header = "package p\n\nimport (\n\t\"fmt\"\n\n\t\"example.com/x/arr/v2\"\n\th \"example.com/x/helper\"\n)\n\nvar _ = fmt.Sprint\n\n"
+
+// TestFileFindings checks which returns pass a generic call's error on unwrapped.
+func TestFileFindings(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, body string
+		want       []string
+	}{
+		{"direct generic return", "func F() (*int, error) {\n\treturn arr.GetOne[int]()\n}\n", []string{"13:2 arr.GetOne via 0"}},
+		{"two type arguments", "func F() (*int, error) {\n\treturn arr.Pair[int, string]()\n}\n", []string{"13:2 arr.Pair via 0"}},
+		{"renamed import", "func F() error {\n\treturn h.Do[int]()\n}\n", []string{"13:2 h.Do via 0"}},
+		{"error returned after assignment", "func F() (*int, error) {\n\tv, err := arr.GetOne[int]()\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn v, nil\n}\n", []string{"15:3 arr.GetOne via 13"}},
+		{"var declaration", "func F() error {\n\tvar _, err = arr.GetOne[int]()\n\treturn err\n}\n", []string{"14:2 arr.GetOne via 13"}},
+		{"function literal", "func F() {\n\t_ = func() error {\n\t\treturn h.Do[int]()\n\t}\n}\n", []string{"14:3 h.Do via 0"}},
+		{"wrapped", "func F() (*int, error) {\n\tv, err := arr.GetOne[int]()\n\tif err != nil {\n\t\treturn nil, fmt.Errorf(\"p: get: %w\", err)\n\t}\n\treturn v, nil\n}\n", nil},
+		{"reassigned before return", "func F() error {\n\t_, err := arr.GetOne[int]()\n\terr = h.Plain()\n\treturn err\n}\n", nil},
+		{"error discarded", "func F() error {\n\tv, _ := arr.GetOne[int]()\n\t_ = v\n\treturn nil\n}\n", nil},
+		{"no type arguments", "func F() (*int, error) {\n\treturn arr.GetOne()\n}\n", nil},
+		{"same package generic", "func F() (*int, error) {\n\treturn getOne[int]()\n}\n", nil},
+		{"local value indexed", "func F(fs []func() error) error {\n\treturn fs[0]()\n}\n", nil},
+		{"no error result", "func F() *int {\n\tv, _ := arr.GetOne[int]()\n\treturn v\n}\n", nil},
+		{"bare return", "func F() (err error) {\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", nil},
+		{"outer error in literal", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tg := func() error {\n\t\treturn nil\n\t}\n\t_ = g\n\treturn fmt.Errorf(\"p: %w\", err)\n}\n", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			found, err := fileFindings("p.go", []byte(header+tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make([]string, 0, len(found))
+			for _, f := range found {
+				got = append(got, strings.Join([]string{strconv.Itoa(f.line) + ":" + strconv.Itoa(f.col), f.call, "via", strconv.Itoa(f.via)}, " "))
+			}
+			if strings.Join(got, "|") != strings.Join(tc.want, "|") {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestFileFindingsRejectsInvalidGo checks that a parse error fails the run.
+func TestFileFindingsRejectsInvalidGo(t *testing.T) {
+	t.Parallel()
+	if _, err := fileFindings("bad.go", []byte("package p\nfunc {")); err == nil {
+		t.Fatal("want a parse error")
+	}
+}
+
+// TestParseDiff checks hunk headers, deletions, quoted paths and /dev/null.
+func TestParseDiff(t *testing.T) {
+	t.Parallel()
+	diff := strings.Join([]string{
+		"diff --git a/a.go b/a.go",
+		"--- a/a.go",
+		"+++ b/a.go",
+		"@@ -1,0 +2,3 @@ func F() {",
+		"@@ -9 +12 @@",
+		"@@ -20,2 +22,0 @@",
+		"+++ \"b/sp ace.go\"",
+		"@@ -0,0 +1 @@",
+		"+++ /dev/null",
+		"@@ -1,4 +0,0 @@",
+	}, "\n")
+	got, err := parseDiff(diff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]int{"a.go": {2, 3, 4, 12}, "sp ace.go": {1}}
+	if len(got) != len(want) {
+		t.Fatalf("files: got %d, want %d", len(got), len(want))
+	}
+	for name, lines := range want {
+		set := got[name]
+		if set == nil || len(set.lines) != len(lines) {
+			t.Fatalf("%s: got %v, want %v", name, set, lines)
+		}
+		for _, line := range lines {
+			if !set.has(line) {
+				t.Errorf("%s: line %d not marked", name, line)
+			}
+		}
+	}
+}
+
+// TestParseDiffRejectsMalformedHeaders checks each refused header shape.
+func TestParseDiffRejectsMalformedHeaders(t *testing.T) {
+	t.Parallel()
+	for _, diff := range []string{
+		"+++ c/a.go",
+		"+++ \"b/a.go",
+		"+++ b/a.go\n@@ -1 @@",
+		"+++ b/a.go\n@@ -1 +x @@",
+		"+++ b/a.go\n@@ -1 +1,y @@",
+		"+++ b/a.go\n@@ -1 +1,-1 @@",
+	} {
+		if _, err := parseDiff(diff); err == nil {
+			t.Errorf("%q: want an error", diff)
+		}
+	}
+}
+
+// TestChecked checks which paths the command parses.
+func TestChecked(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]bool{
+		"arr/a.go": true, "a_test.go": false, "a/testdata/b.go": false, "a.md": false, "testdata.go": true,
+	} {
+		if got := checked(name); got != want {
+			t.Errorf("%s: got %v, want %v", name, got, want)
+		}
+	}
+}
+
+// TestRun checks the command against a repository with a base commit and later edits.
+func TestRun(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	git(t, root, "init", "-q", "--template=")
+	old := header + "func Old() (*int, error) {\n\treturn arr.GetOne[int]()\n}\n"
+	write(t, root, "p/p.go", old)
+	write(t, root, "p/p_test.go", "package p\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "base")
+	git(t, root, "branch", "-q", "base")
+
+	var out strings.Builder
+	if err := run(context.Background(), []string{"-C", root, "-base", "base"}, &out); err != nil || out.Len() != 0 {
+		t.Fatalf("unchanged: err %v, output %q", err, out.String())
+	}
+
+	write(t, root, "p/p.go", old+"\nfunc New() (*int, error) {\n\treturn arr.GetOne[int]()\n}\n")
+	write(t, root, "p/fresh.go", header+"func Fresh() error {\n\treturn h.Do[int]()\n}\n")
+	write(t, root, "p/p_test.go", "package p\n\nfunc t() error {\n\treturn arr.Do[int]()\n}\n")
+	out.Reset()
+	err := run(context.Background(), []string{"-C", root, "-base", "base"}, &out)
+	if !errors.Is(err, errFindings) {
+		t.Fatalf("changed: got %v, want errFindings", err)
+	}
+	want := "p/fresh.go:13:2: error from h.Do[...] returned unwrapped; wrap it with fmt.Errorf(\"<module>: <op>: %w\", err)\n" +
+		"p/p.go:17:2: error from arr.GetOne[...] returned unwrapped; wrap it with fmt.Errorf(\"<module>: <op>: %w\", err)\n"
+	if out.String() != want {
+		t.Errorf("changed: got %q, want %q", out.String(), want)
+	}
+}
+
+// TestRunRejectsBadInput checks flag, argument and revision errors.
+func TestRunRejectsBadInput(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	git(t, root, "init", "-q", "--template=")
+	for _, args := range [][]string{{"-nope"}, {"extra"}, {"-C", root, "-base", "no-such-ref"}} {
+		if err := run(context.Background(), args, &strings.Builder{}); err == nil || errors.Is(err, errFindings) {
+			t.Errorf("%q: got %v, want an input error", args, err)
+		}
+	}
+}
+
+// git runs git in dir with a fixed identity and no user configuration.
+func git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+}
+
+// write creates name below root with content.
+func write(t *testing.T, root, name, content string) {
+	t.Helper()
+	target := filepath.Join(root, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

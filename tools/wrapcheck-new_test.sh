@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Why: planted cases for tools/wrapcheck-new.sh: an unwrapped goenvoy helper error on a changed line is refused, one that predates the base is not.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/testlib.sh disable=SC1091
+. "$HERE/testlib.sh"
+REPO_ROOT="$(cd "$HERE/.." && pwd)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+REPO="$WORK/repo"
+MOD="$REPO/planted"
+HELPER="$REPO/plantedhelper"
+
+# Why: fixture commits never read the user's git configuration or signing setup.
+fixture_git() {
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 timeout 60 git -C "$REPO" \
+    -c user.name=fixture -c user.email=fixture@example.invalid "$@"
+}
+
+# Why: run the copied script from the fixture repository, offline and outside any Go workspace.
+run_check() {
+  (cd "$REPO" && GOWORK=off GOFLAGS='' GOPROXY=off GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    bash tools/wrapcheck-new.sh "$@")
+}
+
+# Why: run wrapcheck with the repository's main configuration on the planted module.
+run_main_config() {
+  (cd "$MOD" && GOWORK=off GOFLAGS='' GOPROXY=off \
+    golangci-lint run --config="$REPO_ROOT/.golangci.yml" --enable-only=wrapcheck ./...)
+}
+
+# Why: write planted.go with an unwrapped helper return that predates the base, then the given lines.
+write_planted() {
+  printf '%s\n' 'package planted' '' 'import (' '	"fmt"' '' '	"github.com/golusoris/goenvoy/plantedhelper"' ')' '' \
+    '// Old returns the helper result; its unwrapped error predates the base.' \
+    'func Old(name string) ([]byte, error) {' '	return plantedhelper.Read(name)' '}' '' \
+    '// Wrapped keeps fmt in use.' 'func Wrapped() error { return fmt.Errorf("planted: %w", plantedhelper.ErrNone) }' \
+    "$@" > "$MOD/planted.go"
+}
+
+mkdir -p "$REPO/tools/go/genericwrap" "$MOD" "$HELPER"
+cp "$REPO_ROOT/tools/wrapcheck-new.sh" "$REPO_ROOT/tools/module-dirs.sh" "$REPO/tools/"
+cp "$REPO_ROOT/tools/go/genericwrap/main.go" "$REPO/tools/go/genericwrap/"
+printf '%s\n' 'module github.com/golusoris/goenvoy/tools/go' '' 'go 1.24' > "$REPO/tools/go/go.mod"
+cp "$REPO_ROOT/.golangci-wrapcheck.yml" "$REPO/"
+printf '%s\n' 'module github.com/golusoris/goenvoy/plantedhelper' '' 'go 1.21' > "$HELPER/go.mod"
+printf '%s\n' '// Package plantedhelper stands in for a shared goenvoy helper module such as arr.' \
+  'package plantedhelper' '' 'import "errors"' '' '// ErrNone is a sentinel error.' 'var ErrNone = errors.New("plantedhelper: none")' '' \
+  '// Read fails the way a helper request fails.' \
+  'func Read(name string) ([]byte, error) {' '	return nil, errors.New("plantedhelper: read " + name)' '}' '' \
+  '// Get fails the way arr.GetOne fails.' \
+  'func Get[T any](name string) (*T, error) {' '	return nil, errors.New("plantedhelper: get " + name)' '}' > "$HELPER/helper.go"
+printf '%s\n' 'module example.com/planted' '' 'go 1.21' '' \
+  'require github.com/golusoris/goenvoy/plantedhelper v0.0.0' '' \
+  'replace github.com/golusoris/goenvoy/plantedhelper => ../plantedhelper' > "$MOD/go.mod"
+write_planted
+fixture_git init -q --template=''
+fixture_git add -A
+fixture_git commit -q -m base
+fixture_git branch -q base
+
+expect_pass "no Go change since the base" run_check base
+
+write_planted '' '// New returns the helper result; the branch adds its unwrapped error.' \
+  'func New(name string) ([]byte, error) {' '	return plantedhelper.Read(name)' '}'
+fixture_git commit -q -am "add New"
+expect_pass "main configuration exempts goenvoy helpers (the gap wrapcheck-new closes)" run_main_config
+expect_refusal "unwrapped helper return on a changed line" "planted.go:19:" run_check base
+if run_check base 2>&1 | grep -q 'planted.go:11:'; then
+  echo "FAIL unwrapped helper return on a changed line: reported the return that predates the base" >&2
+  exit 1
+fi
+echo "ok   unwrapped helper return before the base: not reported"
+
+write_planted '' '// New returns the helper result with its error wrapped.' \
+  'func New(name string) ([]byte, error) {' '	b, err := plantedhelper.Read(name)' \
+  '	if err != nil {' '		return nil, fmt.Errorf("planted: read %s: %w", name, err)' '	}' '	return b, nil' '}'
+fixture_git commit -q -am "wrap New"
+expect_pass "wrapped helper return on a changed line" run_check base
+
+write_planted '' '// Generic returns the generic helper result unwrapped, the PR 394 shape.' \
+  'func Generic(name string) (*int, error) {' '	return plantedhelper.Get[int](name)' '}'
+expect_pass "wrapcheck skips explicit type arguments (the gap genericwrap closes)" \
+  bash -c "cd '$MOD' && GOWORK=off GOFLAGS='' GOPROXY=off GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 golangci-lint run --config='$REPO/.golangci-wrapcheck.yml' --new-from-rev=base ./..."
+expect_refusal "unwrapped generic helper return on a changed line" "planted.go:19:2: error from plantedhelper.Get[...]" run_check base
+fixture_git checkout -q -- planted/planted.go
+
+printf '%s\n' 'package planted' '' 'import "github.com/golusoris/goenvoy/plantedhelper"' '' \
+  '// Fresh is in a file git does not track yet.' \
+  'func Fresh(name string) ([]byte, error) {' '	return plantedhelper.Read(name)' '}' > "$MOD/fresh.go"
+expect_refusal "unwrapped helper return in an untracked file" "fresh.go:7:" run_check base
+rm "$MOD/fresh.go"
+
+printf '%s\n' 'package planted' '' 'import (' '	"testing"' '' '	"github.com/golusoris/goenvoy/plantedhelper"' ')' '' \
+  'func TestRead(t *testing.T) {' '	if _, err := read(); err == nil {' '		t.Fatal("want an error")' '	}' '}' '' \
+  'func read() (*int, error) {' '	return plantedhelper.Get[int]("missing")' '}' > "$MOD/planted_test.go"
+expect_pass "unwrapped helper return in a test file" run_check base
+rm "$MOD/planted_test.go"
+
+expect_refusal "unknown base" "no merge base" run_check no-such-ref
