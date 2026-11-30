@@ -13,7 +13,7 @@ list-modules: ## Print every discovered go.mod directory
 test-all: ## go test -race + coverage, all modules
 	@for mod in $(MODULES); do \
 		echo "==> Testing $$mod"; \
-		(cd $$mod && go test -race -count=1 -coverprofile=coverage.out -covermode=atomic ./...) || exit 1; \
+		(cd $$mod && go test -race -count=1 -coverprofile=coverage.out -covermode=atomic ./... ) || exit 1; \
 	done
 
 coverage-check-all: ## Enforce per-module coverage thresholds from tools/coverage-thresholds.json

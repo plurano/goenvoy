@@ -7,7 +7,10 @@ import (
 	"github.com/golusoris/goenvoy/arr/v2"
 )
 
-// GetEpisodes returns all episodes for a series.
+// GetEpisodes returns all episodes for seriesID in one GET /api/v3/episode?seriesId= request.
+// Whisparr v2 rejects unfiltered GET /api/v3/episode calls with HTTP 400 unless seriesId,
+// episodeIds, or episodeFileId is supplied, so full episode enumeration across S series takes S
+// requests. Episode.TvdbID holds a numeric Whisparr metadata scene ID, not a Sonarr/TheTVDB ID.
 func (c *Client) GetEpisodes(ctx context.Context, seriesID int) ([]Episode, error) {
 	path := fmt.Sprintf("/api/v3/episode?seriesId=%d", seriesID)
 	return arr.GetList[Episode](ctx, c.base, path)
@@ -31,7 +34,9 @@ func (c *Client) DeleteEpisodeFile(ctx context.Context, id int) error {
 	return c.base.Delete(ctx, path, nil, nil)
 }
 
-// UpdateEpisode updates an episode (e.g. monitored status).
+// UpdateEpisode updates an episode's monitored status via PUT /api/v3/episode/{id}.
+// Upstream EpisodeController.SetEpisodeMonitored reads only Monitored, so omitting
+// Episode.TvdbID does not overwrite stored metadata.
 func (c *Client) UpdateEpisode(ctx context.Context, ep *Episode) (*Episode, error) {
 	return arr.PutOne[Episode](ctx, c.base, fmt.Sprintf("/api/v3/episode/%d", ep.ID), ep)
 }

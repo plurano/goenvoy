@@ -8,7 +8,8 @@ import (
 	"github.com/golusoris/goenvoy/arr/v2"
 )
 
-// GetAllSeries returns every series configured in the instance.
+// GetAllSeries returns every series configured in the instance in one GET /api/v3/series request.
+// Series.TvdbID holds a numeric Whisparr metadata site ID, not a Sonarr/TheTVDB ID.
 func (c *Client) GetAllSeries(ctx context.Context) ([]Series, error) {
 	return arr.GetList[Series](ctx, c.base, "/api/v3/series")
 }
@@ -25,7 +26,8 @@ func (c *Client) AddSeries(ctx context.Context, series *Series) (*Series, error)
 }
 
 // UpdateSeries updates an existing series. Set moveFiles to true to relocate
-// files when the path changes.
+// files when the path changes. Preserve Series.TvdbID from a prior read because
+// Whisparr v2 Series.ApplyChanges copies TvdbId from the PUT payload.
 func (c *Client) UpdateSeries(ctx context.Context, series *Series, moveFiles bool) (*Series, error) {
 	path := fmt.Sprintf("/api/v3/series/%d?moveFiles=%t", series.ID, moveFiles)
 	return arr.PutOne[Series](ctx, c.base, path, series)

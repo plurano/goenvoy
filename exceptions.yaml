@@ -1,0 +1,21 @@
+---
+# SPDX-FileCopyrightText: 2026 Lusoris <lusoris@proton.me>
+#
+# SPDX-License-Identifier: MIT
+#
+# Why: dated exceptions for repository-level findings that neither the
+# engine's list in .standards.yaml nor a linter configuration can carry.
+# One entry names one rule (no path when the finding has no file), its
+# tracking issue, MEL category, entry date, reason and end date.
+exceptions:
+  - rule: CIIBestPracticesID
+    issue: plurano/goenvoy#117
+    category: A
+    entered: "2026-10-18"
+    expires: "2027-01-16"
+    reason: >-
+      category A (stated interval 90 days, issue 117): code-scanning
+      alert 17; bestpractices.dev project 15901 is at passing but still
+      lists the golusoris/goenvoy repository URL, so the Scorecard lookup
+      for plurano/goenvoy finds no project; editing project 15901 is a
+      signed-in maintainer step; on 2027-01-16 renew or drop the entry
