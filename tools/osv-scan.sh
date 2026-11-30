@@ -31,7 +31,7 @@ fi
 FILES=()
 if [ "$#" -gt 0 ]; then
   for f in "$@"; do
-    if [ ! -r "$f" ]; then
+    if [ ! -f "$f" ] || [ ! -r "$f" ]; then
       echo "osv-scan: cannot read $f" >&2
       exit 2
     fi
@@ -40,7 +40,7 @@ if [ "$#" -gt 0 ]; then
 else
   mapfile -d '' -t FILES < <(git -C "$ROOT" ls-files -z -- '*go.mod')
   for i in "${!FILES[@]}"; do
-    FILES[$i]="$ROOT/${FILES[$i]}"
+    FILES[i]="$ROOT/${FILES[i]}"
   done
 fi
 
