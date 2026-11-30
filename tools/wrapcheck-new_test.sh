@@ -68,8 +68,10 @@ write_planted '' '// New returns the helper result; the branch adds its unwrappe
 fixture_git commit -q -am "add New"
 expect_pass "main configuration exempts goenvoy helpers (the gap wrapcheck-new closes)" run_main_config
 expect_refusal "unwrapped helper return on a changed line" "planted.go:19:" run_check base
-if run_check base 2>&1 | grep -q 'planted.go:11:'; then
-  echo "FAIL unwrapped helper return on a changed line: reported the return that predates the base" >&2
+rc=0
+out=$(run_check base 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] || grep -q 'planted.go:11:' <<<"$out"; then
+  echo "FAIL unwrapped helper return on a changed line: reported the return that predates the base (rc $rc)" >&2
   exit 1
 fi
 echo "ok   unwrapped helper return before the base: not reported"

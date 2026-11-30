@@ -14,6 +14,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io"
 	"log"
 	"os"
@@ -70,11 +71,49 @@ func (f finding) String() string {
 		f.path, f.line, f.col, f.call, where)
 }
 
-// assignment records where an identifier gets a value and, when that value is the error of a
-// generic call to another package, which call.
+// assignment records where a declared variable gets a value and, when that value is the error of
+// a generic call to another package, which call.
 type assignment struct {
 	pos  token.Pos
 	call string
+}
+
+// diffState is where parseDiff stands: the file later hunk headers belong to, and whether a +++
+// line is a file header rather than hunk content.
+type diffState struct {
+	current  *lineSet
+	inHeader bool
+}
+
+// errorFunc is a function whose last result is error: its body, and the name of that result when
+// the function declares one, which a bare return passes on.
+type errorFunc struct {
+	body  *ast.BlockStmt
+	named *ast.Ident
+}
+
+// flow holds what one function body needs to decide whether a generic call's error reaches a
+// return unwrapped: per declaration its assignments and nil guards, plus the regions and returns,
+// and the declaration of the named error result a bare return passes on.
+type flow struct {
+	info    *types.Info
+	imports map[string]bool
+	regions []ast.Node
+	assigns map[types.Object][]assignment
+	guards  map[types.Object][]*ast.IfStmt
+	returns []*ast.ReturnStmt
+	named   types.Object
+}
+
+// stubImporter hands the type checker an empty, complete package for each import path, so the
+// check reads no source outside the file.
+type stubImporter struct{}
+
+// Import returns an empty package named the way importNames names an unrenamed import.
+func (stubImporter) Import(importPath string) (*types.Package, error) {
+	pkg := types.NewPackage(importPath, packageName(importPath))
+	pkg.MarkComplete()
+	return pkg, nil
 }
 
 // main runs the check and exits 1 on findings, 2 on any other error.
@@ -156,37 +195,51 @@ func parseDiff(diff string) (map[string]*lineSet, error) {
 		return nil, fmt.Errorf("diff exceeds %d lines", maxDiffLines)
 	}
 	changed := map[string]*lineSet{}
-	var current *lineSet
+	state := diffState{inHeader: true}
 	for i := 0; i < len(lines) && i < maxDiffLines; i++ {
-		next, err := diffLine(changed, current, lines[i])
-		if err != nil {
+		if err := state.apply(changed, lines[i]); err != nil {
 			return nil, err
 		}
-		current = next
 	}
 	return changed, nil
 }
 
-// diffLine applies one diff line: a +++ header starts a file in changed, a hunk header marks
-// the lines it adds to current. It returns the file that later hunk headers belong to.
-func diffLine(changed map[string]*lineSet, current *lineSet, line string) (*lineSet, error) {
-	if header, ok := strings.CutPrefix(line, "+++ "); ok {
-		name, err := diffPath(header)
-		if err != nil || name == "" {
-			return nil, err
+// apply reads one diff line: diff --git opens a file header, a +++ line inside it names the file,
+// and a hunk header ends the header and marks the lines it adds. Every other line is content.
+func (s *diffState) apply(changed map[string]*lineSet, line string) error {
+	// Why: hunk content lines start with +, -, space or backslash, so an added line "++ x" reads "+++ x".
+	switch {
+	case strings.HasPrefix(line, "diff --git "):
+		s.current, s.inHeader = nil, true
+	case s.inHeader && strings.HasPrefix(line, "+++ "):
+		return s.startFile(changed, strings.TrimPrefix(line, "+++ "))
+	case strings.HasPrefix(line, "@@ "):
+		s.inHeader = false
+		if s.current != nil {
+			return addHunk(s.current, line)
 		}
-		set := &lineSet{lines: map[int]bool{}}
-		changed[name] = set
-		return set, nil
 	}
-	if strings.HasPrefix(line, "@@ ") && current != nil {
-		return current, addHunk(current, line)
+	return nil
+}
+
+// startFile makes the file a +++ header names the one later hunk headers mark; /dev/null names none.
+func (s *diffState) startFile(changed map[string]*lineSet, header string) error {
+	name, err := diffPath(header)
+	if err != nil {
+		return err
 	}
-	return current, nil
+	s.current = nil
+	if name != "" {
+		s.current = &lineSet{lines: map[int]bool{}}
+		changed[name] = s.current
+	}
+	return nil
 }
 
 // diffPath returns the path in a +++ header, or "" for /dev/null.
 func diffPath(header string) (string, error) {
+	// Why: git ends the header with a tab when the path holds a space; a tab inside a path is quoted as \t.
+	header = strings.TrimSuffix(header, "\t")
 	if header == "/dev/null" {
 		return "", nil
 	}
@@ -295,11 +348,21 @@ func fileFindings(name string, src []byte) ([]finding, error) {
 		return nil, fmt.Errorf("parse %s: %w", name, err)
 	}
 	imports := importNames(file)
+	info := declarations(fset, file)
 	var found []finding
-	for _, body := range errorFuncBodies(file) {
-		found = append(found, bodyFindings(fset, body, imports)...)
+	for _, fn := range errorFuncs(file) {
+		found = append(found, collect(fn.body, imports, info, fn.named).findings(fset)...)
 	}
 	return found, nil
+}
+
+// declarations type-checks file on its own and returns which declaration each identifier names.
+func declarations(fset *token.FileSet, file *ast.File) *types.Info {
+	info := &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}}
+	conf := types.Config{Importer: stubImporter{}, Error: func(error) {}}
+	_, typeErr := conf.Check(file.Name.Name, fset, []*ast.File{file}, info)
+	_ = typeErr // Why: imports are empty stubs and the package's other files are absent, so type errors are expected; only Defs and Uses are read.
+	return info
 }
 
 // importNames returns the names under which file refers to its imported packages.
@@ -314,32 +377,39 @@ func importNames(file *ast.File) map[string]bool {
 		if err != nil {
 			continue
 		}
-		name := path.Base(importPath)
-		if majorVersion.MatchString(name) {
-			name = path.Base(path.Dir(importPath))
-		}
-		names[name] = true
+		names[packageName(importPath)] = true
 	}
 	return names
 }
 
-// errorFuncBodies returns the body of every function declaration and literal whose last result is error.
-func errorFuncBodies(file *ast.File) []*ast.BlockStmt {
-	var bodies []*ast.BlockStmt
+// packageName returns the name an unrenamed import of importPath gets: its last element, or the
+// element before a /vN major-version suffix.
+func packageName(importPath string) string {
+	name := path.Base(importPath)
+	if majorVersion.MatchString(name) {
+		name = path.Base(path.Dir(importPath))
+	}
+	return name
+}
+
+// errorFuncs returns every function declaration and literal whose last result is error, with the
+// name of that result when it has one.
+func errorFuncs(file *ast.File) []errorFunc {
+	var funcs []errorFunc
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch fn := n.(type) {
 		case *ast.FuncDecl:
 			if fn.Body != nil && returnsError(fn.Type) {
-				bodies = append(bodies, fn.Body)
+				funcs = append(funcs, errorFunc{body: fn.Body, named: namedResult(fn.Type)})
 			}
 		case *ast.FuncLit:
 			if returnsError(fn.Type) {
-				bodies = append(bodies, fn.Body)
+				funcs = append(funcs, errorFunc{body: fn.Body, named: namedResult(fn.Type)})
 			}
 		}
 		return true
 	})
-	return bodies
+	return funcs
 }
 
 // returnsError reports whether the last result of fn is the predeclared error type.
@@ -351,91 +421,232 @@ func returnsError(fn *ast.FuncType) bool {
 	return ok && id.Name == "error"
 }
 
-// bodyFindings checks the returns of one function body; nested function literals are checked on their own.
-func bodyFindings(fset *token.FileSet, body *ast.BlockStmt, imports map[string]bool) []finding {
-	assigned := map[string][]assignment{}
-	var returns []*ast.ReturnStmt
+// namedResult returns the name of the last result of fn, or nil when that result is unnamed or _.
+func namedResult(fn *ast.FuncType) *ast.Ident {
+	names := fn.Results.List[len(fn.Results.List)-1].Names
+	if len(names) == 0 || names[len(names)-1].Name == "_" {
+		return nil
+	}
+	return names[len(names)-1]
+}
+
+// collect walks one function body, outside nested function literals (checked on their own), for
+// its regions, assignments, nil guards and returns; named is the name of its error result, or nil.
+func collect(body *ast.BlockStmt, imports map[string]bool, info *types.Info, named *ast.Ident) *flow {
+	fl := &flow{info: info, imports: imports, assigns: map[types.Object][]assignment{}, guards: map[types.Object][]*ast.IfStmt{}}
+	if named != nil {
+		fl.named = info.Defs[named]
+	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch s := n.(type) {
 		case *ast.FuncLit:
 			return false
+		case *ast.BlockStmt, *ast.CaseClause, *ast.CommClause:
+			fl.regions = append(fl.regions, s)
+		case *ast.ForStmt:
+			fl.notePost(s)
 		case *ast.AssignStmt:
-			record(assigned, s.Lhs, s.Rhs, s.Pos(), imports)
+			fl.record(s.Lhs, s.Rhs, s.Pos())
 		case *ast.ValueSpec:
-			lhs := make([]ast.Expr, len(s.Names))
-			for i, id := range s.Names {
-				lhs[i] = id
-			}
-			record(assigned, lhs, s.Values, s.Pos(), imports)
+			fl.record(identExprs(s.Names), s.Values, s.Pos())
+		case *ast.IfStmt:
+			fl.noteGuard(s)
 		case *ast.ReturnStmt:
-			returns = append(returns, s)
+			fl.returns = append(fl.returns, s)
 		}
 		return true
 	})
+	return fl
+}
+
+// identExprs returns ids as expressions.
+func identExprs(ids []*ast.Ident) []ast.Expr {
+	exprs := make([]ast.Expr, len(ids))
+	for i, id := range ids {
+		exprs[i] = id
+	}
+	return exprs
+}
+
+// findings returns the returns of the body that pass on a generic call's error unwrapped.
+func (fl *flow) findings(fset *token.FileSet) []finding {
 	var found []finding
-	for _, r := range returns {
-		if f, ok := returnFinding(fset, r, assigned, imports); ok {
+	for _, r := range fl.returns {
+		if f, ok := fl.returnFinding(fset, r); ok {
 			found = append(found, f)
 		}
 	}
 	return found
 }
 
-// record notes, for each identifier on the left, where it is assigned and whether the last one
-// receives the error of a generic call to another package.
-func record(assigned map[string][]assignment, lhs, rhs []ast.Expr, pos token.Pos, imports map[string]bool) {
+// notePost makes the post statement of s a region of its own: it runs only after an iteration, so
+// it holds no return and an assignment in it never counts as running before one.
+func (fl *flow) notePost(s *ast.ForStmt) {
+	if s.Post != nil {
+		fl.regions = append(fl.regions, s.Post)
+	}
+}
+
+// record notes, for each identifier on the left, an assignment to its declaration and whether the
+// last one receives the error of a generic call to another package.
+func (fl *flow) record(lhs, rhs []ast.Expr, pos token.Pos) {
 	call := ""
 	if len(rhs) == 1 {
-		call, _ = genericCall(rhs[0], imports)
+		call, _ = genericCall(rhs[0], fl.imports)
 	}
 	for i, expr := range lhs {
-		id, ok := expr.(*ast.Ident)
-		if !ok || id.Name == "_" {
+		obj := fl.object(expr)
+		if obj == nil {
 			continue
 		}
 		a := assignment{pos: pos}
 		if i == len(lhs)-1 {
 			a.call = call
 		}
-		assigned[id.Name] = append(assigned[id.Name], a)
+		fl.assigns[obj] = append(fl.assigns[obj], a)
 	}
 }
 
-// returnFinding reports a return whose last result is a generic call to another package, or an
-// identifier whose latest earlier assignment received that call's error.
-func returnFinding(fset *token.FileSet, r *ast.ReturnStmt, assigned map[string][]assignment, imports map[string]bool) (finding, bool) {
-	if len(r.Results) == 0 {
-		return finding{}, false
+// object returns the declaration that expr names when expr is an identifier other than _, else nil.
+func (fl *flow) object(expr ast.Expr) types.Object {
+	id, ok := expr.(*ast.Ident)
+	if !ok || id.Name == "_" {
+		return nil
 	}
+	return fl.info.ObjectOf(id)
+}
+
+// noteGuard records s as a nil guard for O when s is "if O != nil { ... }" with no init and no
+// else, and its body ends in a return or assigns O in one of its own statements.
+func (fl *flow) noteGuard(s *ast.IfStmt) {
+	if s.Init != nil || s.Else != nil {
+		return
+	}
+	obj := fl.nonNilTest(s.Cond)
+	if obj == nil || !fl.clears(s.Body, obj) {
+		return
+	}
+	fl.guards[obj] = append(fl.guards[obj], s)
+}
+
+// nonNilTest returns the declaration O when cond is "O != nil", else nil.
+func (fl *flow) nonNilTest(cond ast.Expr) types.Object {
+	test, ok := cond.(*ast.BinaryExpr)
+	if !ok || test.Op != token.NEQ {
+		return nil
+	}
+	if y, ok := test.Y.(*ast.Ident); !ok || y.Name != "nil" {
+		return nil
+	}
+	return fl.object(test.X)
+}
+
+// clears reports whether body ends in a return or assigns obj in one of its own statements.
+func (fl *flow) clears(body *ast.BlockStmt, obj types.Object) bool {
+	if n := len(body.List); n > 0 {
+		if _, ok := body.List[n-1].(*ast.ReturnStmt); ok {
+			return true
+		}
+	}
+	for _, stmt := range body.List {
+		if as, ok := stmt.(*ast.AssignStmt); ok && fl.assignsTo(as, obj) {
+			return true
+		}
+	}
+	return false
+}
+
+// assignsTo reports whether obj is among the identifiers on the left of as.
+func (fl *flow) assignsTo(as *ast.AssignStmt, obj types.Object) bool {
+	for _, expr := range as.Lhs {
+		if fl.object(expr) == obj {
+			return true
+		}
+	}
+	return false
+}
+
+// returnFinding reports a return whose last result is a generic call to another package, or an
+// identifier whose value can still be the error of such a call; a bare return passes on the
+// named error result.
+func (fl *flow) returnFinding(fset *token.FileSet, r *ast.ReturnStmt) (finding, bool) {
 	pos := fset.Position(r.Pos())
 	f := finding{path: pos.Filename, line: pos.Line, col: pos.Column}
-	last := r.Results[len(r.Results)-1]
-	if call, ok := genericCall(last, imports); ok {
-		f.call = call
-		return f, true
+	obj := fl.named
+	if n := len(r.Results); n > 0 {
+		last := r.Results[n-1]
+		if call, ok := genericCall(last, fl.imports); ok {
+			f.call = call
+			return f, true
+		}
+		obj = fl.object(last)
 	}
-	id, ok := last.(*ast.Ident)
-	if !ok {
+	if obj == nil {
 		return finding{}, false
 	}
-	a, ok := latestBefore(assigned[id.Name], r.Pos())
-	if !ok || a.call == "" {
+	a, ok := fl.liveSource(obj, r.Pos())
+	if !ok {
 		return finding{}, false
 	}
 	f.call, f.via = a.call, fset.Position(a.pos).Line
 	return f, true
 }
 
-// latestBefore returns the assignment that starts last before pos.
-func latestBefore(list []assignment, pos token.Pos) (assignment, bool) {
+// liveSource returns the latest assignment of a generic call's error to obj before pos whose value
+// can still reach pos.
+func (fl *flow) liveSource(obj types.Object, pos token.Pos) (assignment, bool) {
 	var best assignment
 	found := false
-	for _, a := range list {
-		if a.pos < pos && (!found || a.pos > best.pos) {
+	for _, a := range fl.assigns[obj] {
+		if a.call != "" && a.pos < pos && (!found || a.pos > best.pos) && fl.live(obj, a.pos, pos) {
 			best, found = a, true
 		}
 	}
 	return best, found
+}
+
+// live reports whether the value assigned to obj at from can still be obj's value at pos: no later
+// assignment and no nil guard runs on every path between them.
+func (fl *flow) live(obj types.Object, from, pos token.Pos) bool {
+	return !fl.overwritten(obj, from, pos) && !fl.guarded(obj, from, pos)
+}
+
+// overwritten reports whether an assignment to obj after from, in a region that holds pos, runs
+// before pos on every path.
+func (fl *flow) overwritten(obj types.Object, from, pos token.Pos) bool {
+	for _, w := range fl.assigns[obj] {
+		if from < w.pos && w.pos < pos && holds(fl.regionOf(w.pos), pos) {
+			return true
+		}
+	}
+	return false
+}
+
+// guarded reports whether a nil guard for obj after from ends before pos in a region that holds pos.
+func (fl *flow) guarded(obj types.Object, from, pos token.Pos) bool {
+	for _, g := range fl.guards[obj] {
+		if from < g.Pos() && g.End() <= pos && holds(fl.regionOf(g.Pos()), pos) {
+			return true
+		}
+	}
+	return false
+}
+
+// regionOf returns the innermost region of the body that holds pos: a block, a case or select
+// clause, or a for statement's post statement.
+func (fl *flow) regionOf(pos token.Pos) ast.Node {
+	var best ast.Node
+	for _, r := range fl.regions {
+		if holds(r, pos) && (best == nil || r.Pos() > best.Pos()) {
+			best = r
+		}
+	}
+	return best
+}
+
+// holds reports whether region spans pos.
+func holds(region ast.Node, pos token.Pos) bool {
+	return region != nil && region.Pos() <= pos && pos < region.End()
 }
 
 // genericCall returns "pkg.Func" when expr calls a function of an imported package with explicit type arguments.

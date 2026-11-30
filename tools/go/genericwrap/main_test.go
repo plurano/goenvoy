@@ -33,8 +33,24 @@ func TestFileFindings(t *testing.T) {
 		{"same package generic", "func F() (*int, error) {\n\treturn getOne[int]()\n}\n", nil},
 		{"local value indexed", "func F(fs []func() error) error {\n\treturn fs[0]()\n}\n", nil},
 		{"no error result", "func F() *int {\n\tv, _ := arr.GetOne[int]()\n\treturn v\n}\n", nil},
-		{"bare return", "func F() (err error) {\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", nil},
+		{"bare return", "func F() (err error) {\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", []string{"14:2 arr.GetOne via 13"}},
+		{"bare return with a named value", "func F() (v *int, err error) {\n\tv, err = arr.GetOne[int]()\n\treturn\n}\n", []string{"14:2 arr.GetOne via 13"}},
+		{"bare return after a wrap", "func F() (err error) {\n\t_, err = arr.GetOne[int]()\n\tif err != nil {\n\t\terr = fmt.Errorf(\"p: %w\", err)\n\t}\n\treturn\n}\n", nil},
+		{"bare return of a literal's own result", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tg := func() (err error) {\n\t\treturn\n\t}\n\t_ = g\n\treturn fmt.Errorf(\"p: %w\", err)\n}\n", nil},
+		{"bare return of a blank result", "func F() (_ error) {\n\t_, _ = arr.GetOne[int]()\n\treturn\n}\n", nil},
 		{"outer error in literal", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tg := func() error {\n\t\treturn nil\n\t}\n\t_ = g\n\treturn fmt.Errorf(\"p: %w\", err)\n}\n", nil},
+		{"shadowed inner declaration", "func F(base error, cond bool) error {\n\terr := fmt.Errorf(\"load: %w\", base)\n\tif cond {\n\t\t_, err := arr.GetOne[int]()\n\t\tif err != nil {\n\t\t\treturn fmt.Errorf(\"load: %w\", err)\n\t\t}\n\t}\n\treturn err\n}\n", nil},
+		{"same declaration in a nested block", "func F(c bool) error {\n\tif c {\n\t\t_, err := arr.GetOne[int]()\n\t\treturn err\n\t}\n\treturn nil\n}\n", []string{"15:3 arr.GetOne via 14"}},
+		{"conditional overwrite", "func F(c bool) error {\n\t_, err := arr.GetOne[int]()\n\tif c {\n\t\terr = nil\n\t}\n\treturn err\n}\n", []string{"17:2 arr.GetOne via 13"}},
+		{"unconditional overwrite", "func F() error {\n\t_, err := arr.GetOne[int]()\n\terr = nil\n\treturn err\n}\n", nil},
+		{"nil guard that wraps", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif err != nil {\n\t\terr = fmt.Errorf(\"p: %w\", err)\n\t}\n\treturn err\n}\n", nil},
+		{"nil guard that returns", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif err != nil {\n\t\treturn fmt.Errorf(\"p: %w\", err)\n\t}\n\treturn err\n}\n", nil},
+		{"guard without overwrite", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif err != nil {\n\t\th.Note(err)\n\t}\n\treturn err\n}\n", []string{"17:2 arr.GetOne via 13"}},
+		{"guard in a conditional block", "func F(c bool) error {\n\t_, err := arr.GetOne[int]()\n\tif c {\n\t\tif err != nil {\n\t\t\treturn fmt.Errorf(\"p: %w\", err)\n\t\t}\n\t}\n\treturn err\n}\n", []string{"19:2 arr.GetOne via 13"}},
+		{"overwrite in a for body", "func F(c bool) error {\n\t_, err := arr.GetOne[int]()\n\tfor c {\n\t\terr = nil\n\t}\n\treturn err\n}\n", []string{"17:2 arr.GetOne via 13"}},
+		{"overwrite in a for post statement", "func F(n int) error {\n\t_, err := arr.GetOne[int]()\n\tfor i := 0; i < n; i, err = i+1, nil {\n\t}\n\treturn err\n}\n", []string{"16:2 arr.GetOne via 13"}},
+		{"overwrite in a case clause", "func F(k int) error {\n\t_, err := arr.GetOne[int]()\n\tswitch k {\n\tcase 1:\n\t\terr = nil\n\t}\n\treturn err\n}\n", []string{"18:2 arr.GetOne via 13"}},
+		{"overwrite before a return in the same case clause", "func F(k int) error {\n\t_, err := arr.GetOne[int]()\n\tswitch k {\n\tcase 1:\n\t\terr = nil\n\t\treturn err\n\t}\n\treturn nil\n}\n", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,7 +78,8 @@ func TestFileFindingsRejectsInvalidGo(t *testing.T) {
 	}
 }
 
-// TestParseDiff checks hunk headers, deletions, quoted paths and /dev/null.
+// TestParseDiff checks hunk headers, deletions, quoted paths, the tab git appends to a path with a
+// space, /dev/null, and an added line that reads like a +++ header.
 func TestParseDiff(t *testing.T) {
 	t.Parallel()
 	diff := strings.Join([]string{
@@ -72,8 +89,21 @@ func TestParseDiff(t *testing.T) {
 		"@@ -1,0 +2,3 @@ func F() {",
 		"@@ -9 +12 @@",
 		"@@ -20,2 +22,0 @@",
-		"+++ \"b/sp ace.go\"",
+		"diff --git \"a/q\\tx.go\" \"b/q\\tx.go\"",
+		"--- \"a/q\\tx.go\"",
+		"+++ \"b/q\\tx.go\"",
 		"@@ -0,0 +1 @@",
+		"diff --git a/sp ace.go b/sp ace.go",
+		"--- a/sp ace.go\t",
+		"+++ b/sp ace.go\t",
+		"@@ -1,0 +2 @@ a",
+		"+++ b/ghost.go",
+		"diff --git \"a/a b\\tc.go\" \"b/a b\\tc.go\"",
+		"--- /dev/null",
+		"+++ \"b/a b\\tc.go\"\t",
+		"@@ -0,0 +1 @@",
+		"diff --git a/gone.go b/gone.go",
+		"--- a/gone.go",
 		"+++ /dev/null",
 		"@@ -1,4 +0,0 @@",
 	}, "\n")
@@ -81,7 +111,7 @@ func TestParseDiff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][]int{"a.go": {2, 3, 4, 12}, "sp ace.go": {1}}
+	want := map[string][]int{"a.go": {2, 3, 4, 12}, "q\tx.go": {1}, "sp ace.go": {2}, "a b\tc.go": {1}}
 	if len(got) != len(want) {
 		t.Fatalf("files: got %d, want %d", len(got), len(want))
 	}
