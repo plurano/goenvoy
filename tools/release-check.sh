@@ -27,7 +27,10 @@ PREV_WT=""
 cleanup() {
   rm -rf "$BIN_DIR"
   if [ -n "$PREV_WT" ] && [ -d "$PREV_WT" ]; then
-    git worktree remove --force "$PREV_WT" >/dev/null 2>&1 || true
+    # Why: under set -e a failing EXIT-trap command replaces the exit status, so the removal is tested and reported instead.
+    if ! git worktree remove --force "$PREV_WT" >/dev/null; then
+      echo "warning: could not remove worktree $PREV_WT" >&2
+    fi
   fi
 }
 trap cleanup EXIT
@@ -63,7 +66,7 @@ if command -v jq >/dev/null 2>&1; then
   COVERAGE=$(go tool cover -func=coverage.out | awk '/^total/{gsub("%","",$3); print $3}')
   if [ -z "$COVERAGE" ]; then
     echo "   no executable statements - skipping coverage threshold"
-  elif [ "$COVERAGE" = "0.0" ] && [ "$(grep -cv '^mode:' coverage.out || true)" -eq 0 ]; then
+  elif [ "$COVERAGE" = "0.0" ] && [ "$(awk '!/^mode:/ { n++ } END { print n + 0 }' coverage.out)" -eq 0 ]; then
     echo "   no executable statements - skipping coverage threshold"
   else
     echo "   coverage ${COVERAGE}% (threshold ${THRESHOLD}%)"
@@ -90,7 +93,7 @@ echo "==> gosec"
 "$BIN_DIR/gosec" -quiet -exclude-generated ./...
 
 echo "==> apidiff vs previous tag"
-PREV=$(git tag --list "${MOD}/v*" --sort=-v:refname | head -n 1 || true)
+PREV=$(git for-each-ref --count=1 --sort=-v:refname --format='%(refname:strip=2)' "refs/tags/${MOD}/v*")
 if [ -z "$PREV" ]; then
   echo "   no previous ${MOD}/v* tag — first release, skipping apidiff"
 else

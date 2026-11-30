@@ -32,7 +32,7 @@ coverage-check-all: ## Enforce per-module coverage thresholds from tools/coverag
 			continue; \
 		fi; \
 		if [ "$$cov" = "0.0" ]; then \
-			cov_lines=$$(grep -cv '^mode:' "$$file" || true); \
+			cov_lines=$$(awk '!/^mode:/ { n++ } END { print n + 0 }' "$$file"); \
 			if [ "$$cov_lines" -eq 0 ]; then \
 				echo "==> Coverage $$key: no executable statements, skipping"; \
 				continue; \
@@ -47,7 +47,7 @@ coverage-check-all: ## Enforce per-module coverage thresholds from tools/coverag
 
 cover-all: test-all ## Generate coverage.html per module
 	@for mod in $(MODULES); do \
-		(cd $$mod && go tool cover -html=coverage.out -o coverage.html) || true; \
+		(cd $$mod && go tool cover -html=coverage.out -o coverage.html) || exit 1; \
 	done
 
 lint-all: ## golangci-lint run, all modules

@@ -1,10 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-11-07T14:01:26Z",
+  "generated_at": "2026-11-30T08:12:23Z",
   "repository": "plurano/goenvoy",
-  "commit_sha": "7e434fab2687355e2e973b4cf3bfaf6a147b6c24",
-  "total_infractions": 5,
-  "increase_rationale": "adoption baseline",
+  "commit_sha": "642ab236f5e6c51e089cd361a611b9c926c44ccc",
+  "total_infractions": 1,
   "infractions": [
     {
       "rule_id": "RELEASE-TEST-LEVEL",
@@ -13,38 +12,6 @@
       "message": "missing release test level integration for profile library-client: no tracked file matches paths [**/*_integration_test.go **/integration/** **/tests/integration/** **/test/integration/** **/*.integration.ts **/*.integration.js **/test_*_integration.py]",
       "anchor": "level:library-client:integration",
       "fingerprint": ".standards.yaml:RELEASE-TEST-LEVEL:level:library-client:integration#1"
-    },
-    {
-      "rule_id": "HISS-07",
-      "file_path": "tools/gen-release-please.sh",
-      "line_number": 64,
-      "message": "'|| true' discards the command's failure; handle the exit status or test the condition instead",
-      "anchor": "text:cd500bb93b22",
-      "fingerprint": "tools/gen-release-please.sh:HISS-07:text:cd500bb93b22#1"
-    },
-    {
-      "rule_id": "HISS-07",
-      "file_path": "tools/release-check.sh",
-      "line_number": 30,
-      "message": "'|| true' discards the command's failure; handle the exit status or test the condition instead",
-      "anchor": "fn:cleanup",
-      "fingerprint": "tools/release-check.sh:HISS-07:fn:cleanup#1"
-    },
-    {
-      "rule_id": "HISS-07",
-      "file_path": "tools/release-check.sh",
-      "line_number": 66,
-      "message": "'|| true' discards the command's failure; handle the exit status or test the condition instead",
-      "anchor": "text:845e35d2eaee",
-      "fingerprint": "tools/release-check.sh:HISS-07:text:845e35d2eaee#1"
-    },
-    {
-      "rule_id": "HISS-07",
-      "file_path": "tools/release-check.sh",
-      "line_number": 93,
-      "message": "'|| true' discards the command's failure; handle the exit status or test the condition instead",
-      "anchor": "text:b4a18ae0b684",
-      "fingerprint": "tools/release-check.sh:HISS-07:text:b4a18ae0b684#1"
     }
   ]
 }
