@@ -65,29 +65,37 @@ func testFiles(root string) ([]string, error) {
 		if err != nil {
 			return fmt.Errorf("walk %s: %w", path, err)
 		}
-		name := entry.Name()
-		if entry.IsDir() {
-			if path != root && (strings.HasPrefix(name, ".") || name == "testdata" || name == "vendor" || name == "node_modules") {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return nil
-		}
-		if strings.HasSuffix(name, "_test.go") {
+		keep, walkErr := visit(root, path, entry)
+		if keep {
 			files = append(files, path)
 		}
-		return nil
+		return walkErr
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list test files under %s: %w", root, err)
 	}
 	if len(files) > 5000 {
 		return nil, errors.New("more than 5000 test files")
 	}
 	sort.Strings(files)
 	return files, nil
+}
+
+// visit reports whether entry is a regular _test.go file, and returns fs.SkipDir for a directory below root that testFiles skips.
+func visit(root, path string, entry fs.DirEntry) (bool, error) {
+	name := entry.Name()
+	if entry.IsDir() {
+		if path != root && skippedDir(name) {
+			return false, fs.SkipDir
+		}
+		return false, nil
+	}
+	return entry.Type().IsRegular() && strings.HasSuffix(name, "_test.go"), nil
+}
+
+// skippedDir reports whether testFiles skips a directory with this name: hidden, testdata, vendor or node_modules.
+func skippedDir(name string) bool {
+	return strings.HasPrefix(name, ".") || name == "testdata" || name == "vendor" || name == "node_modules"
 }
 
 // unplayable parses one test file and returns the examples go/doc gives no playable form, and how many examples the file holds.
