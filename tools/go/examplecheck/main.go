@@ -16,12 +16,14 @@ import (
 	"strings"
 )
 
+// main runs examplecheck on the command-line arguments and exits 1 on any finding or error.
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
 		log.New(os.Stderr, "examplecheck: ", 0).Fatal(err)
 	}
 }
 
+// run checks every _test.go file under -root DIR, writes one line per example without a playable form, and returns an error when it found any.
 func run(args []string, out io.Writer) error {
 	if len(args) != 2 || args[0] != "-root" {
 		return errors.New("usage: examplecheck -root DIR")
@@ -30,14 +32,14 @@ func run(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var total int
+	var total, count int
 	for _, path := range files {
 		names, examples, err := unplayable(path)
 		if err != nil {
 			return err
 		}
 		total += len(names)
-		examples += 0 // placeholder to match signature
+		count += examples
 		rel, err := filepath.Rel(args[1], path)
 		if err != nil {
 			return fmt.Errorf("relative path for %s: %w", path, err)
@@ -49,10 +51,11 @@ func run(args []string, out io.Writer) error {
 	if total > 0 {
 		return fmt.Errorf("%d example(s) without a playable form", total)
 	}
-	fmt.Fprintf(out, "examplecheck: %d example(s) in %d file(s) playable\n", total, len(files))
+	fmt.Fprintf(out, "examplecheck: %d example(s) in %d file(s) playable\n", count, len(files))
 	return nil
 }
 
+// testFiles lists the _test.go files under root, skipping hidden, testdata, vendor and node_modules directories.
 func testFiles(root string) ([]string, error) {
 	var files []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -84,6 +87,7 @@ func testFiles(root string) ([]string, error) {
 	return files, nil
 }
 
+// unplayable parses one test file and returns the examples go/doc gives no playable form, and how many examples the file holds.
 func unplayable(path string) (names []string, examples int, err error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
