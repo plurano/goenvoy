@@ -114,3 +114,43 @@ jobs:
         run: |
           set -euo pipefail
           trivy fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 .
+
+      # Why: a separate job would add a required status context, which the
+      # live branch ruleset must carry before a commit with it passes the audit.
+      # Download and verify osv-scanner at the version and sha256 pinned in
+      # tools/tool-versions.env
+      - name: Install osv-scanner
+        shell: bash
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          . tools/tool-versions.env
+          curl -q --proto '=https' --proto-redir '=https' -fsSL --max-time 120 -o "$RUNNER_TEMP/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_LINUX_X64_SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+
+      # Verify OSV detection on a planted vulnerable module
+      - name: Verify OSV detection (planted case)
+        shell: bash
+        run: |
+          set -euo pipefail
+          plant="$RUNNER_TEMP/osv-planted"
+          mkdir -p "$plant"
+          printf 'module example.com/osv-planted\n\ngo 1.21\n\nrequire golang.org/x/net v0.16.0\n' > "$plant/go.mod"
+          rc=0
+          output=$("$RUNNER_TEMP/osv-scanner" scan source --config tools/go/osv-scanner.toml --no-call-analysis=go -L "$plant/go.mod") || rc=$?
+          echo "$output"
+          if [ "$rc" -ne 1 ] || ! echo "$output" | grep -q "GO-2023-2102"; then
+            echo "::error::Planted vulnerability GO-2023-2102 not reported by osv-scanner (rc $rc)"
+            exit 1
+          fi
+          rm -rf "$plant"
+
+      # Scan every tracked go.mod with all severities; Scorecard counts every
+      # OSV entry of a required module, called or not
+      - name: Scan every tracked go.mod (OSV, all severities)
+        shell: bash
+        run: make osv-scan
+        env:
+          OSV_SCANNER: ${{ runner.temp }}/osv-scanner
