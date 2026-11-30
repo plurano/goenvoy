@@ -31,6 +31,20 @@
     },
     {
       "customType": "regex",
+      "description": "Update the osv-scanner version of the pre-merge OSV scan; its linux_amd64 asset sha256 follows by hand and fails the job closed until it does.",
+      "managerFilePatterns": [
+        "/^tools/tool-versions\\.env$/"
+      ],
+      "matchStrings": [
+        "OSV_SCANNER_VERSION=(?<currentValue>[^\\s]+)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "google/osv-scanner",
+      "extractVersionTemplate": "^v(?<version>.*)$",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
       "description": "Upstream OpenAPI spec pins on a release: repository, release tag and commit of each entry, in this order (upstream/README.md).",
       "managerFilePatterns": [
         "/^upstream/specs\\.yaml$/"
