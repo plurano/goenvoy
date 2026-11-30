@@ -9,7 +9,11 @@ import (
 	"github.com/golusoris/goenvoy/arr/v2"
 )
 
-// GetAllMovies returns every movie/scene configured in the instance.
+// GetAllMovies returns every movie/scene configured in the instance in one GET /api/v3/movie request.
+// On Whisparr-Eros 3.6.x, Movie.PerformerForeignIDs holds cached StashDB performer UUIDs after
+// per-item metadata refresh (nil when omitted or SQL NULL on pre-3.6 or unrefreshed pre-016 rows;
+// []string{} on bulk MapMovie imports or refreshed items with zero Stash-linked cast); GetMovie
+// reads the same MovieMetadata row without hydrating cast, so call GetCredits for stored credits.
 func (c *ClientV3) GetAllMovies(ctx context.Context) ([]Movie, error) {
 	return arr.GetList[Movie](ctx, c.base, "/api/v3/movie")
 }
@@ -25,8 +29,12 @@ func (c *ClientV3) AddMovie(ctx context.Context, movie *Movie) (*Movie, error) {
 	return arr.PostOne[Movie](ctx, c.base, "/api/v3/movie", movie)
 }
 
-// UpdateMovie updates an existing movie/scene. Set moveFiles to true to
-// relocate files when the path changes.
+// UpdateMovie updates an existing movie/scene. Set moveFiles to true to relocate
+// files when Path changes. Upstream Movie.ApplyChanges copies only Path,
+// QualityProfileId, Monitored, RootFolderPath, Tags, and AddOptions, so omitting
+// zero or empty metadata fields (ForeignID, StashID, TmdbID, ImdbID, TpdbID,
+// PerformerForeignIDs, Credits, ItemType) leaves stored MovieMetadata intact;
+// preserve editable fields and Tags from a prior read so they are not reset.
 func (c *ClientV3) UpdateMovie(ctx context.Context, movie *Movie, moveFiles bool) (*Movie, error) {
 	path := fmt.Sprintf("/api/v3/movie/%d?moveFiles=%t", movie.ID, moveFiles)
 	return arr.PutOne[Movie](ctx, c.base, path, movie)
