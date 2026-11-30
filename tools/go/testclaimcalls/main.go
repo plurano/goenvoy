@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"io"
 	"os"
@@ -280,7 +281,7 @@ func claimAt(text string, m []int, pairs map[int]int) (string, bool) {
 	if !closed || end+1 >= len(text) || text[end+1] != '(' {
 		return "", false
 	}
-	args := stripSpace(text[open+1 : end])
+	args := normalize(text[open+1 : end])
 	if args == "" {
 		return "", false
 	}
@@ -307,12 +308,39 @@ func closers(text string) map[int]int {
 	return pairs
 }
 
-// stripSpace removes all white space from s so claim and call type arguments compare equal.
-func stripSpace(s string) string {
-	return strings.Join(strings.Fields(s), "")
+// normalize returns the Go tokens of s without comments or semicolons, separated by one space only where two names,
+// keywords or literals meet, so claim and call type arguments compare equal; literals keep their text.
+func normalize(s string) string {
+	fset := token.NewFileSet()
+	var sc scanner.Scanner
+	// Why: a scan error only yields text that matches no claim, so no error handler is needed.
+	sc.Init(fset.AddFile("", fset.Base(), len(s)), []byte(s), nil, 0)
+	var b strings.Builder
+	prevWord := false
+	// Why: every token but EOF and one semicolon the scanner inserts at the end consumes at least one byte.
+	for range len(s) + 2 {
+		_, tok, lit := sc.Scan()
+		switch {
+		case tok == token.EOF:
+			return b.String()
+		case tok == token.SEMICOLON:
+			// Why: a line end can stand in for a written field separator, as in struct{a int; b int} over three lines.
+			continue
+		case lit == "":
+			lit = tok.String()
+		}
+		word := tok.IsLiteral() || tok.IsKeyword()
+		if word && prevWord {
+			// Why: func(a int) and func(aint) differ only in this space.
+			b.WriteByte(' ')
+		}
+		b.WriteString(lit)
+		prevWord = word
+	}
+	return b.String()
 }
 
-// callee is the name of one call's function: its dotted selector base and its bracketed index source, if any.
+// callee is the name of one call's function: its dotted selector base and its normalized bracketed index, if any.
 type callee struct {
 	base, args string
 	// indexed is true when args index a value, such as handlers[i](x), rather than instantiate a generic function.
@@ -340,30 +368,32 @@ func callNames(fset *token.FileSet, src []byte, fd *ast.FuncDecl) map[string]boo
 	return set
 }
 
-// funName returns the callee of a call's function expression, or false when it ends in no name.
-func funName(fset *token.FileSet, src []byte, fun ast.Expr, locals map[string]bool) (callee, bool) {
-	switch x := fun.(type) {
+// funName returns the callee of a call's function expression, read without parentheses around it or around an
+// indexed base, or false when it ends in no name.
+func funName(fset *token.FileSet, src []byte, fun ast.Expr, locals scopes) (callee, bool) {
+	switch x := ast.Unparen(fun).(type) {
 	case *ast.Ident, *ast.SelectorExpr:
 		base, ok := selectorBase(x)
 		return callee{base: base}, ok
 	case *ast.IndexExpr:
-		base, ok := selectorBase(x.X)
+		base, ok := selectorBase(ast.Unparen(x.X))
 		indexed := indexesValue(x, locals)
 		return callee{base: base, args: indexArgs(fset, src, []ast.Expr{x.Index}), indexed: indexed}, ok
 	case *ast.IndexListExpr:
-		base, ok := selectorBase(x.X)
+		base, ok := selectorBase(ast.Unparen(x.X))
 		return callee{base: base, args: indexArgs(fset, src, x.Indices)}, ok
 	}
 	return callee{}, false
 }
 
 // indexesValue reports whether x selects an element of a value rather than instantiating a generic function: its base
-// is a local value, or its index is a literal, a call, an operator or starts with a local value. A package-level base
-// indexed by a package-level name still reads as an instantiation.
+// starts with a value name in scope at x, such as handlers[k] or s.handlers[k] with s a parameter, or its index is a
+// literal, a call, an operator or starts with such a name. A package-level base indexed by a package-level name, such
+// as pkg.Map[T], still reads as an instantiation.
 //
 // Why: both have the same syntax, and this check reads syntax only, without type information.
-func indexesValue(x *ast.IndexExpr, locals map[string]bool) bool {
-	if id, ok := x.X.(*ast.Ident); ok && locals[id.Name] {
+func indexesValue(x *ast.IndexExpr, locals scopes) bool {
+	if name, ok := leftmostName(x.X); ok && locals.has(name, x.Pos()) {
 		return true
 	}
 	switch idx := x.Index.(type) {
@@ -372,12 +402,12 @@ func indexesValue(x *ast.IndexExpr, locals map[string]bool) bool {
 		return true
 	default:
 		name, ok := leftmostName(idx)
-		return ok && locals[name]
+		return ok && locals.has(name, x.Pos())
 	}
 }
 
-// leftmostName returns the first name of an index expression such as s.field, *p, ids[0] or (i), at most maxChain
-// steps deep, or false when it starts with no name.
+// leftmostName returns the first name of an expression such as s.field, *p, ids[0] or (i), at most maxChain steps
+// deep, or false when it starts with no name.
 func leftmostName(e ast.Expr) (string, bool) {
 	x := e
 	for range maxChain {
@@ -399,55 +429,105 @@ func leftmostName(e ast.Expr) (string, bool) {
 	return "", false
 }
 
-// localValues returns the names fd declares as values: receivers, parameters and results of fd and of its function
-// literals, variables and constants, := and range variables.
-func localValues(fd *ast.FuncDecl) map[string]bool {
-	names := make(map[string]bool)
-	addFields(names, fd.Recv)
-	addFields(names, fd.Type.Params)
-	addFields(names, fd.Type.Results)
-	ast.Inspect(fd.Body, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.FuncLit:
-			addFields(names, x.Type.Params)
-			addFields(names, x.Type.Results)
-		case *ast.AssignStmt:
-			if x.Tok == token.DEFINE {
-				addIdents(names, x.Lhs...)
-			}
-		case *ast.RangeStmt:
-			if x.Tok == token.DEFINE {
-				addIdents(names, x.Key, x.Value)
-			}
-		case *ast.ValueSpec:
-			for _, id := range x.Names {
-				names[id.Name] = true
-			}
+// binding is a value name and the source range [from, to) in which it is in scope.
+type binding struct {
+	name     string
+	from, to token.Pos
+}
+
+// scopes lists the value names a function declares, each with the range in which it is in scope.
+type scopes []binding
+
+// has reports whether name is a value in scope at pos.
+func (s scopes) has(name string, pos token.Pos) bool {
+	for _, b := range s {
+		if b.name == name && b.from <= pos && pos < b.to {
+			return true
 		}
+	}
+	return false
+}
+
+// localValues returns the value names fd declares, each with its lexical scope: receivers, parameters and results
+// of fd across fd and those of a function literal across its body; variables, constants and := names from the end
+// of their declaration to the end of the enclosing block, clause or statement; range variables across the loop body.
+//
+// Why: one name can call a generic function in one statement and name a callback parameter in a later literal.
+func localValues(fd *ast.FuncDecl) scopes {
+	s := addFields(nil, fd.Pos(), fd.End(), fd.Recv, fd.Type.Params, fd.Type.Results)
+	var stack []ast.Node
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		s = append(s, declared(n, stack)...)
+		stack = append(stack, n)
 		return true
 	})
-	return names
+	return s
 }
 
-// addFields adds the names of every field in list to names.
-func addFields(names map[string]bool, list *ast.FieldList) {
-	if list == nil {
-		return
+// declared returns the bindings node n declares, given the nodes that enclose it with the innermost last.
+func declared(n ast.Node, stack []ast.Node) []binding {
+	switch x := n.(type) {
+	case *ast.FuncLit:
+		return addFields(nil, x.Body.Pos(), x.Body.End(), x.Type.Params, x.Type.Results)
+	case *ast.AssignStmt:
+		if x.Tok == token.DEFINE {
+			return addIdents(nil, x.End(), scopeEnd(stack), x.Lhs...)
+		}
+	case *ast.RangeStmt:
+		if x.Tok == token.DEFINE {
+			return addIdents(nil, x.Body.Pos(), x.Body.End(), x.Key, x.Value)
+		}
+	case *ast.ValueSpec:
+		end := scopeEnd(stack)
+		bound := make([]binding, 0, len(x.Names))
+		for _, id := range x.Names {
+			bound = append(bound, binding{name: id.Name, from: x.End(), to: end})
+		}
+		return bound
 	}
-	for _, field := range list.List {
-		for _, id := range field.Names {
-			names[id.Name] = true
+	return nil
+}
+
+// scopeEnd returns the end of the innermost block, clause or statement in stack that bounds a declaration's scope,
+// or token.NoPos when stack holds none.
+func scopeEnd(stack []ast.Node) token.Pos {
+	for i := range stack {
+		switch n := stack[len(stack)-1-i].(type) {
+		case *ast.BlockStmt, *ast.CaseClause, *ast.CommClause, *ast.IfStmt, *ast.ForStmt, *ast.SwitchStmt,
+			*ast.TypeSwitchStmt:
+			return n.End()
 		}
 	}
+	return token.NoPos
 }
 
-// addIdents adds every expression in exprs that is a plain name to names.
-func addIdents(names map[string]bool, exprs ...ast.Expr) {
+// addFields appends to s a binding over [from, to) for the name of every field in lists.
+func addFields(s scopes, from, to token.Pos, lists ...*ast.FieldList) scopes {
+	for _, list := range lists {
+		if list == nil {
+			continue
+		}
+		for _, field := range list.List {
+			for _, id := range field.Names {
+				s = append(s, binding{name: id.Name, from: from, to: to})
+			}
+		}
+	}
+	return s
+}
+
+// addIdents appends to s a binding over [from, to) for every expression in exprs that is a plain name.
+func addIdents(s scopes, from, to token.Pos, exprs ...ast.Expr) scopes {
 	for _, e := range exprs {
 		if id, ok := e.(*ast.Ident); ok {
-			names[id.Name] = true
+			s = append(s, binding{name: id.Name, from: from, to: to})
 		}
 	}
+	return s
 }
 
 // selectorBase returns the dotted names at the end of a selector chain, at most maxChain of them, or false when
@@ -476,12 +556,12 @@ func joinReversed(parts []string) string {
 	return strings.Join(parts, ".")
 }
 
-// indexArgs returns the source of idx without white space, comma-joined inside brackets.
+// indexArgs returns the normalized source of idx, comma-joined inside brackets.
 func indexArgs(fset *token.FileSet, src []byte, idx []ast.Expr) string {
 	texts := make([]string, 0, len(idx))
 	for _, e := range idx {
 		from, to := fset.PositionFor(e.Pos(), false).Offset, fset.PositionFor(e.End(), false).Offset
-		texts = append(texts, stripSpace(string(src[from:to])))
+		texts = append(texts, normalize(string(src[from:to])))
 	}
 	return "[" + strings.Join(texts, ",") + "]"
 }

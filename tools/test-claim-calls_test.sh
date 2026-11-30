@@ -449,6 +449,264 @@ func TestBuild(t *testing.T) {
 GO
 expect_pass context_review_struct_composite_value_call_after_type_literal "${SUT[@]}" "$WORK/context_review_struct_composite_value_call_after_type_literal"
 
+track_fixture scope_callback_param_after_call scope_callback_param_after_call_test.go <<'GO'
+package sample
+
+// run checks Map(0).
+func run() {
+	Map[int](0)
+	_ = func(Map []func(int)) { Map[0](1) }
+}
+GO
+expect_pass scope_callback_param_after_call "${SUT[@]}" "$WORK/scope_callback_param_after_call"
+
+track_fixture scope_define_after_call scope_define_after_call_test.go <<'GO'
+package sample
+
+// run checks Map(0).
+func run() {
+	Map[int](0)
+	Map := []func(int){}
+	Map[k](1)
+}
+GO
+expect_pass scope_define_after_call "${SUT[@]}" "$WORK/scope_define_after_call"
+
+track_fixture scope_callback_param_inside scope_callback_param_inside_test.go <<'GO'
+package sample
+
+// run checks Map(1).
+func run() {
+	_ = func(Map []func(int)) { Map[k](1) }
+}
+GO
+expect_status scope_callback_param_inside 1 'scope_callback_param_inside_test.go:3: comment claims Map( but the function never calls Map(' "${SUT[@]}" "$WORK/scope_callback_param_inside"
+
+track_fixture scope_define_local_indexed scope_define_local_indexed_test.go <<'GO'
+package sample
+
+// run checks handlers(1).
+func run() {
+	handlers := map[string]func(int){}
+	handlers[kind](1)
+}
+GO
+expect_status scope_define_local_indexed 1 'scope_define_local_indexed_test.go:3: comment claims handlers( but the function never calls handlers(' "${SUT[@]}" "$WORK/scope_define_local_indexed"
+
+track_fixture scope_var_local_indexed scope_var_local_indexed_test.go <<'GO'
+package sample
+
+// run checks table(1).
+func run() {
+	if ok {
+		var table []func(int)
+		table[pos](1)
+	}
+}
+GO
+expect_status scope_var_local_indexed 1 'scope_var_local_indexed_test.go:3: comment claims table( but the function never calls table(' "${SUT[@]}" "$WORK/scope_var_local_indexed"
+
+track_fixture multiline_struct_type_arg multiline_struct_type_arg_test.go <<'GO'
+package sample
+
+// run checks Map[struct{a int; b int}](0).
+func run() {
+	Map[struct {
+		a int
+		b int
+	}](0)
+}
+GO
+expect_pass multiline_struct_type_arg "${SUT[@]}" "$WORK/multiline_struct_type_arg"
+
+track_fixture paren_index_base paren_index_base_test.go <<'GO'
+package sample
+
+// run checks Map[int](0) and checks Pair[int, string](0).
+func run() {
+	(Map)[int](0)
+	(Pair)[int, string](0)
+}
+GO
+expect_pass paren_index_base "${SUT[@]}" "$WORK/paren_index_base"
+
+track_fixture scope_block_end scope_block_end_test.go <<'GO'
+package sample
+
+// run checks Map(0).
+func run() {
+	{
+		Map := f()
+		_ = Map
+	}
+	Map[int](0)
+}
+GO
+expect_pass scope_block_end "${SUT[@]}" "$WORK/scope_block_end"
+
+track_fixture scope_if_init_end scope_if_init_end_test.go <<'GO'
+package sample
+
+// run checks Map(0).
+func run() {
+	if Map := f(); Map != nil {
+	}
+	Map[int](0)
+}
+GO
+expect_pass scope_if_init_end "${SUT[@]}" "$WORK/scope_if_init_end"
+
+track_fixture scope_range_end scope_range_end_test.go <<'GO'
+package sample
+
+// run checks Map(0).
+func run(xs []int) {
+	for _, Map := range xs {
+		_ = Map
+	}
+	Map[int](0)
+}
+GO
+expect_pass scope_range_end "${SUT[@]}" "$WORK/scope_range_end"
+
+track_fixture scope_self_reference scope_self_reference_test.go <<'GO'
+package sample
+
+// run checks Map(0).
+func run() {
+	Map := Map[int](0)
+	_ = Map
+}
+GO
+expect_pass scope_self_reference "${SUT[@]}" "$WORK/scope_self_reference"
+
+track_fixture scope_type_switch_end scope_type_switch_end_test.go <<'GO'
+package sample
+
+// run checks Map(0).
+func run(v any) {
+	switch Map := v.(type) {
+	case int:
+		_ = Map
+	}
+	Map[int](0)
+}
+GO
+expect_pass scope_type_switch_end "${SUT[@]}" "$WORK/scope_type_switch_end"
+
+track_fixture scope_type_switch_indexed scope_type_switch_indexed_test.go <<'GO'
+package sample
+
+// run checks handlers(1).
+func run(v any) {
+	switch handlers := v.(type) {
+	case map[string]func(int):
+		handlers[kind](1)
+	}
+}
+GO
+expect_status scope_type_switch_indexed 1 'scope_type_switch_indexed_test.go:3: comment claims handlers( but the function never calls handlers(' "${SUT[@]}" "$WORK/scope_type_switch_indexed"
+
+track_fixture scope_select_indexed scope_select_indexed_test.go <<'GO'
+package sample
+
+// run checks handlers(1).
+func run(ch chan map[string]func(int)) {
+	select {
+	case handlers := <-ch:
+		handlers[kind](1)
+	}
+}
+GO
+expect_status scope_select_indexed 1 'scope_select_indexed_test.go:3: comment claims handlers( but the function never calls handlers(' "${SUT[@]}" "$WORK/scope_select_indexed"
+
+track_fixture scope_if_else_indexed scope_if_else_indexed_test.go <<'GO'
+package sample
+
+// run checks handlers(1).
+func run() {
+	if handlers := f(); handlers == nil {
+	} else {
+		handlers[kind](1)
+	}
+}
+GO
+expect_status scope_if_else_indexed 1 'scope_if_else_indexed_test.go:3: comment claims handlers( but the function never calls handlers(' "${SUT[@]}" "$WORK/scope_if_else_indexed"
+
+track_fixture type_arg_func_param_boundary type_arg_func_param_boundary_test.go <<'GO'
+package sample
+
+// run checks Map[func(a int)](0).
+func run() {
+	Map[func(aint)](0)
+}
+GO
+expect_status type_arg_func_param_boundary 1 'type_arg_func_param_boundary_test.go:3: comment claims Map[func(a int)]( but the function never calls Map[func(a int)](' "${SUT[@]}" "$WORK/type_arg_func_param_boundary"
+
+track_fixture type_arg_field_boundary type_arg_field_boundary_test.go <<'GO'
+package sample
+
+// run checks Map[struct{a; b}](0).
+func run() {
+	Map[struct{ ab }](0)
+}
+GO
+expect_status type_arg_field_boundary 1 'type_arg_field_boundary_test.go:3: comment claims Map[struct{a b}]( but the function never calls Map[struct{a b}](' "${SUT[@]}" "$WORK/type_arg_field_boundary"
+
+track_fixture paren_callee paren_callee_test.go <<'GO'
+package sample
+
+// run checks helper() and checks pkg.Map[int](0).
+func run() {
+	(helper)()
+	((pkg.Map[int]))(0)
+}
+GO
+expect_pass paren_callee "${SUT[@]}" "$WORK/paren_callee"
+
+track_fixture selector_local_base selector_local_base_test.go <<'GO'
+package sample
+
+// TestDispatch checks handlers(1).
+func (s *suite) TestDispatch(t *testing.T) {
+	s.handlers[kind](1)
+}
+GO
+expect_status selector_local_base 1 'selector_local_base_test.go:3: comment claims handlers( but the function never calls handlers(' "${SUT[@]}" "$WORK/selector_local_base"
+
+track_fixture selector_package_base selector_package_base_test.go <<'GO'
+package sample
+
+// run checks Map(x).
+func run(x int) {
+	pkg.Map[kind](x)
+}
+GO
+expect_pass selector_package_base "${SUT[@]}" "$WORK/selector_package_base"
+
+track_fixture comment_in_type_args comment_in_type_args_test.go <<'GO'
+package sample
+
+// run checks Map[int](0), checks Lookup[map[string]int](0) and checks Pair[int, func(string)](0).
+func run() {
+	Map[/* explanation */ int](0)
+	Lookup[map[ /* key */ string]int](0)
+	Pair[int, func( // value
+		string)](0)
+}
+GO
+expect_pass comment_in_type_args "${SUT[@]}" "$WORK/comment_in_type_args"
+
+track_fixture literal_text_kept literal_text_kept_test.go <<'GO'
+package sample
+
+// run checks handlers["ab"](1).
+func run() {
+	handlers["a b"](1)
+}
+GO
+expect_status literal_text_kept 1 'literal_text_kept_test.go:3: comment claims handlers["ab"]( but the function never calls handlers["ab"](' "${SUT[@]}" "$WORK/literal_text_kept"
+
 track_fixture declared_name declared_name_test.go <<'GO'
 package example
 
