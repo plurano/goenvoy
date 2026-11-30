@@ -54,9 +54,10 @@ if [ "${#FILES[@]}" -eq 0 ]; then
   exit 2
 fi
 
+# Why: osv-scanner reads -L as parse-as:path; an empty parse-as keeps a path with a colon literal.
 ARGS=(scan source --config "$ROOT/tools/go/osv-scanner.toml" --no-call-analysis=go)
 for f in "${FILES[@]}"; do
-  ARGS+=(-L "$f")
+  ARGS+=(-L ":$f")
 done
 
 if timeout 300 "$BIN" "${ARGS[@]}"; then
