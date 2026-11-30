@@ -653,6 +653,96 @@ func run() {
 GO
 expect_status type_arg_field_boundary 1 'type_arg_field_boundary_test.go:3: comment claims Map[struct{a;b}]( but the function never calls Map[struct{a;b}](' "${SUT[@]}" "$WORK/type_arg_field_boundary"
 
+track_fixture paren_literal_index paren_literal_index_test.go <<'GO'
+package sample
+
+// run checks handlers(1).
+func run() {
+	handlers[(0)](1)
+}
+GO
+expect_status paren_literal_index 1 'paren_literal_index_test.go:3: comment claims handlers( but the function never calls handlers(' "${SUT[@]}" "$WORK/paren_literal_index"
+
+track_fixture paren_type_arg paren_type_arg_test.go <<'GO'
+package sample
+
+// run checks Map(0) and checks Map[(int)](0).
+func run() {
+	Map[(int)](0)
+}
+GO
+expect_pass paren_type_arg "${SUT[@]}" "$WORK/paren_type_arg"
+
+track_fixture inner_type_masks_value inner_type_masks_value_test.go <<'GO'
+package sample
+
+// run checks F(0) and checks F[T](0).
+func run(T int) {
+	{
+		type T int
+		F[T](0)
+	}
+}
+GO
+expect_pass inner_type_masks_value "${SUT[@]}" "$WORK/inner_type_masks_value"
+
+track_fixture value_after_inner_type value_after_inner_type_test.go <<'GO'
+package sample
+
+// run checks F(0).
+func run(T int) {
+	{
+		type T int
+		_ = T(0)
+	}
+	F[T](0)
+}
+GO
+expect_status value_after_inner_type 1 'value_after_inner_type_test.go:3: comment claims F( but the function never calls F(' "${SUT[@]}" "$WORK/value_after_inner_type"
+
+track_fixture inner_value_masks_type inner_value_masks_type_test.go <<'GO'
+package sample
+
+// run checks F(0).
+func run() {
+	type T int
+	{
+		T := 1
+		F[T](0)
+	}
+}
+GO
+expect_status inner_value_masks_type 1 'inner_value_masks_type_test.go:3: comment claims F( but the function never calls F(' "${SUT[@]}" "$WORK/inner_value_masks_type"
+
+track_fixture type_after_use_in_block type_after_use_in_block_test.go <<'GO'
+package sample
+
+// run checks F(0).
+func run(T int) {
+	{
+		F[T](0)
+		type T int
+		_ = T(0)
+	}
+}
+GO
+expect_status type_after_use_in_block 1 'type_after_use_in_block_test.go:3: comment claims F( but the function never calls F(' "${SUT[@]}" "$WORK/type_after_use_in_block"
+
+track_fixture case_type_scope_ends case_type_scope_ends_test.go <<'GO'
+package sample
+
+// run checks F(0).
+func run(T int) {
+	switch {
+	case true:
+		type T int
+		_ = T(0)
+	}
+	F[T](0)
+}
+GO
+expect_status case_type_scope_ends 1 'case_type_scope_ends_test.go:3: comment claims F( but the function never calls F(' "${SUT[@]}" "$WORK/case_type_scope_ends"
+
 track_fixture type_arg_embedded_fields type_arg_embedded_fields_test.go <<'GO'
 package sample
 

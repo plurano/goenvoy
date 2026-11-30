@@ -419,16 +419,16 @@ func funName(fset *token.FileSet, src []byte, fun ast.Expr, locals scopes) (call
 }
 
 // indexesValue reports whether x selects an element of a value rather than instantiating a generic function: its base
-// starts with a value name in scope at x, such as handlers[k] or s.handlers[k] with s a parameter, or its index is a
-// literal, a call, an operator or starts with such a name. A package-level base indexed by a package-level name, such
-// as pkg.Map[T], still reads as an instantiation.
+// starts with a value name in scope at x, such as handlers[k] or s.handlers[k] with s a parameter, or its index,
+// read without parentheses around it, is a literal, a call, an operator or starts with such a name. A package-level
+// base indexed by a package-level name, such as pkg.Map[T] or pkg.Map[(T)], still reads as an instantiation.
 //
 // Why: both have the same syntax, and this check reads syntax only, without type information.
 func indexesValue(x *ast.IndexExpr, locals scopes) bool {
 	if name, ok := leftmostName(x.X); ok && locals.has(name, x.Pos()) {
 		return true
 	}
-	switch idx := x.Index.(type) {
+	switch idx := ast.Unparen(x.Index).(type) {
 	case *ast.BasicLit, *ast.CallExpr, *ast.BinaryExpr, *ast.UnaryExpr, *ast.CompositeLit, *ast.FuncLit,
 		*ast.TypeAssertExpr, *ast.SliceExpr:
 		return true
@@ -461,28 +461,35 @@ func leftmostName(e ast.Expr) (string, bool) {
 	return "", false
 }
 
-// binding is a value name and the source range [from, to) in which it is in scope.
+// binding is a value or local type name, whether it names a type, and the source range [from, to) in which it is
+// in scope.
 type binding struct {
 	name     string
 	from, to token.Pos
+	isType   bool
 }
 
-// scopes lists the value names a function declares, each with the range in which it is in scope.
+// scopes lists the value and local type names a function declares, each with the range in which it is in scope.
 type scopes []binding
 
-// has reports whether name is a value in scope at pos.
+// has reports whether name is a value at pos: the innermost binding of name in scope at pos, the one whose scope
+// starts last, exists and names no type.
+//
+// Why: lexical scopes nest, so of the bindings that hold pos the latest start is the innermost declaration.
 func (s scopes) has(name string, pos token.Pos) bool {
+	found, isType, from := false, false, token.NoPos
 	for _, b := range s {
-		if b.name == name && b.from <= pos && pos < b.to {
-			return true
+		if b.name == name && b.from <= pos && pos < b.to && (!found || b.from > from) {
+			found, isType, from = true, b.isType, b.from
 		}
 	}
-	return false
+	return found && !isType
 }
 
-// localValues returns the value names fd declares, each with its lexical scope: receivers, parameters and results
-// of fd across fd and those of a function literal across its body; variables, constants and := names from the end
-// of their declaration to the end of the enclosing block, clause or statement; range variables across the loop body.
+// localValues returns the value and local type names fd declares, each with its lexical scope: receivers, parameters
+// and results of fd across fd and those of a function literal across its body; variables, constants and := names from
+// the end of their declaration to the end of the enclosing block, clause or statement; range variables across the loop
+// body; local type names from their name to the end of the enclosing block, masking an outer value of the same name.
 //
 // Why: one name can call a generic function in one statement and name a callback parameter in a later literal.
 func localValues(fd *ast.FuncDecl) scopes {
@@ -513,6 +520,9 @@ func declared(n ast.Node, stack []ast.Node) []binding {
 		if x.Tok == token.DEFINE {
 			return addIdents(nil, x.Body.Pos(), x.Body.End(), x.Key, x.Value)
 		}
+	case *ast.TypeSpec:
+		// Why: Go scopes a local type from its name in the TypeSpec to the end of the innermost containing block.
+		return []binding{{name: x.Name.Name, from: x.Name.Pos(), to: scopeEnd(stack), isType: true}}
 	case *ast.ValueSpec:
 		end := scopeEnd(stack)
 		bound := make([]binding, 0, len(x.Names))
