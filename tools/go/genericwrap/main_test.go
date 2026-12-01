@@ -89,6 +89,26 @@ func TestFileFindingsFollowsPaths(t *testing.T) {
 		{"return where the error equals nil", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif err == nil {\n\t\treturn err\n\t}\n\treturn fmt.Errorf(\"p: %w\", err)\n}\n", nil},
 		{"guard with nil on the left", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif nil != err {\n\t\treturn fmt.Errorf(\"p: %w\", err)\n\t}\n\treturn err\n}\n", nil},
 		{"loop while the error is set", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tfor err != nil {\n\t\terr = fmt.Errorf(\"p: %w\", err)\n\t}\n\treturn err\n}\n", nil},
+		{"range value overwrite before a return", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tfor _, err = range []error{nil} {\n\t\treturn err\n\t}\n\treturn fmt.Errorf(\"p: %w\", err)\n}\n", nil},
+		{"range key overwrite before a return", "func F(ch chan error) error {\n\t_, err := arr.GetOne[int]()\n\tfor err = range ch {\n\t\treturn err\n\t}\n\treturn nil\n}\n", nil},
+		{"range overwrite on a path that skips the loop", "func F(xs []error) error {\n\t_, err := arr.GetOne[int]()\n\tfor _, err = range xs {\n\t\th.Note(err)\n\t}\n\treturn err\n}\n", []string{"17:2 arr.GetOne via 13"}},
+	})
+}
+
+// TestFileFindingsSeesThroughParentheses checks that parentheses around a call, its callee, its
+// function, a returned or copied error, an assignment target or a nil test change no finding.
+func TestFileFindingsSeesThroughParentheses(t *testing.T) {
+	t.Parallel()
+	checkFindings(t, []findingCase{
+		{"returned error", "func F() error {\n\t_, err := arr.GetOne[int]()\n\treturn (err)\n}\n", []string{"14:2 arr.GetOne via 13"}},
+		{"copied error", "func F() error {\n\t_, err := arr.GetOne[int]()\n\te := (err)\n\treturn e\n}\n", []string{"15:2 arr.GetOne via 13"}},
+		{"returned call", "func F() error {\n\treturn (h.Do[int]())\n}\n", []string{"13:2 h.Do via 0"}},
+		{"callee", "func F() error {\n\treturn (h.Do[int])()\n}\n", []string{"13:2 h.Do via 0"}},
+		{"function", "func F() error {\n\treturn (h.Do)[int]()\n}\n", []string{"13:2 h.Do via 0"}},
+		{"assigned call", "func F() error {\n\t_, err := (arr.GetOne[int]())\n\treturn err\n}\n", []string{"14:2 arr.GetOne via 13"}},
+		{"assignment target", "func F() error {\n\t_, err := arr.GetOne[int]()\n\t(err) = nil\n\treturn err\n}\n", nil},
+		{"nil test operands", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif (err) != (nil) {\n\t\treturn fmt.Errorf(\"p: %w\", err)\n\t}\n\treturn err\n}\n", nil},
+		{"nil test", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif (err != nil) {\n\t\treturn fmt.Errorf(\"p: %w\", err)\n\t}\n\treturn err\n}\n", nil},
 	})
 }
 

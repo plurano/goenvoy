@@ -562,12 +562,20 @@ func (fl *flow) propagate(g *cfg.CFG, in []sources) bool {
 }
 
 // transfer returns the state at the end of b given start, its entry state; the body of a select
-// case first runs the receive of its case.
+// case first runs the receive of its case, and the body of a range loop first assigns its key and
+// value.
 func (fl *flow) transfer(b *cfg.Block, start sources) sources {
 	cur := maps.Clone(start)
-	if clause, ok := b.Stmt.(*ast.CommClause); ok && b.Kind == cfg.KindSelectCaseBody {
-		if recv, ok := clause.Comm.(*ast.AssignStmt); ok {
+	switch s := b.Stmt.(type) {
+	case *ast.CommClause:
+		if recv, ok := s.Comm.(*ast.AssignStmt); ok && b.Kind == cfg.KindSelectCaseBody {
 			fl.assign(cur, recv.Lhs, recv.Rhs, recv.Pos())
+		}
+	case *ast.RangeStmt:
+		if b.Kind == cfg.KindRangeBody {
+			// Why: each iteration gives the key and value an element of the range, never a generic call's error.
+			delete(cur, fl.object(s.Key))
+			delete(cur, fl.object(s.Value))
 		}
 	}
 	for _, n := range b.Nodes {
@@ -635,9 +643,10 @@ func (fl *flow) callFor(lhs, rhs []ast.Expr, i int) string {
 	return call
 }
 
-// object returns the declaration that expr names when expr is an identifier other than _, else nil.
+// object returns the declaration that expr names when expr, inside any parentheses, is an
+// identifier other than _, else nil.
 func (fl *flow) object(expr ast.Expr) types.Object {
-	id, ok := expr.(*ast.Ident)
+	id, ok := ast.Unparen(expr).(*ast.Ident)
 	if !ok || id.Name == "_" {
 		return nil
 	}
@@ -665,9 +674,9 @@ func (fl *flow) edge(b *cfg.Block, k int, out sources) sources {
 }
 
 // nilTest returns the variable cond compares with nil and the successor on which it is nil: 1 for
-// "O != nil", 0 for "O == nil", either way round; else nil.
+// "O != nil", 0 for "O == nil", either way round and inside any parentheses; else nil.
 func (fl *flow) nilTest(cond ast.Expr) (types.Object, int) {
-	test, ok := cond.(*ast.BinaryExpr)
+	test, ok := ast.Unparen(cond).(*ast.BinaryExpr)
 	if !ok || (test.Op != token.NEQ && test.Op != token.EQL) {
 		return nil, 0
 	}
@@ -687,9 +696,9 @@ func (fl *flow) nilTest(cond ast.Expr) (types.Object, int) {
 	return fl.object(operand), nilEdge
 }
 
-// isNil reports whether expr is the identifier nil.
+// isNil reports whether expr, inside any parentheses, is the identifier nil.
 func isNil(expr ast.Expr) bool {
-	id, ok := expr.(*ast.Ident)
+	id, ok := ast.Unparen(expr).(*ast.Ident)
 	return ok && id.Name == "nil"
 }
 
@@ -743,14 +752,15 @@ func compareFindings(a, b finding) int {
 	return cmp.Or(cmp.Compare(a.line, b.line), cmp.Compare(a.col, b.col), cmp.Compare(a.via, b.via), strings.Compare(a.call, b.call))
 }
 
-// genericCall returns "pkg.Func" when expr calls a function of an imported package with explicit type arguments.
+// genericCall returns "pkg.Func" when expr calls a function of an imported package with explicit
+// type arguments; parentheses around the call, its callee or the function do not change the result.
 func genericCall(expr ast.Expr, imports map[string]bool) (string, bool) {
-	call, ok := expr.(*ast.CallExpr)
+	call, ok := ast.Unparen(expr).(*ast.CallExpr)
 	if !ok {
 		return "", false
 	}
 	var fun ast.Expr
-	switch f := call.Fun.(type) {
+	switch f := ast.Unparen(call.Fun).(type) {
 	case *ast.IndexExpr:
 		fun = f.X
 	case *ast.IndexListExpr:
@@ -758,7 +768,7 @@ func genericCall(expr ast.Expr, imports map[string]bool) (string, bool) {
 	default:
 		return "", false
 	}
-	sel, ok := fun.(*ast.SelectorExpr)
+	sel, ok := ast.Unparen(fun).(*ast.SelectorExpr)
 	if !ok {
 		return "", false
 	}
