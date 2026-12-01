@@ -6,6 +6,8 @@
 set -euo pipefail
 
 readonly MAX_MODULES=400
+# Why: module-dirs.sh takes at most 4096 paths.
+readonly MAX_PATHS=4096
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
@@ -15,18 +17,26 @@ if ! merge_base=$(git merge-base "$base" HEAD); then
   exit 2
 fi
 
-# Why: untracked files count as changed, so a new file is checked before its first commit.
-changed=$(
-  git diff --name-only --diff-filter=d "$merge_base" -- '*.go'
-  git ls-files --others --exclude-standard -- '*.go'
-)
-if [ -z "$changed" ]; then
+# Why: -z keeps a name git quotes (a non-ASCII byte, a tab) verbatim; untracked files count as changed, so a new file is checked before its first commit.
+list=$(mktemp)
+trap 'rm -f -- "$list"' EXIT
+git diff -z --name-only --diff-filter=d "$merge_base" -- '*.go' >"$list"
+git ls-files -z --others --exclude-standard -- '*.go' >>"$list"
+changed=()
+while IFS= read -r -d '' path; do
+  if [ "${#changed[@]}" -ge "$MAX_PATHS" ]; then
+    echo "wrapcheck-new: too many changed Go files (max $MAX_PATHS)" >&2
+    exit 2
+  fi
+  changed+=("$path")
+done <"$list"
+if [ "${#changed[@]}" -eq 0 ]; then
   echo "wrapcheck-new: no Go file changed since $base"
   exit 0
 fi
 
 # Why: command substitution under set -e stops on a module-dirs refusal; process substitution would hide it.
-listed=$(printf '%s\n' "$changed" | bash tools/module-dirs.sh)
+listed=$(bash tools/module-dirs.sh "${changed[@]}")
 modules=()
 if [ -n "$listed" ]; then
   while IFS= read -r mod; do

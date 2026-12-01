@@ -32,11 +32,29 @@ func Output(ctx context.Context, dir string, timeout time.Duration, args ...stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	env, err := environ(ctx, dir)
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w", args[0], err)
+	}
+	return run(ctx, dir, env, args...)
+}
+
+// Environ returns the environment Output runs git under in dir: this process's environment less the
+// caller's repository-location variables, with git stopped after timeout.
+func Environ(ctx context.Context, dir string, timeout time.Duration) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return environ(ctx, dir)
+}
+
+// environ returns this process's environment less the names git rev-parse --local-env-vars prints in
+// dir, keeping the two config names git keeps.
+func environ(ctx context.Context, dir string) ([]string, error) {
 	local, err := run(ctx, dir, nil, "rev-parse", "--local-env-vars")
 	if err != nil {
-		return "", fmt.Errorf("git %s: local env vars: %w", args[0], err)
+		return nil, fmt.Errorf("local env vars: %w", err)
 	}
-	return run(ctx, dir, keepEnv(os.Environ(), strings.Fields(local)), args...)
+	return keepEnv(os.Environ(), strings.Fields(local)), nil
 }
 
 // run runs git with args in dir under env (this process's environment when env is nil) and returns

@@ -101,4 +101,29 @@ printf '%s\n' 'package planted' '' 'import (' '	"testing"' '' '	"github.com/golu
 expect_pass "unwrapped helper return in a test file" run_check base
 rm "$MOD/planted_test.go"
 
+printf '%s\n' 'package plantedhelper' '' 'import "os"' '' '// ReadUmlaut is in a file whose name git quotes.' \
+  'func ReadUmlaut(name string) ([]byte, error) {' '	return os.ReadFile(name)' '}' > "$HELPER/ä.go"
+fixture_git add -- plantedhelper/ä.go
+fixture_git commit -q -m "add a file whose name git quotes"
+rc=0
+out=$(run_check base 2>&1) || rc=$?
+if ! grep -qF '==> wrapcheck plantedhelper' <<<"$out"; then
+  echo "FAIL committed file whose name git quotes: its module plantedhelper was not linted (rc $rc)" >&2
+  exit 1
+fi
+echo "ok   committed file whose name git quotes: its module is linted"
+fixture_git rm -q -- plantedhelper/ä.go
+fixture_git commit -q -m "drop the file whose name git quotes"
+
+printf '%s\n' 'package plantedhelper' '' 'import "os"' '' '// ReadUmlaut is in an untracked file whose name git quotes.' \
+  'func ReadUmlaut(name string) ([]byte, error) {' '	return os.ReadFile(name)' '}' > "$HELPER/ü.go"
+rc=0
+out=$(run_check base 2>&1) || rc=$?
+if ! grep -qF '==> wrapcheck plantedhelper' <<<"$out"; then
+  echo "FAIL untracked file whose name git quotes: its module plantedhelper was not linted (rc $rc)" >&2
+  exit 1
+fi
+echo "ok   untracked file whose name git quotes: its module is linted"
+rm "$HELPER/ü.go"
+
 expect_refusal "unknown base" "no merge base" run_check no-such-ref

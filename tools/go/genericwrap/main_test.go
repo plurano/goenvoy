@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
 )
 
 const header = "package p\n\nimport (\n\t\"fmt\"\n\n\t\"example.com/x/arr/v2\"\n\th \"example.com/x/helper\"\n)\n\nvar _ = fmt.Sprint\n\n"
@@ -246,12 +249,36 @@ func TestRunRejectsOptionBase(t *testing.T) {
 	}
 }
 
-// git runs git in dir with a fixed identity and no user configuration.
+// TestGitIgnoresCallerRepository checks that the git fixture helper writes to its own directory, not
+// to a repository a calling hook names in GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE.
+func TestGitIgnoresCallerRepository(t *testing.T) {
+	decoy, root := t.TempDir(), t.TempDir()
+	git(t, decoy, "init", "-q", "--template=")
+	t.Setenv("GIT_DIR", filepath.Join(decoy, ".git"))
+	t.Setenv("GIT_WORK_TREE", decoy)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(decoy, ".git", "index"))
+	git(t, root, "init", "-q", "--template=")
+	write(t, root, "p/a.go", "package p\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "fixture")
+	if out, err := gitout.Output(t.Context(), decoy, time.Minute, "rev-list", "--all"); err != nil || out != "" {
+		t.Errorf("decoy repository: got %q (%v), want no commits", out, err)
+	}
+	if out, err := gitout.Output(t.Context(), root, time.Minute, "rev-list", "--count", "HEAD"); err != nil || out != "1\n" {
+		t.Errorf("fixture repository: got %q (%v), want one commit", out, err)
+	}
+}
+
+// git runs git in dir with a fixed identity, no user configuration and none of the caller's repository-location variables.
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
+	env, err := gitout.Environ(t.Context(), dir, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Env = append(env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
 	}

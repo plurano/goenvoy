@@ -2,6 +2,7 @@ package gitout
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -66,6 +67,35 @@ func TestOutputIgnoresCallerRepository(t *testing.T) {
 	}
 }
 
+// TestEnviron checks that Environ drops the repository-location names a calling hook sets, keeps
+// every other entry, and fails once its context is done.
+func TestEnviron(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	if _, err := Output(t.Context(), b, 10*time.Second, "init", "-q", "--template="); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(b, ".git"))
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(b, ".git", "index"))
+	t.Setenv("GOENVOY_GITOUT_KEPT", "1")
+	env, err := Environ(t.Context(), a, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "GIT_DIR=") || strings.HasPrefix(entry, "GIT_INDEX_FILE=") {
+			t.Errorf("kept %q", entry)
+		}
+	}
+	if !slices.Contains(env, "GOENVOY_GITOUT_KEPT=1") {
+		t.Error("dropped GOENVOY_GITOUT_KEPT=1")
+	}
+	expired, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := Environ(expired, a, 10*time.Second); err == nil || !strings.Contains(err.Error(), "local env vars") {
+		t.Errorf("done context: got %v, want a local env vars error", err)
+	}
+}
+
 // TestOutputStopsWaitingForHeldPipes checks that a helper process git started, which keeps git's
 // output pipes open past the deadline, holds Output no longer than the deadline plus waitDelay.
 func TestOutputStopsWaitingForHeldPipes(t *testing.T) {
@@ -77,11 +107,17 @@ func TestOutputStopsWaitingForHeldPipes(t *testing.T) {
 	if _, err := Output(t.Context(), dir, 10*time.Second, "init", "-q", "--template="); err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
 	start := time.Now()
-	_, err := Output(t.Context(), dir, time.Second, "-c", "alias.hang=!sleep 30 & sleep 30", "hang")
+	_, err := Output(ctx, dir, time.Minute, "-c", "alias.hang=!sleep 30 & sleep 30", "hang")
 	elapsed := time.Since(start)
 	if err == nil {
 		t.Error("got no error, want the deadline's error")
+	}
+	// Why: an alias that fails at once also returns an error; only an expired deadline proves Output waited out the held pipes.
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Errorf("Output returned after %v with %v, before its 1s deadline expired", elapsed, err)
 	}
 	if limit := time.Second + waitDelay + 5*time.Second; elapsed >= limit {
 		t.Errorf("Output returned after %v, want under %v", elapsed, limit)
