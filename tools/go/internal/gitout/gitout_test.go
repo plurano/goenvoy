@@ -3,6 +3,7 @@ package gitout
 import (
 	"context"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -65,6 +66,28 @@ func TestOutputIgnoresCallerRepository(t *testing.T) {
 	}
 }
 
+// TestOutputStopsWaitingForHeldPipes checks that a helper process git started, which keeps git's
+// output pipes open past the deadline, holds Output no longer than the deadline plus waitDelay.
+func TestOutputStopsWaitingForHeldPipes(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the alias needs a POSIX shell and sleep")
+	}
+	dir := t.TempDir()
+	if _, err := Output(t.Context(), dir, 10*time.Second, "init", "-q", "--template="); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err := Output(t.Context(), dir, time.Second, "-c", "alias.hang=!sleep 30 & sleep 30", "hang")
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Error("got no error, want the deadline's error")
+	}
+	if limit := time.Second + waitDelay + 5*time.Second; elapsed >= limit {
+		t.Errorf("Output returned after %v, want under %v", elapsed, limit)
+	}
+}
+
 // TestKeepEnv checks which environment entries survive the names git rev-parse --local-env-vars prints.
 func TestKeepEnv(t *testing.T) {
 	t.Parallel()
@@ -79,6 +102,9 @@ func TestKeepEnv(t *testing.T) {
 		{"empty local", []string{"GIT_DIR=/b/.git", "HOME=/h"}, nil, []string{"GIT_DIR=/b/.git", "HOME=/h"}},
 		{"empty environ", nil, []string{"GIT_DIR"}, []string{}},
 		{"shared prefix only", []string{"GIT_DIRX=1"}, []string{"GIT_DIR"}, []string{"GIT_DIRX=1"}},
+		{"drops local names in another case", []string{"git_dir=/b/.git", "Git_Work_Tree=/b", "HOME=/h"}, []string{"GIT_DIR", "GIT_WORK_TREE"}, []string{"HOME=/h"}},
+		{"keeps config count in another case", []string{strings.ToLower(keptCount) + "=1"}, []string{keptCount}, []string{strings.ToLower(keptCount) + "=1"}},
+		{"matches local names in another case", []string{"GIT_DIR=/b/.git", keptCount + "=1"}, []string{"git_dir", strings.ToLower(keptCount)}, []string{keptCount + "=1"}},
 	} {
 		if got := keepEnv(tc.environ, tc.local); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)

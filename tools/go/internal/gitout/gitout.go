@@ -18,6 +18,10 @@ const (
 	keptCount      = "GIT_CONFIG_COUNT"
 )
 
+// waitDelay is how long run waits for git's output pipes to close after git is stopped, so a helper
+// process git started that keeps them open cannot hold the caller.
+const waitDelay = 2 * time.Second
+
 // Output runs git with args in dir, stops it after timeout, and returns its standard output.
 // The caller's repository-location variables (git rev-parse --local-env-vars, less the two config
 // ones git keeps) are dropped, so dir alone selects the repository.
@@ -44,6 +48,7 @@ func run(ctx context.Context, dir string, env []string, args ...string) (string,
 	cmd.Env = env
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = waitDelay
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
@@ -52,16 +57,17 @@ func run(ctx context.Context, dir string, env []string, args ...string) (string,
 }
 
 // keepEnv returns the entries of environ whose name (the text before the first =) is not in local,
-// keeping the two config names git keeps.
+// keeping the two config names git keeps. Names match without regard to case, as Windows reads them.
 func keepEnv(environ, local []string) []string {
 	drop := make(map[string]bool, len(local))
 	for _, name := range local {
-		drop[name] = name != keptParameters && name != keptCount
+		upper := strings.ToUpper(name)
+		drop[upper] = upper != keptParameters && upper != keptCount
 	}
 	kept := make([]string, 0, len(environ))
 	for _, entry := range environ {
 		name, _, _ := strings.Cut(entry, "=")
-		if !drop[name] {
+		if !drop[strings.ToUpper(name)] {
 			kept = append(kept, entry)
 		}
 	}

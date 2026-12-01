@@ -178,11 +178,11 @@ func changedLines(ctx context.Context, root, base string) (map[string]*lineSet, 
 	if err != nil {
 		return nil, err
 	}
-	untracked, err := gitout.Output(ctx, root, gitTimeout, "ls-files", "--others", "--exclude-standard", "--", "*.go")
+	untracked, err := gitout.Output(ctx, root, gitTimeout, "ls-files", "-z", "--others", "--exclude-standard", "--", "*.go")
 	if err != nil {
 		return nil, fmt.Errorf("changed lines: %w", err)
 	}
-	for name := range strings.FieldsFuncSeq(untracked, func(r rune) bool { return r == '\n' }) {
+	for name := range strings.FieldsFuncSeq(untracked, func(r rune) bool { return r == 0 }) {
 		changed[name] = &lineSet{all: true}
 	}
 	return changed, nil
@@ -487,24 +487,31 @@ func (fl *flow) notePost(s *ast.ForStmt) {
 	}
 }
 
-// record notes, for each identifier on the left, an assignment to its declaration and whether the
-// last one receives the error of a generic call to another package.
+// record notes, for each identifier on the left, an assignment to its declaration and the generic
+// call to another package whose error it receives: the call on its own right-hand side, or, for a
+// single right-hand side, that call's error on the last identifier.
 func (fl *flow) record(lhs, rhs []ast.Expr, pos token.Pos) {
-	call := ""
-	if len(rhs) == 1 {
-		call, _ = genericCall(rhs[0], fl.imports)
-	}
 	for i, expr := range lhs {
 		obj := fl.object(expr)
 		if obj == nil {
 			continue
 		}
-		a := assignment{pos: pos}
-		if i == len(lhs)-1 {
-			a.call = call
-		}
-		fl.assigns[obj] = append(fl.assigns[obj], a)
+		fl.assigns[obj] = append(fl.assigns[obj], assignment{pos: pos, call: fl.callFor(lhs, rhs, i)})
 	}
+}
+
+// callFor returns the generic call whose error lhs entry i receives: the single right-hand side's
+// call for the last entry, the paired right-hand side's call when both sides have the same length,
+// and "" for any other entry or shape.
+func (fl *flow) callFor(lhs, rhs []ast.Expr, i int) string {
+	var call string
+	switch {
+	case len(rhs) == 1 && i == len(lhs)-1:
+		call, _ = genericCall(rhs[0], fl.imports)
+	case len(rhs) == len(lhs) && len(lhs) > 1:
+		call, _ = genericCall(rhs[i], fl.imports)
+	}
+	return call
 }
 
 // object returns the declaration that expr names when expr is an identifier other than _, else nil.

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +29,10 @@ func TestFileFindings(t *testing.T) {
 		{"function literal", "func F() {\n\t_ = func() error {\n\t\treturn h.Do[int]()\n\t}\n}\n", []string{"14:3 h.Do via 0"}},
 		{"wrapped", "func F() (*int, error) {\n\tv, err := arr.GetOne[int]()\n\tif err != nil {\n\t\treturn nil, fmt.Errorf(\"p: get: %w\", err)\n\t}\n\treturn v, nil\n}\n", nil},
 		{"reassigned before return", "func F() error {\n\t_, err := arr.GetOne[int]()\n\terr = h.Plain()\n\treturn err\n}\n", nil},
+		{"generic call among several right-hand sides", "func F() error {\n\tv, err := 1, h.Do[int]()\n\t_ = v\n\treturn err\n}\n", []string{"15:2 h.Do via 13"}},
+		{"generic call on another right-hand side", "func F() error {\n\tv, err := h.Do[int](), h.Plain()\n\t_ = v\n\treturn err\n}\n", nil},
+		{"var declaration with several values", "func F() error {\n\tvar v, err = 1, h.Do[int]()\n\t_ = v\n\treturn err\n}\n", []string{"15:2 h.Do via 13"}},
+		{"value before the error of a single call", "func F() error {\n\tv, err := arr.GetOne[int]()\n\t_ = err\n\treturn v\n}\n", nil},
 		{"error discarded", "func F() error {\n\tv, _ := arr.GetOne[int]()\n\t_ = v\n\treturn nil\n}\n", nil},
 		{"no type arguments", "func F() (*int, error) {\n\treturn arr.GetOne()\n}\n", nil},
 		{"same package generic", "func F() (*int, error) {\n\treturn getOne[int]()\n}\n", nil},
@@ -186,6 +191,37 @@ func TestRun(t *testing.T) {
 		"p/p.go:17:2: error from arr.GetOne[...] returned unwrapped; wrap it with fmt.Errorf(\"<module>: <op>: %w\", err)\n"
 	if out.String() != want {
 		t.Errorf("changed: got %q, want %q", out.String(), want)
+	}
+}
+
+// TestRunUntrackedNames checks that an untracked file is read under its own name when git would quote
+// that name: a non-ASCII byte or a tab.
+func TestRunUntrackedNames(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"p/plain.go", "p/\u00e4.go", "p/t\tab.go"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if runtime.GOOS == "windows" && strings.Contains(name, "\t") {
+				t.Skip("Windows file names cannot hold a tab")
+			}
+			root := t.TempDir()
+			git(t, root, "init", "-q", "--template=")
+			write(t, root, "p/p.go", header+"func Old() error {\n\treturn nil\n}\n")
+			git(t, root, "add", "-A")
+			git(t, root, "commit", "-q", "-m", "base")
+			git(t, root, "branch", "-q", "base")
+			write(t, root, name, header+"func Fresh() error {\n\treturn h.Do[int]()\n}\n")
+
+			var out strings.Builder
+			err := run(context.Background(), []string{"-C", root, "-base", "base"}, &out)
+			if !errors.Is(err, errFindings) {
+				t.Fatalf("got %v, want errFindings", err)
+			}
+			want := name + ":13:2: error from h.Do[...] returned unwrapped; wrap it with fmt.Errorf(\"<module>: <op>: %w\", err)\n"
+			if out.String() != want {
+				t.Errorf("got %q, want %q", out.String(), want)
+			}
+		})
 	}
 }
 
