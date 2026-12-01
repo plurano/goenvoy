@@ -1,5 +1,5 @@
 -include .config/praetor/engine.mk
-.PHONY: help test-all coverage-check-all lint-all vet-all vuln-all gosec-all cover-all tidy-all build-all fmt-all golines-all ci-all list-modules clean-all tools-install doc upstream-specs lint-exceptions lint-exceptions-gen module-scripts-check
+.PHONY: help test-all coverage-check-all lint-all vet-all vuln-all gosec-all cover-all tidy-all build-all fmt-all golines-all ci-all list-modules clean-all tools-install doc upstream-specs lint-exceptions lint-exceptions-gen module-scripts-check golangci-lint-install wrapcheck-new
 
 MODULES := $(shell bash tools/module-dirs.sh --all)
 GOLANGCI_LINT_VERSION := v2.13.2
@@ -102,10 +102,12 @@ clean-all: ## Remove coverage artefacts
 
 ci-all: lint-all vet-all gosec-all vuln-all test-all coverage-check-all build-all ## Full local CI - matches GitHub Actions gates
 
-tools-install: ## Install pinned local tools used by CI and release checks
-	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+tools-install: golangci-lint-install ## Install pinned local tools used by CI and release checks
 	# gofumpt, gci, golines, gosec, govulncheck, apidiff: pinned in tools/go/go.mod (x/tools floor for Go 1.27.2 export data)
 	cd tools/go && go install tool
+
+golangci-lint-install: ## Install the pinned golangci-lint
+	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
 upstream-specs: ## Upstream OpenAPI spec pins: planted cases, then every pinned file against its sha256
 	cd tools/go && go vet ./upstreamspec/ && go test -count=1 ./upstreamspec/
@@ -180,6 +182,13 @@ module-scripts-check: ## Module discovery, per-module lint scripts, and test-com
 	bash tools/redact-parity_test.sh
 	bash tools/redact-parity.sh
 
+# Why: BASE defaults to origin/main; CI passes the pull request's target branch.
+.PHONY: wrapcheck-new
+wrapcheck-new: ## Errors returned unwrapped on Go lines changed since BASE: planted cases, then the branch
+	cd tools/go && go vet ./genericwrap/ ./internal/gitout/ && go test -count=1 ./genericwrap/ ./internal/gitout/
+	bash tools/wrapcheck-new_test.sh
+	bash tools/wrapcheck-new.sh $(or $(BASE),origin/main)
+
 doc: ## Local godoc server at :6060
 	@echo "Starting godoc server at http://localhost:6060"
 	@godoc -http=:6060
@@ -208,6 +217,7 @@ verify-all:
 	@$(MAKE) --no-print-directory tools-tidy-check
 	@$(MAKE) --no-print-directory examples-check
 	@$(MAKE) --no-print-directory module-scripts-check
+	@$(MAKE) --no-print-directory wrapcheck-new
 	@$(MAKE) --no-print-directory ci-all
 
 compile-context:
