@@ -56,13 +56,31 @@ func (s *lineSet) has(line int) bool {
 	return s.all || s.lines[line]
 }
 
-// finding is one return statement that passes on a generic call's error unwrapped.
+// touches reports whether a line of sp changed.
+func (s *lineSet) touches(sp span) bool {
+	for line := sp.first; line <= sp.last; line++ {
+		if s.has(line) {
+			return true
+		}
+	}
+	return false
+}
+
+// span is the first and last line of a statement.
+type span struct {
+	first, last int
+}
+
+// finding is one return statement that passes on a generic call's error unwrapped; spans holds
+// the lines of the return, of the assignment that stored the error and of each copy that passed it
+// on, and a change to any of them makes the finding a changed one.
 type finding struct {
-	path string
-	line int
-	col  int
-	call string
-	via  int
+	path  string
+	line  int
+	col   int
+	call  string
+	via   int
+	spans []span
 }
 
 // String formats the finding like a compiler diagnostic.
@@ -90,22 +108,31 @@ type errorFunc struct {
 }
 
 // flow holds what one function body needs to follow a generic call's error to its returns: the
-// body, the conditions its control-flow graph tests, the select receives its case bodies run, a
-// bound on the facts one block can gain, and the declaration of the named error result a bare
-// return passes on.
+// body, the conditions its control-flow graph tests, the select receives its case bodies run, the
+// end of each assignment and variable declaration by its position, a bound on the facts one block
+// can gain, and the declaration of the named error result a bare return passes on.
 type flow struct {
 	info    *types.Info
 	imports map[string]bool
 	body    *ast.BlockStmt
 	conds   map[ast.Expr]bool
 	comms   map[ast.Stmt]bool
+	ends    map[token.Pos]token.Pos
 	facts   int
 	named   types.Object
 }
 
+// site is how a variable came to hold a generic call's error: the assignment that stored the
+// error, and a copy that passed it on, or token.NoPos for none. A copy keeps the sites of the
+// variable it reads and adds its own, so the sites of one stored error name every copy between
+// the assignment and the variable.
+type site struct {
+	stored, copied token.Pos
+}
+
 // sources maps each variable to the generic calls to another package whose error it may hold,
-// keyed by the position of the assignment that stored that error.
-type sources map[types.Object]map[token.Pos]string
+// keyed by the site of each.
+type sources map[types.Object]map[site]string
 
 // stubImporter hands the type checker an empty, complete package for each import path, so the
 // check reads no source outside the file.
@@ -314,8 +341,8 @@ func checkedNames(changed map[string]*lineSet) []string {
 	return names
 }
 
-// changedFindings reads and parses one file below root and keeps its findings on lines that set
-// marks as changed.
+// changedFindings reads and parses one file below root and keeps each finding that has a line of
+// its spans that set marks as changed.
 func changedFindings(root, name string, set *lineSet) ([]finding, error) {
 	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name))) // #nosec G304 -- name comes from git diff of the repository at root
 	if err != nil {
@@ -327,7 +354,7 @@ func changedFindings(root, name string, set *lineSet) ([]finding, error) {
 	}
 	var found []finding
 	for _, f := range inFile {
-		if set.has(f.line) || (f.via > 0 && set.has(f.via)) {
+		if slices.ContainsFunc(f.spans, set.touches) {
 			found = append(found, f)
 		}
 	}
@@ -438,11 +465,14 @@ func namedResult(fn *ast.FuncType) *ast.Ident {
 }
 
 // collect walks one function body, outside nested function literals (checked on their own), for
-// the conditions of its if, for and tagless switch statements and the receives of its select
-// cases, and counts its assignments to bound the iteration; named is the name of its error result,
-// or nil.
+// the conditions of its if, for and tagless switch statements, the receives of its select cases and
+// the end of each assignment, and counts its assignments to bound the iteration; named is the name
+// of its error result, or nil.
 func collect(body *ast.BlockStmt, imports map[string]bool, info *types.Info, named *ast.Ident) *flow {
-	fl := &flow{info: info, imports: imports, body: body, conds: map[ast.Expr]bool{}, comms: map[ast.Stmt]bool{}}
+	fl := &flow{
+		info: info, imports: imports, body: body,
+		conds: map[ast.Expr]bool{}, comms: map[ast.Stmt]bool{}, ends: map[token.Pos]token.Pos{},
+	}
 	if named != nil {
 		fl.named = info.Defs[named]
 	}
@@ -462,12 +492,15 @@ func collect(body *ast.BlockStmt, imports map[string]bool, info *types.Info, nam
 			fl.comms[s.Comm] = true
 		case *ast.AssignStmt:
 			names, stmts = names+len(s.Lhs), stmts+1
+			fl.ends[s.Pos()] = s.End()
 		case *ast.ValueSpec:
 			names, stmts = names+len(s.Names), stmts+1
+			fl.ends[s.Pos()] = s.End()
 		}
 		return true
 	})
-	fl.facts = (names + 1) * (stmts + 1)
+	// Why: a fact is a variable, the assignment that stored its error and the copy that passed it on, or none.
+	fl.facts = (names + 1) * (stmts + 1) * (stmts + 1)
 	return fl
 }
 
@@ -616,17 +649,31 @@ func (fl *flow) assign(cur sources, lhs, rhs []ast.Expr, pos token.Pos) {
 
 // assigned returns the errors lhs entry i holds after "lhs = rhs" at pos, given pre, the state
 // before it: the generic call callFor pairs with the entry, else, when both sides have the same
-// length, what the paired variable on the right held, else nothing.
-func (fl *flow) assigned(pre sources, lhs, rhs []ast.Expr, i int, pos token.Pos) map[token.Pos]string {
+// length, what the paired variable on the right held, copied at pos, else nothing.
+func (fl *flow) assigned(pre sources, lhs, rhs []ast.Expr, i int, pos token.Pos) map[site]string {
 	if call := fl.callFor(lhs, rhs, i); call != "" {
-		return map[token.Pos]string{pos: call}
+		return map[site]string{{stored: pos}: call}
 	}
 	if len(rhs) == len(lhs) {
 		if from := fl.object(rhs[i]); from != nil {
-			return pre[from]
+			return copied(pre[from], pos)
 		}
 	}
 	return nil
+}
+
+// copied returns what a variable holds after a copy at pos of one that held held: each site of
+// held, and one per stored error with pos as its copy.
+func copied(held map[site]string, pos token.Pos) map[site]string {
+	if len(held) == 0 {
+		return nil
+	}
+	out := make(map[site]string, 2*len(held))
+	for s, call := range held {
+		out[s] = call
+		out[site{stored: s.stored, copied: pos}] = call
+	}
+	return out
 }
 
 // callFor returns the generic call whose error lhs entry i receives: the single right-hand side's
@@ -703,27 +750,54 @@ func isNil(expr ast.Expr) bool {
 }
 
 // returnFindings reports r when its last result is a generic call to another package, else once
-// per generic call whose error the returned variable may hold in at, the state at r; a bare return
-// passes on the named error result.
+// per assignment of a generic call's error that the returned variable may hold in at, the state at
+// r, with the lines of the copies between them; a bare return passes on the named error result.
 func (fl *flow) returnFindings(fset *token.FileSet, r *ast.ReturnStmt, at sources) []finding {
 	pos := fset.Position(r.Pos())
-	base := finding{path: pos.Filename, line: pos.Line, col: pos.Column}
+	returned := lines(fset, r.Pos(), r.End())
 	obj := fl.named
 	if n := len(r.Results); n > 0 {
 		last := r.Results[n-1]
 		if call, ok := genericCall(last, fl.imports); ok {
-			base.call = call
-			return []finding{base}
+			return []finding{{path: pos.Filename, line: pos.Line, col: pos.Column, call: call, spans: []span{returned}}}
 		}
 		obj = fl.object(last)
 	}
-	found := make([]finding, 0, len(at[obj]))
-	for from, call := range at[obj] {
-		f := base
-		f.call, f.via = call, fset.Position(from).Line
-		found = append(found, f)
+	type origin struct {
+		stored token.Pos
+		call   string
+	}
+	byOrigin := make(map[origin]*finding, len(at[obj]))
+	for s, call := range at[obj] {
+		key := origin{stored: s.stored, call: call}
+		f, ok := byOrigin[key]
+		if !ok {
+			f = &finding{
+				path: pos.Filename, line: pos.Line, col: pos.Column, call: call, via: fset.Position(s.stored).Line,
+				spans: []span{returned, fl.statement(fset, s.stored)},
+			}
+			byOrigin[key] = f
+		}
+		if s.copied.IsValid() {
+			f.spans = append(f.spans, fl.statement(fset, s.copied))
+		}
+	}
+	found := make([]finding, 0, len(byOrigin))
+	for _, f := range byOrigin {
+		found = append(found, *f)
 	}
 	return found
+}
+
+// statement returns the lines of the assignment or variable declaration at pos.
+func (fl *flow) statement(fset *token.FileSet, pos token.Pos) span {
+	return lines(fset, pos, fl.ends[pos])
+}
+
+// lines returns the lines from pos to end, at least the line of pos.
+func lines(fset *token.FileSet, pos, end token.Pos) span {
+	first := fset.Position(pos).Line
+	return span{first: first, last: max(first, fset.Position(end).Line)}
 }
 
 // merge adds to dst each source in src that dst lacks and reports whether dst grew; dst gets its
@@ -737,9 +811,9 @@ func merge(dst, src sources) bool {
 			grew = true
 			continue
 		}
-		for pos, call := range held {
-			if _, ok := into[pos]; !ok {
-				into[pos] = call
+		for s, call := range held {
+			if _, ok := into[s]; !ok {
+				into[s] = call
 				grew = true
 			}
 		}

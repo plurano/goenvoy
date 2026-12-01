@@ -51,7 +51,9 @@ printf '%s\n' '// Package plantedhelper stands in for a shared goenvoy helper mo
   '// Read fails the way a helper request fails.' \
   'func Read(name string) ([]byte, error) {' '	return nil, errors.New("plantedhelper: read " + name)' '}' '' \
   '// Get fails the way arr.GetOne fails.' \
-  'func Get[T any](name string) (*T, error) {' '	return nil, errors.New("plantedhelper: get " + name)' '}' > "$HELPER/helper.go"
+  'func Get[T any](name string) (*T, error) {' '	return nil, errors.New("plantedhelper: get " + name)' '}' '' \
+  '// Check fails the way a generic helper check fails.' \
+  'func Check[T any](name string) error {' '	return errors.New("plantedhelper: check " + name)' '}' > "$HELPER/helper.go"
 printf '%s\n' 'module example.com/planted' '' 'go 1.21' '' \
   'require github.com/golusoris/goenvoy/plantedhelper v0.0.0' '' \
   'replace github.com/golusoris/goenvoy/plantedhelper => ../plantedhelper' > "$MOD/go.mod"
@@ -163,5 +165,39 @@ for name in $'tab\tname.go' 'quote"name.go' 'back\slash.go'; do
   expect_status "file name git quotes in diff headers: $(printf '%q' "$name")" 2 "which git quotes and golangci-lint cannot match" run_check base
   rm -- "$HELPER/$name"
 done
+
+# Why: write planted.go with a store, a copy and a return that each span lines, and an unwrapped generic return that predates the base; arguments 1 to 4 are one line of each.
+write_spans() {
+  write_planted '' 'func local(name string) (*int, error) { return nil, fmt.Errorf("planted: local %s", name) }' '' \
+    'func localCheck(name string) error { return fmt.Errorf("planted: check %s", name) }' '' \
+    '// Split stores its result across two lines.' 'func Split(name string) (*int, error) {' '	v, err :=' "		$1" \
+    '	if err != nil {' '		return nil, err' '	}' '	return v, nil' '}' '' \
+    '// Copied copies the generic helper error before it returns it.' 'func Copied(name string) (*int, error) {' \
+    '	v, cause := plantedhelper.Get[int](name)' '	var err error' '	if cause != nil {' "		$2" '	}' '	return v, err' '}' '' \
+    '// Spread returns across two lines.' 'func Spread(name string) (*int, error) {' '	return nil,' "		$3" '}' '' \
+    '// Note returns the generic helper error unwrapped, before the base.' 'func Note(name string) (*int, error) {' \
+    '	v, err := plantedhelper.Get[int](name)' "	$4" '	return v, err' '}'
+}
+
+split_base='local(name)'
+copy_base='err = fmt.Errorf("planted: copied: %w", cause)'
+spread_base='localCheck(name)'
+note_base='_ = name'
+write_spans "$split_base" "$copy_base" "$spread_base" "$note_base"
+fixture_git commit -q -am "add functions whose statements span lines"
+fixture_git branch -q -f base
+expect_pass "statements that span lines, unchanged since the base" run_check base
+write_spans 'plantedhelper.Get[int](name)' "$copy_base" "$spread_base" "$note_base"
+expect_refusal "generic call changed on the continuation line of its assignment" \
+  "planted.go:26:3: error from plantedhelper.Get[...] (assigned on line 23)" run_check base
+write_spans "$split_base" 'err = cause' "$spread_base" "$note_base"
+expect_refusal "copy of a generic call's error changed, its assignment and return not" \
+  "planted.go:38:2: error from plantedhelper.Get[...] (assigned on line 33)" run_check base
+write_spans "$split_base" "$copy_base" 'plantedhelper.Check[int](name)' "$note_base"
+expect_refusal "generic call changed on the continuation line of its return" \
+  "planted.go:43:2: error from plantedhelper.Check[...]" run_check base
+write_spans "$split_base" "$copy_base" "$spread_base" '_ = len(name)'
+expect_pass "another line changed in a function whose unwrapped return predates the base" run_check base
+fixture_git checkout -q -- planted/planted.go
 
 expect_refusal "unknown base" "no merge base" run_check no-such-ref

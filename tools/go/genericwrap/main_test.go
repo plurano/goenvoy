@@ -17,6 +17,8 @@ import (
 	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
 )
 
+// header is the package clause and imports every case body follows, so a body's func line is line
+// 12.
 const header = "package p\n\nimport (\n\t\"fmt\"\n\n\t\"example.com/x/arr/v2\"\n\th \"example.com/x/helper\"\n)\n\nvar _ = fmt.Sprint\n\n"
 
 // findingCase is a function body and the findings fileFindings returns for it, each "line:col
@@ -83,6 +85,7 @@ func TestFileFindingsFollowsPaths(t *testing.T) {
 		{"wrap in the branch of the source", "func F(c bool) (err error) {\n\tif c {\n\t\t_, err = arr.GetOne[int]()\n\t\tif err != nil {\n\t\t\terr = fmt.Errorf(\"p: %w\", err)\n\t\t}\n\t}\n\treturn err\n}\n", nil},
 		{"guard that assigns the error to itself", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif err != nil {\n\t\terr = err\n\t}\n\treturn err\n}\n", []string{"17:2 arr.GetOne via 13"}},
 		{"copy to another variable", "func F() error {\n\t_, err := arr.GetOne[int]()\n\te := err\n\treturn e\n}\n", []string{"15:2 arr.GetOne via 13"}},
+		{"copies around a loop", "func F(c bool) error {\n\t_, err := arr.GetOne[int]()\n\tvar e error\n\tfor c {\n\t\te = err\n\t\tc = e == nil\n\t\terr = e\n\t}\n\treturn err\n}\n", []string{"20:2 arr.GetOne via 13"}},
 		{"select receive on one case", "func F(ch chan error) error {\n\t_, err := arr.GetOne[int]()\n\tselect {\n\tcase err = <-ch:\n\tdefault:\n\t}\n\treturn err\n}\n", []string{"18:2 arr.GetOne via 13"}},
 		{"guard that panics", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif err != nil {\n\t\tpanic(err)\n\t}\n\treturn err\n}\n", nil},
 		{"guard in a switch without a tag", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tswitch {\n\tcase err != nil:\n\t\treturn fmt.Errorf(\"p: %w\", err)\n\t}\n\treturn err\n}\n", nil},
@@ -123,11 +126,67 @@ func checkFindings(t *testing.T, cases []findingCase) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := make([]string, 0, len(found))
-			for _, f := range found {
-				got = append(got, strings.Join([]string{strconv.Itoa(f.line) + ":" + strconv.Itoa(f.col), f.call, "via", strconv.Itoa(f.via)}, " "))
+			if got := describe(found); strings.Join(got, "|") != strings.Join(tc.want, "|") {
+				t.Errorf("got %q, want %q", got, tc.want)
 			}
-			if strings.Join(got, "|") != strings.Join(tc.want, "|") {
+		})
+	}
+}
+
+// describe formats each finding as "line:col call via line".
+func describe(found []finding) []string {
+	got := make([]string, 0, len(found))
+	for _, f := range found {
+		got = append(got, strings.Join([]string{strconv.Itoa(f.line) + ":" + strconv.Itoa(f.col), f.call, "via", strconv.Itoa(f.via)}, " "))
+	}
+	return got
+}
+
+// TestChangedFindingsMatchStatementLines checks that a finding counts as changed when a line of
+// its return, of the assignment that stored the error or of any copy of it changed, and not when
+// only another line of the function did.
+func TestChangedFindingsMatchStatementLines(t *testing.T) {
+	t.Parallel()
+	stored := "func F() (*int, error) {\n" +
+		"\tv, cause :=\n" +
+		"\t\tarr.GetOne[int]()\n" +
+		"\terr := cause\n" +
+		"\te := err\n" +
+		"\th.Note(nil)\n" +
+		"\treturn v,\n" +
+		"\t\te\n" +
+		"}\n"
+	direct := "func F() error {\n\th.Note(nil)\n\treturn h.Do[int](\n\t\t1,\n\t)\n}\n"
+	for _, tc := range []struct {
+		name, body string
+		lines      []int
+		want       []string
+	}{
+		{"first line of the store", stored, []int{13}, []string{"18:2 arr.GetOne via 13"}},
+		{"continuation line of the store", stored, []int{14}, []string{"18:2 arr.GetOne via 13"}},
+		{"first copy", stored, []int{15}, []string{"18:2 arr.GetOne via 13"}},
+		{"second copy", stored, []int{16}, []string{"18:2 arr.GetOne via 13"}},
+		{"first line of the return", stored, []int{18}, []string{"18:2 arr.GetOne via 13"}},
+		{"continuation line of the return", stored, []int{19}, []string{"18:2 arr.GetOne via 13"}},
+		{"another line of the function", stored, []int{17}, nil},
+		{"lines around the statements", stored, []int{12, 20}, nil},
+		{"continuation line of a generic return", direct, []int{15}, []string{"14:2 h.Do via 0"}},
+		{"closing line of a generic return", direct, []int{16}, []string{"14:2 h.Do via 0"}},
+		{"line before a generic return", direct, []int{13}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			write(t, root, "p.go", header+tc.body)
+			set := &lineSet{lines: map[int]bool{}}
+			for _, line := range tc.lines {
+				set.lines[line] = true
+			}
+			found, err := changedFindings(root, "p.go", set)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := describe(found); strings.Join(got, "|") != strings.Join(tc.want, "|") {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})
