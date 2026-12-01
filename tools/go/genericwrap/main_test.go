@@ -17,13 +17,17 @@ import (
 
 const header = "package p\n\nimport (\n\t\"fmt\"\n\n\t\"example.com/x/arr/v2\"\n\th \"example.com/x/helper\"\n)\n\nvar _ = fmt.Sprint\n\n"
 
+// findingCase is a function body and the findings fileFindings returns for it, each "line:col
+// call via line".
+type findingCase struct {
+	name, body string
+	want       []string
+}
+
 // TestFileFindings checks which returns pass a generic call's error on unwrapped.
 func TestFileFindings(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		name, body string
-		want       []string
-	}{
+	cases := []findingCase{
 		{"direct generic return", "func F() (*int, error) {\n\treturn arr.GetOne[int]()\n}\n", []string{"13:2 arr.GetOne via 0"}},
 		{"two type arguments", "func F() (*int, error) {\n\treturn arr.Pair[int, string]()\n}\n", []string{"13:2 arr.Pair via 0"}},
 		{"renamed import", "func F() error {\n\treturn h.Do[int]()\n}\n", []string{"13:2 h.Do via 0"}},
@@ -60,6 +64,36 @@ func TestFileFindings(t *testing.T) {
 		{"overwrite in a case clause", "func F(k int) error {\n\t_, err := arr.GetOne[int]()\n\tswitch k {\n\tcase 1:\n\t\terr = nil\n\t}\n\treturn err\n}\n", []string{"18:2 arr.GetOne via 13"}},
 		{"overwrite before a return in the same case clause", "func F(k int) error {\n\t_, err := arr.GetOne[int]()\n\tswitch k {\n\tcase 1:\n\t\terr = nil\n\t\treturn err\n\t}\n\treturn nil\n}\n", nil},
 	}
+	checkFindings(t, cases)
+}
+
+// TestFileFindingsFollowsPaths checks that a return reports each generic call's error that reaches
+// it along some path through the function, and none that a nil test, an overwrite or an earlier
+// return stops on every path.
+func TestFileFindingsFollowsPaths(t *testing.T) {
+	t.Parallel()
+	checkFindings(t, []findingCase{
+		{"guard with an init statement", "func F() (err error) {\n\tif _, err = arr.GetOne[int](); err != nil {\n\t\treturn fmt.Errorf(\"p: %w\", err)\n\t}\n\treturn err\n}\n", nil},
+		{"guard with an else branch", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif err != nil {\n\t\treturn fmt.Errorf(\"p: %w\", err)\n\t} else {\n\t\th.Note(nil)\n\t}\n\treturn err\n}\n", nil},
+		{"every reaching source", "func F(c bool) error {\n\terr := h.Do[int]()\n\tif c {\n\t\t_, err = arr.GetOne[int]()\n\t}\n\treturn err\n}\n", []string{"17:2 h.Do via 13", "17:2 arr.GetOne via 15"}},
+		{"source in a branch that returns", "func F(c bool) (err error) {\n\tif c {\n\t\t_, err = arr.GetOne[int]()\n\t\treturn fmt.Errorf(\"p: %w\", err)\n\t}\n\treturn err\n}\n", nil},
+		{"overwrite in the branch of the source", "func F(c bool) (err error) {\n\tif c {\n\t\t_, err = arr.GetOne[int]()\n\t\terr = nil\n\t}\n\treturn err\n}\n", nil},
+		{"wrap in the branch of the source", "func F(c bool) (err error) {\n\tif c {\n\t\t_, err = arr.GetOne[int]()\n\t\tif err != nil {\n\t\t\terr = fmt.Errorf(\"p: %w\", err)\n\t\t}\n\t}\n\treturn err\n}\n", nil},
+		{"guard that assigns the error to itself", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif err != nil {\n\t\terr = err\n\t}\n\treturn err\n}\n", []string{"17:2 arr.GetOne via 13"}},
+		{"copy to another variable", "func F() error {\n\t_, err := arr.GetOne[int]()\n\te := err\n\treturn e\n}\n", []string{"15:2 arr.GetOne via 13"}},
+		{"select receive on one case", "func F(ch chan error) error {\n\t_, err := arr.GetOne[int]()\n\tselect {\n\tcase err = <-ch:\n\tdefault:\n\t}\n\treturn err\n}\n", []string{"18:2 arr.GetOne via 13"}},
+		{"guard that panics", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif err != nil {\n\t\tpanic(err)\n\t}\n\treturn err\n}\n", nil},
+		{"guard in a switch without a tag", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tswitch {\n\tcase err != nil:\n\t\treturn fmt.Errorf(\"p: %w\", err)\n\t}\n\treturn err\n}\n", nil},
+		{"return where the error equals nil", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif err == nil {\n\t\treturn err\n\t}\n\treturn fmt.Errorf(\"p: %w\", err)\n}\n", nil},
+		{"guard with nil on the left", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tif nil != err {\n\t\treturn fmt.Errorf(\"p: %w\", err)\n\t}\n\treturn err\n}\n", nil},
+		{"loop while the error is set", "func F() error {\n\t_, err := arr.GetOne[int]()\n\tfor err != nil {\n\t\terr = fmt.Errorf(\"p: %w\", err)\n\t}\n\treturn err\n}\n", nil},
+	})
+}
+
+// checkFindings runs fileFindings on each case in a parallel subtest and compares its findings, in
+// order, with those the case wants.
+func checkFindings(t *testing.T, cases []findingCase) {
+	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

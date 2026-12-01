@@ -7,6 +7,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"go/types"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -25,6 +27,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/tools/go/cfg"
 
 	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
 )
@@ -71,13 +75,6 @@ func (f finding) String() string {
 		f.path, f.line, f.col, f.call, where)
 }
 
-// assignment records where a declared variable gets a value and, when that value is the error of
-// a generic call to another package, which call.
-type assignment struct {
-	pos  token.Pos
-	call string
-}
-
 // diffState is where parseDiff stands: the file later hunk headers belong to, and whether a +++
 // line is a file header rather than hunk content.
 type diffState struct {
@@ -92,18 +89,23 @@ type errorFunc struct {
 	named *ast.Ident
 }
 
-// flow holds what one function body needs to decide whether a generic call's error reaches a
-// return unwrapped: per declaration its assignments and nil guards, plus the regions and returns,
-// and the declaration of the named error result a bare return passes on.
+// flow holds what one function body needs to follow a generic call's error to its returns: the
+// body, the conditions its control-flow graph tests, the select receives its case bodies run, a
+// bound on the facts one block can gain, and the declaration of the named error result a bare
+// return passes on.
 type flow struct {
 	info    *types.Info
 	imports map[string]bool
-	regions []ast.Node
-	assigns map[types.Object][]assignment
-	guards  map[types.Object][]*ast.IfStmt
-	returns []*ast.ReturnStmt
+	body    *ast.BlockStmt
+	conds   map[ast.Expr]bool
+	comms   map[ast.Stmt]bool
+	facts   int
 	named   types.Object
 }
+
+// sources maps each variable to the generic calls to another package whose error it may hold,
+// keyed by the position of the assignment that stored that error.
+type sources map[types.Object]map[token.Pos]string
 
 // stubImporter hands the type checker an empty, complete package for each import path, so the
 // check reads no source outside the file.
@@ -351,7 +353,11 @@ func fileFindings(name string, src []byte) ([]finding, error) {
 	info := declarations(fset, file)
 	var found []finding
 	for _, fn := range errorFuncs(file) {
-		found = append(found, collect(fn.body, imports, info, fn.named).findings(fset)...)
+		more, err := collect(fn.body, imports, info, fn.named).findings(fset)
+		if err != nil {
+			return nil, fmt.Errorf("check %s: %w", name, err)
+		}
+		found = append(found, more...)
 	}
 	return found, nil
 }
@@ -431,32 +437,52 @@ func namedResult(fn *ast.FuncType) *ast.Ident {
 }
 
 // collect walks one function body, outside nested function literals (checked on their own), for
-// its regions, assignments, nil guards and returns; named is the name of its error result, or nil.
+// the conditions of its if, for and tagless switch statements and the receives of its select
+// cases, and counts its assignments to bound the iteration; named is the name of its error result,
+// or nil.
 func collect(body *ast.BlockStmt, imports map[string]bool, info *types.Info, named *ast.Ident) *flow {
-	fl := &flow{info: info, imports: imports, assigns: map[types.Object][]assignment{}, guards: map[types.Object][]*ast.IfStmt{}}
+	fl := &flow{info: info, imports: imports, body: body, conds: map[ast.Expr]bool{}, comms: map[ast.Stmt]bool{}}
 	if named != nil {
 		fl.named = info.Defs[named]
 	}
+	names, stmts := 0, 0
 	ast.Inspect(body, func(n ast.Node) bool {
+		// Why: a for statement without a condition and a default select case store a nil key, which no graph node matches.
 		switch s := n.(type) {
 		case *ast.FuncLit:
 			return false
-		case *ast.BlockStmt, *ast.CaseClause, *ast.CommClause:
-			fl.regions = append(fl.regions, s)
-		case *ast.ForStmt:
-			fl.notePost(s)
-		case *ast.AssignStmt:
-			fl.record(s.Lhs, s.Rhs, s.Pos())
-		case *ast.ValueSpec:
-			fl.record(identExprs(s.Names), s.Values, s.Pos())
 		case *ast.IfStmt:
-			fl.noteGuard(s)
-		case *ast.ReturnStmt:
-			fl.returns = append(fl.returns, s)
+			fl.conds[s.Cond] = true
+		case *ast.ForStmt:
+			fl.conds[s.Cond] = true
+		case *ast.SwitchStmt:
+			fl.noteCases(s)
+		case *ast.CommClause:
+			fl.comms[s.Comm] = true
+		case *ast.AssignStmt:
+			names, stmts = names+len(s.Lhs), stmts+1
+		case *ast.ValueSpec:
+			names, stmts = names+len(s.Names), stmts+1
 		}
 		return true
 	})
+	fl.facts = (names + 1) * (stmts + 1)
 	return fl
+}
+
+// noteCases records the case expressions of s when it has no tag: the graph tests each as a
+// condition.
+func (fl *flow) noteCases(s *ast.SwitchStmt) {
+	if s.Tag != nil {
+		return
+	}
+	for _, stmt := range s.Body.List {
+		if clause, ok := stmt.(*ast.CaseClause); ok {
+			for _, expr := range clause.List {
+				fl.conds[expr] = true
+			}
+		}
+	}
 }
 
 // identExprs returns ids as expressions.
@@ -468,36 +494,128 @@ func identExprs(ids []*ast.Ident) []ast.Expr {
 	return exprs
 }
 
-// findings returns the returns of the body that pass on a generic call's error unwrapped.
-func (fl *flow) findings(fset *token.FileSet) []finding {
+// findings returns the returns of the body that pass on a generic call's error unwrapped, one per
+// assignment of such an error that can reach the return, ordered by position.
+func (fl *flow) findings(fset *token.FileSet) ([]finding, error) {
+	g := cfg.New(fl.body, fl.mayReturn)
+	in, err := fl.reaching(g)
+	if err != nil {
+		return nil, err
+	}
 	var found []finding
-	for _, r := range fl.returns {
-		if f, ok := fl.returnFinding(fset, r); ok {
-			found = append(found, f)
+	for _, b := range g.Blocks {
+		if len(b.Nodes) == 0 {
+			continue
+		}
+		// Why: cfg ends the block of every return, written or implicit, with that return.
+		if r, ok := b.Nodes[len(b.Nodes)-1].(*ast.ReturnStmt); ok {
+			found = append(found, fl.returnFindings(fset, r, fl.transfer(b, in[b.Index]))...)
 		}
 	}
-	return found
+	slices.SortFunc(found, compareFindings)
+	return found, nil
 }
 
-// notePost makes the post statement of s a region of its own: it runs only after an iteration, so
-// it holds no return and an assignment in it never counts as running before one.
-func (fl *flow) notePost(s *ast.ForStmt) {
-	if s.Post != nil {
-		fl.regions = append(fl.regions, s.Post)
+// mayReturn reports whether call can return: any call but one to the predeclared panic.
+func (fl *flow) mayReturn(call *ast.CallExpr) bool {
+	id, ok := call.Fun.(*ast.Ident)
+	if !ok || id.Name != "panic" {
+		return true
+	}
+	_, builtin := fl.info.Uses[id].(*types.Builtin)
+	return !builtin
+}
+
+// reaching returns, per block of g, the generic-call errors each variable may hold on entry: a
+// round-robin iteration to the least fixed point, in which every pass but the last adds a fact to
+// some block.
+func (fl *flow) reaching(g *cfg.CFG) ([]sources, error) {
+	in := make([]sources, len(g.Blocks))
+	for i := range in {
+		in[i] = sources{}
+	}
+	limit := len(g.Blocks)*fl.facts + 2
+	for range limit {
+		if !fl.propagate(g, in) {
+			return in, nil
+		}
+	}
+	return nil, fmt.Errorf("no fixed point after %d passes", limit)
+}
+
+// propagate runs one pass over the blocks of g, adding to the entry state of each successor what
+// leaves the block along that edge, and reports whether any entry state grew.
+func (fl *flow) propagate(g *cfg.CFG, in []sources) bool {
+	grew := false
+	for _, b := range g.Blocks {
+		out := fl.transfer(b, in[b.Index])
+		for k, succ := range b.Succs {
+			if merge(in[succ.Index], fl.edge(b, k, out)) {
+				grew = true
+			}
+		}
+	}
+	return grew
+}
+
+// transfer returns the state at the end of b given start, its entry state; the body of a select
+// case first runs the receive of its case.
+func (fl *flow) transfer(b *cfg.Block, start sources) sources {
+	cur := maps.Clone(start)
+	if clause, ok := b.Stmt.(*ast.CommClause); ok && b.Kind == cfg.KindSelectCaseBody {
+		if recv, ok := clause.Comm.(*ast.AssignStmt); ok {
+			fl.assign(cur, recv.Lhs, recv.Rhs, recv.Pos())
+		}
+	}
+	for _, n := range b.Nodes {
+		fl.step(cur, n)
+	}
+	return cur
+}
+
+// step applies node n of a block to cur: an assignment, except a select receive, which its case
+// body runs, or a variable declaration.
+func (fl *flow) step(cur sources, n ast.Node) {
+	switch s := n.(type) {
+	case *ast.AssignStmt:
+		if !fl.comms[s] {
+			fl.assign(cur, s.Lhs, s.Rhs, s.Pos())
+		}
+	case *ast.ValueSpec:
+		fl.assign(cur, identExprs(s.Names), s.Values, s.Pos())
 	}
 }
 
-// record notes, for each identifier on the left, an assignment to its declaration and the generic
-// call to another package whose error it receives: the call on its own right-hand side, or, for a
-// single right-hand side, that call's error on the last identifier.
-func (fl *flow) record(lhs, rhs []ast.Expr, pos token.Pos) {
+// assign applies "lhs = rhs" at pos to cur as one parallel assignment: each variable on the left
+// holds what assigned gives it, read from the state before the assignment.
+func (fl *flow) assign(cur sources, lhs, rhs []ast.Expr, pos token.Pos) {
+	pre := maps.Clone(cur)
 	for i, expr := range lhs {
 		obj := fl.object(expr)
 		if obj == nil {
 			continue
 		}
-		fl.assigns[obj] = append(fl.assigns[obj], assignment{pos: pos, call: fl.callFor(lhs, rhs, i)})
+		if held := fl.assigned(pre, lhs, rhs, i, pos); len(held) > 0 {
+			cur[obj] = held
+		} else {
+			delete(cur, obj)
+		}
 	}
+}
+
+// assigned returns the errors lhs entry i holds after "lhs = rhs" at pos, given pre, the state
+// before it: the generic call callFor pairs with the entry, else, when both sides have the same
+// length, what the paired variable on the right held, else nothing.
+func (fl *flow) assigned(pre sources, lhs, rhs []ast.Expr, i int, pos token.Pos) map[token.Pos]string {
+	if call := fl.callFor(lhs, rhs, i); call != "" {
+		return map[token.Pos]string{pos: call}
+	}
+	if len(rhs) == len(lhs) {
+		if from := fl.object(rhs[i]); from != nil {
+			return pre[from]
+		}
+	}
+	return nil
 }
 
 // callFor returns the generic call whose error lhs entry i receives: the single right-hand side's
@@ -523,137 +641,103 @@ func (fl *flow) object(expr ast.Expr) types.Object {
 	return fl.info.ObjectOf(id)
 }
 
-// noteGuard records s as a nil guard for O when s is "if O != nil { ... }" with no init and no
-// else, and its body ends in a return or assigns O in one of its own statements.
-func (fl *flow) noteGuard(s *ast.IfStmt) {
-	if s.Init != nil || s.Else != nil {
-		return
+// edge returns what leaves b along successor k, given out, the state at its end: when b ends in a
+// condition that compares a variable with nil, the variable holds no error on the edge where it is
+// nil.
+func (fl *flow) edge(b *cfg.Block, k int, out sources) sources {
+	if len(b.Succs) != 2 || len(b.Nodes) == 0 {
+		return out
 	}
-	obj := fl.nonNilTest(s.Cond)
-	if obj == nil || !fl.clears(s.Body, obj) {
-		return
+	cond, ok := b.Nodes[len(b.Nodes)-1].(ast.Expr)
+	if !ok || !fl.conds[cond] {
+		return out
 	}
-	fl.guards[obj] = append(fl.guards[obj], s)
+	obj, nilEdge := fl.nilTest(cond)
+	if obj == nil || k != nilEdge {
+		return out
+	}
+	cut := maps.Clone(out)
+	delete(cut, obj)
+	return cut
 }
 
-// nonNilTest returns the declaration O when cond is "O != nil", else nil.
-func (fl *flow) nonNilTest(cond ast.Expr) types.Object {
+// nilTest returns the variable cond compares with nil and the successor on which it is nil: 1 for
+// "O != nil", 0 for "O == nil", either way round; else nil.
+func (fl *flow) nilTest(cond ast.Expr) (types.Object, int) {
 	test, ok := cond.(*ast.BinaryExpr)
-	if !ok || test.Op != token.NEQ {
-		return nil
+	if !ok || (test.Op != token.NEQ && test.Op != token.EQL) {
+		return nil, 0
 	}
-	if y, ok := test.Y.(*ast.Ident); !ok || y.Name != "nil" {
-		return nil
+	var operand ast.Expr
+	switch {
+	case isNil(test.Y):
+		operand = test.X
+	case isNil(test.X):
+		operand = test.Y
+	default:
+		return nil, 0
 	}
-	return fl.object(test.X)
+	nilEdge := 0
+	if test.Op == token.NEQ {
+		nilEdge = 1
+	}
+	return fl.object(operand), nilEdge
 }
 
-// clears reports whether body ends in a return or assigns obj in one of its own statements.
-func (fl *flow) clears(body *ast.BlockStmt, obj types.Object) bool {
-	if n := len(body.List); n > 0 {
-		if _, ok := body.List[n-1].(*ast.ReturnStmt); ok {
-			return true
-		}
-	}
-	for _, stmt := range body.List {
-		if as, ok := stmt.(*ast.AssignStmt); ok && fl.assignsTo(as, obj) {
-			return true
-		}
-	}
-	return false
+// isNil reports whether expr is the identifier nil.
+func isNil(expr ast.Expr) bool {
+	id, ok := expr.(*ast.Ident)
+	return ok && id.Name == "nil"
 }
 
-// assignsTo reports whether obj is among the identifiers on the left of as.
-func (fl *flow) assignsTo(as *ast.AssignStmt, obj types.Object) bool {
-	for _, expr := range as.Lhs {
-		if fl.object(expr) == obj {
-			return true
-		}
-	}
-	return false
-}
-
-// returnFinding reports a return whose last result is a generic call to another package, or an
-// identifier whose value can still be the error of such a call; a bare return passes on the
-// named error result.
-func (fl *flow) returnFinding(fset *token.FileSet, r *ast.ReturnStmt) (finding, bool) {
+// returnFindings reports r when its last result is a generic call to another package, else once
+// per generic call whose error the returned variable may hold in at, the state at r; a bare return
+// passes on the named error result.
+func (fl *flow) returnFindings(fset *token.FileSet, r *ast.ReturnStmt, at sources) []finding {
 	pos := fset.Position(r.Pos())
-	f := finding{path: pos.Filename, line: pos.Line, col: pos.Column}
+	base := finding{path: pos.Filename, line: pos.Line, col: pos.Column}
 	obj := fl.named
 	if n := len(r.Results); n > 0 {
 		last := r.Results[n-1]
 		if call, ok := genericCall(last, fl.imports); ok {
-			f.call = call
-			return f, true
+			base.call = call
+			return []finding{base}
 		}
 		obj = fl.object(last)
 	}
-	if obj == nil {
-		return finding{}, false
+	found := make([]finding, 0, len(at[obj]))
+	for from, call := range at[obj] {
+		f := base
+		f.call, f.via = call, fset.Position(from).Line
+		found = append(found, f)
 	}
-	a, ok := fl.liveSource(obj, r.Pos())
-	if !ok {
-		return finding{}, false
-	}
-	f.call, f.via = a.call, fset.Position(a.pos).Line
-	return f, true
+	return found
 }
 
-// liveSource returns the latest assignment of a generic call's error to obj before pos whose value
-// can still reach pos.
-func (fl *flow) liveSource(obj types.Object, pos token.Pos) (assignment, bool) {
-	var best assignment
-	found := false
-	for _, a := range fl.assigns[obj] {
-		if a.call != "" && a.pos < pos && (!found || a.pos > best.pos) && fl.live(obj, a.pos, pos) {
-			best, found = a, true
+// merge adds to dst each source in src that dst lacks and reports whether dst grew; dst gets its
+// own copy of a variable's sources, so a later merge into it never changes another state.
+func merge(dst, src sources) bool {
+	grew := false
+	for obj, held := range src {
+		into, ok := dst[obj]
+		if !ok {
+			dst[obj] = maps.Clone(held)
+			grew = true
+			continue
+		}
+		for pos, call := range held {
+			if _, ok := into[pos]; !ok {
+				into[pos] = call
+				grew = true
+			}
 		}
 	}
-	return best, found
+	return grew
 }
 
-// live reports whether the value assigned to obj at from can still be obj's value at pos: no later
-// assignment and no nil guard runs on every path between them.
-func (fl *flow) live(obj types.Object, from, pos token.Pos) bool {
-	return !fl.overwritten(obj, from, pos) && !fl.guarded(obj, from, pos)
-}
-
-// overwritten reports whether an assignment to obj after from, in a region that holds pos, runs
-// before pos on every path.
-func (fl *flow) overwritten(obj types.Object, from, pos token.Pos) bool {
-	for _, w := range fl.assigns[obj] {
-		if from < w.pos && w.pos < pos && holds(fl.regionOf(w.pos), pos) {
-			return true
-		}
-	}
-	return false
-}
-
-// guarded reports whether a nil guard for obj after from ends before pos in a region that holds pos.
-func (fl *flow) guarded(obj types.Object, from, pos token.Pos) bool {
-	for _, g := range fl.guards[obj] {
-		if from < g.Pos() && g.End() <= pos && holds(fl.regionOf(g.Pos()), pos) {
-			return true
-		}
-	}
-	return false
-}
-
-// regionOf returns the innermost region of the body that holds pos: a block, a case or select
-// clause, or a for statement's post statement.
-func (fl *flow) regionOf(pos token.Pos) ast.Node {
-	var best ast.Node
-	for _, r := range fl.regions {
-		if holds(r, pos) && (best == nil || r.Pos() > best.Pos()) {
-			best = r
-		}
-	}
-	return best
-}
-
-// holds reports whether region spans pos.
-func holds(region ast.Node, pos token.Pos) bool {
-	return region != nil && region.Pos() <= pos && pos < region.End()
+// compareFindings orders findings by line, column, assignment line and call.
+func compareFindings(a, b finding) int {
+	return cmp.Or(cmp.Compare(a.line, b.line), cmp.Compare(a.col, b.col), cmp.Compare(a.via, b.via), strings.Compare(a.call, b.call))
 }
 
 // genericCall returns "pkg.Func" when expr calls a function of an imported package with explicit type arguments.

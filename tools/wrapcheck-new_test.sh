@@ -43,7 +43,7 @@ mkdir -p "$REPO/tools/go/genericwrap" "$REPO/tools/go/internal/gitout" "$MOD" "$
 cp "$REPO_ROOT/tools/wrapcheck-new.sh" "$REPO_ROOT/tools/module-dirs.sh" "$REPO/tools/"
 cp "$REPO_ROOT/tools/go/genericwrap/main.go" "$REPO/tools/go/genericwrap/"
 cp "$REPO_ROOT/tools/go/internal/gitout/gitout.go" "$REPO/tools/go/internal/gitout/"
-printf '%s\n' 'module github.com/golusoris/goenvoy/tools/go' '' 'go 1.24' > "$REPO/tools/go/go.mod"
+cp "$REPO_ROOT/tools/go/go.mod" "$REPO_ROOT/tools/go/go.sum" "$REPO/tools/go/"
 cp "$REPO_ROOT/.golangci-wrapcheck.yml" "$REPO/"
 printf '%s\n' 'module github.com/golusoris/goenvoy/plantedhelper' '' 'go 1.21' > "$HELPER/go.mod"
 printf '%s\n' '// Package plantedhelper stands in for a shared goenvoy helper module such as arr.' \
