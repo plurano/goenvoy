@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Check that the Go lines changed since BASE wrap every error they return from another package.
 # Usage: tools/wrapcheck-new.sh [BASE]   (BASE defaults to origin/main)
-# Two checks run: wrapcheck without the goenvoy package exemption of .golangci.yml, and
-# tools/go/genericwrap for calls with explicit type arguments (arr.GetOne[T]), which wrapcheck skips.
+# Two checks run: wrapcheck without the goenvoy package exemption of .golangci.yml, on every module
+# with a changed Go file, tools/go included, and tools/go/genericwrap for calls with explicit type
+# arguments (arr.GetOne[T]), which wrapcheck skips.
 set -euo pipefail
 
 readonly MAX_MODULES=400
 # Why: module-dirs.sh takes at most 4096 paths.
 readonly MAX_PATHS=4096
+# Why: git quotes a name holding a control character, a double quote or a backslash even with core.quotePath=false, and golangci-lint does not unquote it, so it drops that file's issues.
+readonly QUOTED_NAME='[[:cntrl:]"\\]'
 
 # module_patch MOD BASE UNTRACKED: prints the diff of the Go files of MOD since BASE, untracked files included, with names relative to MOD; UNTRACKED is a scratch file.
-# Why: golangci-lint --new-from-rev matches issues against the names git quotes (a non-ASCII byte) and drops them; core.quotePath=false keeps such a name verbatim. Git still quotes a tab, newline, double quote or backslash. The fixed prefixes and options keep the patch format independent of the user's diff configuration.
+# Why: golangci-lint --new-from-rev matches issues against the names git quotes (a non-ASCII byte) and drops them; core.quotePath=false keeps such a name verbatim. The changed-file loop refuses the names git still quotes. The fixed prefixes and options keep the patch format independent of the user's diff configuration.
 module_patch() {
   local mod="$1" base="$2" untracked="$3" path rc count=0
   local -a diff=(-c core.quotePath=false diff --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/)
@@ -46,10 +49,18 @@ list="$tmp/list"
 git diff -z --name-only --diff-filter=d "$merge_base" -- '*.go' >"$list"
 git ls-files -z --others --exclude-standard -- '*.go' >>"$list"
 changed=()
+tooling=0
 while IFS= read -r -d '' path; do
   if [ "${#changed[@]}" -ge "$MAX_PATHS" ]; then
     echo "wrapcheck-new: too many changed Go files (max $MAX_PATHS)" >&2
     exit 2
+  fi
+  if [[ "$path" =~ $QUOTED_NAME ]]; then
+    printf 'wrapcheck-new: %q holds a control character, a double quote or a backslash, which git quotes and golangci-lint cannot match; rename it\n' "$path" >&2
+    exit 2
+  fi
+  if [[ "$path" == tools/go/* ]]; then
+    tooling=1
   fi
   changed+=("$path")
 done <"$list"
@@ -69,6 +80,10 @@ if [ -n "$listed" ]; then
     fi
     modules+=("$mod")
   done <<<"$listed"
+fi
+# Why: module-dirs.sh leaves out tools/go, the repository's tooling module, whose errors wrapcheck covers too.
+if [ "$tooling" -eq 1 ]; then
+  modules+=(tools/go)
 fi
 failed=0
 for mod in "${modules[@]}"; do

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Why: planted cases for tools/wrapcheck-new.sh: an unwrapped goenvoy helper error on a changed line is refused, one that predates the base is not.
+# Why: planted cases for tools/wrapcheck-new.sh: an unwrapped goenvoy helper or tooling error on a changed line is refused, one that predates the base is not, and a file name git quotes fails closed.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -133,5 +133,35 @@ if [ "$rc" -eq 0 ] || ! grep -qF 'ü.go:7:' <<<"$out"; then
 fi
 echo "ok   untracked file whose name git quotes: its module is linted and its unwrapped return refused"
 rm "$HELPER/ü.go"
+
+out=$(run_check base 2>&1) || { printf 'FAIL no tooling change: check failed\n%s\n' "$out" >&2; exit 1; }
+if grep -qF '==> wrapcheck tools/go' <<<"$out"; then
+  echo "FAIL no tooling change: tools/go was linted without a changed file in it" >&2
+  exit 1
+fi
+echo "ok   no tooling change: tools/go is not linted"
+
+mkdir -p "$REPO/tools/go/plantedtool"
+printf '%s\n' 'package plantedtool' '' 'import "os"' '' '// Read is in the tooling module, which module-dirs.sh leaves out.' \
+  'func Read(name string) ([]byte, error) {' '	return os.ReadFile(name)' '}' > "$REPO/tools/go/plantedtool/tool.go"
+rc=0
+out=$(run_check base 2>&1) || rc=$?
+if ! grep -qF '==> wrapcheck tools/go' <<<"$out"; then
+  echo "FAIL tooling change: tools/go was not linted (rc $rc)" >&2
+  exit 1
+fi
+if [ "$rc" -eq 0 ] || ! grep -qF 'tool.go:7:' <<<"$out"; then
+  printf 'FAIL tooling change: its unwrapped return was not reported (rc %s)\n%s\n' "$rc" "$out" >&2
+  exit 1
+fi
+echo "ok   tooling change: tools/go is linted and its unwrapped return refused"
+rm -r "$REPO/tools/go/plantedtool"
+
+# Why: golangci-lint cannot match issues in a file whose diff header git quotes, so such a name fails closed.
+for name in $'tab\tname.go' 'quote"name.go' 'back\slash.go'; do
+  printf '%s\n' 'package plantedhelper' > "$HELPER/$name"
+  expect_status "file name git quotes in diff headers: $(printf '%q' "$name")" 2 "which git quotes and golangci-lint cannot match" run_check base
+  rm -- "$HELPER/$name"
+done
 
 expect_refusal "unknown base" "no merge base" run_check no-such-ref
