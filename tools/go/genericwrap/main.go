@@ -342,7 +342,8 @@ func checked(name string) bool {
 	return !slices.Contains(strings.Split(path.Dir(name), "/"), "testdata")
 }
 
-// fileFindings returns every return in src that passes on a generic call's error unwrapped.
+// fileFindings returns every return in src that passes on a generic call's error unwrapped; it
+// fails when src does not parse or when the iteration for one of its functions does not settle.
 func fileFindings(name string, src []byte) ([]finding, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
@@ -495,7 +496,8 @@ func identExprs(ids []*ast.Ident) []ast.Expr {
 }
 
 // findings returns the returns of the body that pass on a generic call's error unwrapped, one per
-// assignment of such an error that can reach the return, ordered by position.
+// assignment of such an error that can reach the return, ordered by position; it fails when the
+// iteration in reaching does not settle.
 func (fl *flow) findings(fset *token.FileSet) ([]finding, error) {
 	g := cfg.New(fl.body, fl.mayReturn)
 	in, err := fl.reaching(g)
@@ -528,7 +530,8 @@ func (fl *flow) mayReturn(call *ast.CallExpr) bool {
 
 // reaching returns, per block of g, the generic-call errors each variable may hold on entry: a
 // round-robin iteration to the least fixed point, in which every pass but the last adds a fact to
-// some block.
+// some block. A block holds at most fl.facts facts, so the iteration settles within
+// len(g.Blocks)*fl.facts + 1 passes; it fails with an error after len(g.Blocks)*fl.facts + 2.
 func (fl *flow) reaching(g *cfg.CFG) ([]sources, error) {
 	in := make([]sources, len(g.Blocks))
 	for i := range in {

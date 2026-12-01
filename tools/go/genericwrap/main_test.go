@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,6 +120,51 @@ func TestFileFindingsRejectsInvalidGo(t *testing.T) {
 	if _, err := fileFindings("bad.go", []byte("package p\nfunc {")); err == nil {
 		t.Fatal("want a parse error")
 	}
+}
+
+// TestFindingsStopsAtItsBound checks that the fixed-point iteration fails once it has used every
+// pass its bound allows, and returns no error for a body that settles within them.
+func TestFindingsStopsAtItsBound(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, body, wantErr string
+	}{
+		{"settles in one pass", "func F() error {\n\t_, err := arr.GetOne[int]()\n\treturn err\n}\n", ""},
+		{"settles in exactly two passes", "func F(c bool) error {\n\terr := h.Do[int]()\n\tif c {\n\t\t_, err = arr.GetOne[int]()\n\t}\n\treturn err\n}\n", ""},
+		{"needs a third pass", "func F(c bool) error {\n\tvar err error\n\tfor {\n\t\tif c {\n\t\t\tbreak\n\t\t}\n\t\t_, err = arr.GetOne[int]()\n\t}\n\treturn err\n}\n", "no fixed point after 2 passes"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := findingsInTwoPasses(t, tc.body)
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("got error %v, want none", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("got error %v, want one containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// findingsInTwoPasses runs findings on the one function of body with a bound of two passes and
+// returns its error.
+func findingsInTwoPasses(t *testing.T, body string) error {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", header+body, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fns := errorFuncs(file)
+	if len(fns) != 1 {
+		t.Fatalf("got %d functions with an error result, want 1", len(fns))
+	}
+	fl := collect(fns[0].body, importNames(file), declarations(fset, file), fns[0].named)
+	// Why: zero facts leaves a bound of two passes, so the cases measure the bound itself.
+	fl.facts = 0
+	_, err = fl.findings(fset)
+	return err
 }
 
 // TestParseDiff checks hunk headers, deletions, quoted paths, the tab git appends to a path with a
