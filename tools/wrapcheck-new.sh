@@ -9,6 +9,28 @@ readonly MAX_MODULES=400
 # Why: module-dirs.sh takes at most 4096 paths.
 readonly MAX_PATHS=4096
 
+# module_patch MOD BASE UNTRACKED: prints the diff of the Go files of MOD since BASE, untracked files included, with names relative to MOD; UNTRACKED is a scratch file.
+# Why: golangci-lint --new-from-rev matches issues against the names git quotes (a non-ASCII byte) and drops them; core.quotePath=false keeps such a name verbatim. Git still quotes a tab, newline, double quote or backslash. The fixed prefixes and options keep the patch format independent of the user's diff configuration.
+module_patch() {
+  local mod="$1" base="$2" untracked="$3" path rc count=0
+  local -a diff=(-c core.quotePath=false diff --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/)
+  git -C "$mod" "${diff[@]}" --relative "$base" -- '*.go' || return 2
+  git -C "$mod" ls-files -z --others --exclude-standard -- '*.go' >"$untracked" || return 2
+  while IFS= read -r -d '' path; do
+    count=$((count + 1))
+    if [ "$count" -gt "$MAX_PATHS" ]; then
+      echo "wrapcheck-new: too many untracked Go files in $mod (max $MAX_PATHS)" >&2
+      return 2
+    fi
+    rc=0
+    git -C "$mod" "${diff[@]}" --no-index -- /dev/null "$path" || rc=$?
+    # Why: diff --no-index exits 1 when the files differ; only a status above 1 is an error.
+    if [ "$rc" -gt 1 ]; then
+      return 2
+    fi
+  done <"$untracked"
+}
+
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 base="${1:-origin/main}"
@@ -18,8 +40,9 @@ if ! merge_base=$(git merge-base "$base" HEAD); then
 fi
 
 # Why: -z keeps a name git quotes (a non-ASCII byte, a tab) verbatim; untracked files count as changed, so a new file is checked before its first commit.
-list=$(mktemp)
-trap 'rm -f -- "$list"' EXIT
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+list="$tmp/list"
 git diff -z --name-only --diff-filter=d "$merge_base" -- '*.go' >"$list"
 git ls-files -z --others --exclude-standard -- '*.go' >>"$list"
 changed=()
@@ -50,7 +73,11 @@ fi
 failed=0
 for mod in "${modules[@]}"; do
   echo "==> wrapcheck $mod"
-  if ! (cd "$mod" && golangci-lint run --config="$root/.golangci-wrapcheck.yml" --new-from-rev="$merge_base" ./...); then
+  if ! module_patch "$mod" "$merge_base" "$tmp/untracked" >"$tmp/patch"; then
+    echo "wrapcheck-new: cannot list the changes of $mod since $base" >&2
+    exit 2
+  fi
+  if ! (cd "$mod" && golangci-lint run --config="$root/.golangci-wrapcheck.yml" --new-from-patch="$tmp/patch" ./...); then
     failed=$((failed + 1))
   fi
 done

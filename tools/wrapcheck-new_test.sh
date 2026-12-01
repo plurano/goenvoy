@@ -111,7 +111,11 @@ if ! grep -qF '==> wrapcheck plantedhelper' <<<"$out"; then
   echo "FAIL committed file whose name git quotes: its module plantedhelper was not linted (rc $rc)" >&2
   exit 1
 fi
-echo "ok   committed file whose name git quotes: its module is linted"
+if [ "$rc" -eq 0 ] || ! grep -qF 'ä.go:7:' <<<"$out"; then
+  echo "FAIL committed file whose name git quotes: its unwrapped return was not reported (rc $rc)" >&2
+  exit 1
+fi
+echo "ok   committed file whose name git quotes: its module is linted and its unwrapped return refused"
 fixture_git rm -q -- plantedhelper/ä.go
 fixture_git commit -q -m "drop the file whose name git quotes"
 
@@ -123,7 +127,11 @@ if ! grep -qF '==> wrapcheck plantedhelper' <<<"$out"; then
   echo "FAIL untracked file whose name git quotes: its module plantedhelper was not linted (rc $rc)" >&2
   exit 1
 fi
-echo "ok   untracked file whose name git quotes: its module is linted"
+if [ "$rc" -eq 0 ] || ! grep -qF 'ü.go:7:' <<<"$out"; then
+  echo "FAIL untracked file whose name git quotes: its unwrapped return was not reported (rc $rc)" >&2
+  exit 1
+fi
+echo "ok   untracked file whose name git quotes: its module is linted and its unwrapped return refused"
 rm "$HELPER/ü.go"
 
 expect_refusal "unknown base" "no merge base" run_check no-such-ref
