@@ -662,6 +662,73 @@ func TestGetEpisode(t *testing.T) {
 	}
 }
 
+// TestEpisodeReleaseDate verifies Whisparr v2 releaseDate and runtime decoding on GetEpisodes and GetEpisode.
+func TestEpisodeReleaseDate(t *testing.T) {
+	t.Parallel()
+
+	const (
+		live       = `{"id":5,"seriesId":1,"tvdbId":0,"episodeFileId":0,"seasonNumber":2024,"title":"Scene 5","releaseDate":"2024-03-15","runtime":32,"overview":"","hasFile":false,"monitored":true,"actors":[]}`
+		nullDate   = `{"id":5,"seriesId":1,"tvdbId":0,"episodeFileId":0,"seasonNumber":2024,"title":"Scene 5","releaseDate":null,"runtime":0,"overview":"","hasFile":false,"monitored":true,"actors":[]}`
+		badRuntime = `{"id":5,"seriesId":1,"tvdbId":0,"episodeFileId":0,"seasonNumber":2024,"title":"Scene 5","releaseDate":"2024-03-15","runtime":"32","overview":"","hasFile":false,"monitored":true,"actors":[]}`
+	)
+	tests := []struct {
+		name        string
+		path        string
+		body        string
+		list        bool
+		wantErr     bool
+		wantDate    string
+		wantRuntime int
+	}{
+		{"list live shape", "/api/v3/episode?seriesId=1", "[" + live + "]", true, false, "2024-03-15", 32},
+		{"single live shape", "/api/v3/episode/5", live, false, false, "2024-03-15", 32},
+		{"null release date", "/api/v3/episode/5", nullDate, false, false, "", 0},
+		{"runtime wrong type", "/api/v3/episode/5", badRuntime, false, true, "", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ts := newV2TestServer(t, tt.path, tt.body)
+			defer ts.Close()
+			c, err := whisparr.New(ts.URL, "test-key")
+			if err != nil {
+				t.Fatalf("New() error = %v, want nil", err)
+			}
+			ep, err := getTestEpisode(t, c, tt.list)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr = %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			assertEqual(t, "ReleaseDate", ep.ReleaseDate, tt.wantDate)
+			assertEqual(t, "Runtime", ep.Runtime, tt.wantRuntime)
+			assertEqual(t, "AirDate", ep.AirDate, "")
+		})
+	}
+}
+
+// getTestEpisode fetches one episode via GetEpisodes or GetEpisode for TestEpisodeReleaseDate.
+func getTestEpisode(t *testing.T, c *whisparr.Client, list bool) (whisparr.Episode, error) {
+	t.Helper()
+	ctx := t.Context()
+	if !list {
+		ep, err := c.GetEpisode(ctx, 5)
+		if err != nil {
+			return whisparr.Episode{}, err
+		}
+		return *ep, nil
+	}
+	eps, err := c.GetEpisodes(ctx, 1)
+	if err != nil {
+		return whisparr.Episode{}, err
+	}
+	if len(eps) != 1 {
+		t.Fatalf("len(episodes) = %d, want 1", len(eps))
+	}
+	return eps[0], nil
+}
+
 func TestDeleteEpisodeFile(t *testing.T) {
 	t.Parallel()
 

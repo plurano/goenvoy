@@ -17,6 +17,7 @@ Whisparr (v2/v3 Eros) — adult video automation.
 
 - `GET /api/v3/manualimport` — lists manual import candidates (v2 series/episodes, v3 movie).
 - `POST /api/v3/command` (`name: ManualImport`) — queues manual import command.
+- `GET /api/v3/episode` (`seriesId` or `episodeIds`) and `GET /api/v3/episode/{id}` — v2 returns `EpisodeResource` with `releaseDate` (date string) and `runtime` (minutes); Whisparr 2.3.x sends no `airDate` or `episodeNumber`.
 
 ## Related
 
