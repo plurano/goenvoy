@@ -3,6 +3,7 @@ package whisparr_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -672,18 +673,18 @@ func TestEpisodeReleaseDate(t *testing.T) {
 		badRuntime = `{"id":5,"seriesId":1,"tvdbId":0,"episodeFileId":0,"seasonNumber":2024,"title":"Scene 5","releaseDate":"2024-03-15","runtime":"32","overview":"","hasFile":false,"monitored":true,"actors":[]}`
 	)
 	tests := []struct {
-		name        string
-		path        string
-		body        string
-		list        bool
-		wantErr     bool
-		wantDate    string
-		wantRuntime int
+		name         string
+		path         string
+		body         string
+		list         bool
+		wantErrField string
+		wantDate     string
+		wantRuntime  int
 	}{
-		{"list live shape", "/api/v3/episode?seriesId=1", "[" + live + "]", true, false, "2024-03-15", 32},
-		{"single live shape", "/api/v3/episode/5", live, false, false, "2024-03-15", 32},
-		{"null release date", "/api/v3/episode/5", nullDate, false, false, "", 0},
-		{"runtime wrong type", "/api/v3/episode/5", badRuntime, false, true, "", 0},
+		{"list live shape", "/api/v3/episode?seriesId=1", "[" + live + "]", true, "", "2024-03-15", 32},
+		{"single live shape", "/api/v3/episode/5", live, false, "", "2024-03-15", 32},
+		{"null release date", "/api/v3/episode/5", nullDate, false, "", "", 0},
+		{"runtime wrong type", "/api/v3/episode/5", badRuntime, false, "runtime", "", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -695,11 +696,16 @@ func TestEpisodeReleaseDate(t *testing.T) {
 				t.Fatalf("New() error = %v, want nil", err)
 			}
 			ep, err := getTestEpisode(t, c, tt.list)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("err = %v, wantErr = %v", err, tt.wantErr)
-			}
-			if tt.wantErr {
+			if tt.wantErrField != "" {
+				var typeErr *json.UnmarshalTypeError
+				if !errors.As(err, &typeErr) {
+					t.Fatalf("err = %v, want *json.UnmarshalTypeError", err)
+				}
+				assertEqual(t, "UnmarshalTypeError.Field", typeErr.Field, tt.wantErrField)
 				return
+			}
+			if err != nil {
+				t.Fatalf("err = %v, want nil", err)
 			}
 			assertEqual(t, "ReleaseDate", ep.ReleaseDate, tt.wantDate)
 			assertEqual(t, "Runtime", ep.Runtime, tt.wantRuntime)
