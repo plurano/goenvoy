@@ -300,6 +300,10 @@ func inspectCall(fset *token.FileSet, relFile, fnName string, call *ast.CallExpr
 		// Why: request helpers always take ctx plus path (>= 2 args); one-arg Get/Delete/Head are header or query accessors.
 		return codeOp{}, false
 	}
+	if verb != "" && isServiceWrapperCall(call, cName) {
+		// Why: service methods share these names with the arr helpers; a helper call passes the client base or a literal path.
+		return codeOp{}, false
+	}
 	pathArg := extractPathArg(call)
 	if pathArg == nil {
 		return codeOp{}, false
@@ -332,6 +336,13 @@ func extractPathArg(call *ast.CallExpr) ast.Expr {
 		if len(call.Args) >= 3 && isClientBase(call.Args[1]) {
 			return call.Args[2]
 		}
+		if len(call.Args) >= 3 {
+			if lit, ok := call.Args[2].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if value, err := strconv.Unquote(lit.Value); err == nil && strings.HasPrefix(value, "/") {
+					return call.Args[2]
+				}
+			}
+		}
 		if isContext(call.Args[0]) {
 			return call.Args[1]
 		}
@@ -348,6 +359,28 @@ func isClientBase(e ast.Expr) bool {
 		return true
 	}
 	return false
+}
+
+// isServiceWrapperCall reports whether a shared helper name is called as a service method.
+func isServiceWrapperCall(call *ast.CallExpr, name string) bool {
+	switch name {
+	case "GetManualImportCandidates", "SendManualImport", "GetList":
+	default:
+		return false
+	}
+	if isClientBase(call.Args[1]) {
+		return false
+	}
+	if len(call.Args) >= 3 {
+		lit, ok := call.Args[2].(*ast.BasicLit)
+		if ok && lit.Kind == token.STRING {
+			value, err := strconv.Unquote(lit.Value)
+			if err == nil && strings.HasPrefix(value, "/") {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // isContext reports whether an expression represents a context parameter.

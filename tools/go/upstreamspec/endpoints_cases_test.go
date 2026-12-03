@@ -18,6 +18,22 @@ func positiveWrapperCases(specSha string) []endpointCase {
 			wantInSpec:  0,
 		},
 		{
+			name:        "(6b) service method GetManualImportCandidates is not treated as request",
+			code:        "func (c *Client) W(ctx context.Context, opts ManualImportOptions) error { _, err := c.GetManualImportCandidates(ctx, opts); return err }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 0,
+			wantInSpec:  0,
+		},
+		{
+			name:        "(6c) service method SendManualImport is not treated as request",
+			code:        "func (c *Client) W(ctx context.Context, files []ManualImportFile) error { _, err := c.SendManualImport(ctx, ImportModeAuto, files); return err }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 0,
+			wantInSpec:  0,
+		},
+		{
 			name:        "(7) accessor Get with single string argument is not treated as request",
 			code:        "func (c *Client) H(ctx context.Context, h interface{ Get(string) string }) error { _ = h.Get(\"X-Pagination-Page\"); return nil }\n",
 			module:      "testmod",
@@ -28,6 +44,14 @@ func positiveWrapperCases(specSha string) []endpointCase {
 		{
 			name:        "(7b) shared arr helper GetManualImportCandidates counts as GET on its path argument",
 			code:        "func (c *Client) List(ctx context.Context, q arr.ManualImportQuery) error { _, err := arr.GetManualImportCandidates[Candidate](ctx, c.base, \"/items\", q); return err }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 1,
+			wantInSpec:  1,
+		},
+		{
+			name:        "(7c) shared arr helper GetList with a literal path counts without a base receiver",
+			code:        "func (c *Client) L(ctx context.Context, cl *arr.BaseClient) error { _, err := arr.GetList[Item](ctx, cl, \"/items\"); return err }\n",
 			module:      "testmod",
 			sha:         specSha,
 			wantCodeOps: 1,
