@@ -6,6 +6,7 @@ func positiveCases(specSha string) []endpointCase {
 	return append(append(positiveBasicCases(specSha), positivePlantedCases(specSha)...), positiveWrapperCases(specSha)...)
 }
 
+// positiveWrapperCases lists wrapper methods and shared arr helpers the scanner must classify correctly.
 func positiveWrapperCases(specSha string) []endpointCase {
 	return []endpointCase{
 		{
@@ -23,6 +24,14 @@ func positiveWrapperCases(specSha string) []endpointCase {
 			sha:         specSha,
 			wantCodeOps: 0,
 			wantInSpec:  0,
+		},
+		{
+			name:        "(7b) shared arr helper GetManualImportCandidates counts as GET on its path argument",
+			code:        "func (c *Client) List(ctx context.Context, q arr.ManualImportQuery) error { _, err := arr.GetManualImportCandidates[Candidate](ctx, c.base, \"/items\", q); return err }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 1,
+			wantInSpec:  1,
 		},
 	}
 }

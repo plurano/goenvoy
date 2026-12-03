@@ -381,7 +381,7 @@ func isIgnoredCall(call *ast.CallExpr) bool {
 // verbForSelector maps an exact helper method or function name to an HTTP verb.
 func verbForSelector(name string) string {
 	switch name {
-	case "Get", "GetRaw", "GetText", "GetOne", "GetList", "GetValue", "GetQueuePage":
+	case "Get", "GetRaw", "GetText", "GetOne", "GetList", "GetValue", "GetQueuePage", "GetManualImportCandidates":
 		return "GET"
 	case "Post", "Upload", "SendManualImport", "PostOne", "PostList":
 		return "POST"
