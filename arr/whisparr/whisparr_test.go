@@ -3,6 +3,7 @@ package whisparr_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -660,6 +661,87 @@ func TestGetEpisode(t *testing.T) {
 	if ep.ID != 5 {
 		t.Errorf("id = %d, want 5", ep.ID)
 	}
+}
+
+// episodeReleaseDateCase is one TestEpisodeReleaseDate table row.
+type episodeReleaseDateCase struct {
+	name         string
+	path         string
+	body         string
+	list         bool
+	wantErrField string
+	wantDate     string
+	wantRuntime  int
+}
+
+// TestEpisodeReleaseDate verifies Whisparr v2 releaseDate and runtime decoding on GetEpisodes and GetEpisode.
+func TestEpisodeReleaseDate(t *testing.T) {
+	t.Parallel()
+
+	const (
+		live       = `{"id":5,"seriesId":1,"tvdbId":0,"episodeFileId":0,"seasonNumber":2024,"title":"Scene 5","releaseDate":"2024-03-15","runtime":32,"overview":"","hasFile":false,"monitored":true,"actors":[]}`
+		nullDate   = `{"id":5,"seriesId":1,"tvdbId":0,"episodeFileId":0,"seasonNumber":2024,"title":"Scene 5","releaseDate":null,"runtime":0,"overview":"","hasFile":false,"monitored":true,"actors":[]}`
+		badRuntime = `{"id":5,"seriesId":1,"tvdbId":0,"episodeFileId":0,"seasonNumber":2024,"title":"Scene 5","releaseDate":"2024-03-15","runtime":"32","overview":"","hasFile":false,"monitored":true,"actors":[]}`
+	)
+	tests := []episodeReleaseDateCase{
+		{"list live shape", "/api/v3/episode?seriesId=1", "[" + live + "]", true, "", "2024-03-15", 32},
+		{"single live shape", "/api/v3/episode/5", live, false, "", "2024-03-15", 32},
+		{"null release date", "/api/v3/episode/5", nullDate, false, "", "", 0},
+		{"runtime wrong type", "/api/v3/episode/5", badRuntime, false, "runtime", "", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			checkEpisodeReleaseDate(t, tc)
+		})
+	}
+}
+
+// getTestEpisode fetches one episode via GetEpisodes or GetEpisode for TestEpisodeReleaseDate.
+func getTestEpisode(t *testing.T, c *whisparr.Client, list bool) (whisparr.Episode, error) {
+	t.Helper()
+	ctx := t.Context()
+	if !list {
+		ep, err := c.GetEpisode(ctx, 5)
+		if err != nil {
+			return whisparr.Episode{}, err
+		}
+		return *ep, nil
+	}
+	eps, err := c.GetEpisodes(ctx, 1)
+	if err != nil {
+		return whisparr.Episode{}, err
+	}
+	if len(eps) != 1 {
+		t.Fatalf("len(episodes) = %d, want 1", len(eps))
+	}
+	return eps[0], nil
+}
+
+// checkEpisodeReleaseDate runs one TestEpisodeReleaseDate case against a fresh test server.
+func checkEpisodeReleaseDate(t *testing.T, tc episodeReleaseDateCase) {
+	t.Helper()
+	ts := newV2TestServer(t, tc.path, tc.body)
+	defer ts.Close()
+	c, err := whisparr.New(ts.URL, "test-key")
+	if err != nil {
+		t.Fatalf("New() error = %v, want nil", err)
+	}
+	ep, err := getTestEpisode(t, c, tc.list)
+	if tc.wantErrField != "" {
+		var typeErr *json.UnmarshalTypeError
+		if !errors.As(err, &typeErr) {
+			t.Fatalf("err = %v, want *json.UnmarshalTypeError", err)
+		}
+		assertEqual(t, "UnmarshalTypeError.Field", typeErr.Field, tc.wantErrField)
+		return
+	}
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	assertEqual(t, "ReleaseDate", ep.ReleaseDate, tc.wantDate)
+	assertEqual(t, "Runtime", ep.Runtime, tc.wantRuntime)
+	assertEqual(t, "AirDate", ep.AirDate, "")
 }
 
 func TestDeleteEpisodeFile(t *testing.T) {
