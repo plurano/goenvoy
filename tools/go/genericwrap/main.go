@@ -662,8 +662,8 @@ func (fl *flow) assigned(pre sources, lhs, rhs []ast.Expr, i int, pos token.Pos)
 	return nil
 }
 
-// copied returns what a variable holds after a copy at pos of one that held held: each site of
-// held, and one per stored error with pos as its copy.
+// copied returns what a variable holds after a copy at pos from a variable that held the sites in
+// held: each of those sites, and one per stored error with pos as its copy.
 func copied(held map[site]string, pos token.Pos) map[site]string {
 	if len(held) == 0 {
 		return nil

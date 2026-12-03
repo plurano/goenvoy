@@ -156,6 +156,12 @@ func TestChangedFindingsMatchStatementLines(t *testing.T) {
 		"\treturn v,\n" +
 		"\t\te\n" +
 		"}\n"
+	declared := "func F() (*int, error) {\n" +
+		"\tvar v, cause =\n" +
+		"\t\tarr.GetOne[int]()\n" +
+		"\th.Note(nil)\n" +
+		"\treturn v, cause\n" +
+		"}\n"
 	direct := "func F() error {\n\th.Note(nil)\n\treturn h.Do[int](\n\t\t1,\n\t)\n}\n"
 	for _, tc := range []struct {
 		name, body string
@@ -173,6 +179,9 @@ func TestChangedFindingsMatchStatementLines(t *testing.T) {
 		{"continuation line of a generic return", direct, []int{15}, []string{"14:2 h.Do via 0"}},
 		{"closing line of a generic return", direct, []int{16}, []string{"14:2 h.Do via 0"}},
 		{"line before a generic return", direct, []int{13}, nil},
+		{"first line of a variable declaration", declared, []int{13}, []string{"16:2 arr.GetOne via 13"}},
+		{"continuation line of a variable declaration", declared, []int{14}, []string{"16:2 arr.GetOne via 13"}},
+		{"line after a variable declaration", declared, []int{15}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
