@@ -68,10 +68,11 @@ func New(baseURL, token string, opts ...Option) (*Client, error) {
 
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("audiobookshelf: invalid base URL %q: %w", baseURL, err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("audiobookshelf: invalid base URL")
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("audiobookshelf: invalid base URL %q: must be http(s) with a host", baseURL)
+		return nil, errors.New("audiobookshelf: invalid base URL: must be http(s) with a host")
 	}
 
 	c := &Client{
@@ -118,7 +119,7 @@ func (c *Client) newRequest(
 ) (*http.Request, error) {
 	u, err := url.Parse(c.rawBaseURL + fullPath)
 	if err != nil {
-		return nil, fmt.Errorf("audiobookshelf: parse URL: %w", err)
+		return nil, errors.New("audiobookshelf: parse URL: invalid request URL")
 	}
 	if len(params) > 0 {
 		u.RawQuery = params.Encode()

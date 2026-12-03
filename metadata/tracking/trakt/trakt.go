@@ -136,7 +136,8 @@ func decodeResponse(statusCode int, body []byte, dst any) error {
 func (c *Client) get(ctx context.Context, path string, params url.Values, dst any) (*PaginationHeaders, error) {
 	u, err := url.Parse(c.BaseURL() + path)
 	if err != nil {
-		return nil, fmt.Errorf("trakt: parse URL: %w", err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("trakt: parse URL: invalid request URL")
 	}
 	if params != nil {
 		u.RawQuery = params.Encode()

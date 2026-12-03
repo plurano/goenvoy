@@ -171,10 +171,11 @@ func New(endpoint, apiKey string, opts ...Option) (*Client, error) {
 
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return nil, fmt.Errorf("stash: invalid endpoint %q: %w", endpoint, err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("stash: invalid endpoint")
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("stash: invalid endpoint %q: must be http(s) with a host", endpoint)
+		return nil, errors.New("stash: invalid endpoint: must be http(s) with a host")
 	}
 
 	c := &Client{

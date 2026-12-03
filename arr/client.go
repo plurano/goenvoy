@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -52,7 +53,8 @@ func NewBaseClient(baseURL, apiKey string, opts ...Option) (*BaseClient, error) 
 
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("arr: invalid base URL %q: %w", baseURL, err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("arr: invalid base URL")
 	}
 
 	c := &BaseClient{
@@ -108,7 +110,7 @@ func (c *BaseClient) Patch(ctx context.Context, path string, body, dst any) erro
 func (c *BaseClient) Head(ctx context.Context, path string) error {
 	ref, err := url.Parse(path)
 	if err != nil {
-		return fmt.Errorf("arr: parse path: %w", err)
+		return errors.New("arr: parse path: invalid path")
 	}
 	u := c.baseURL.ResolveReference(ref)
 
@@ -141,7 +143,7 @@ func (c *BaseClient) Head(ctx context.Context, path string) error {
 func (c *BaseClient) GetRaw(ctx context.Context, path string) ([]byte, error) {
 	ref, err := url.Parse(path)
 	if err != nil {
-		return nil, fmt.Errorf("arr: parse path: %w", err)
+		return nil, errors.New("arr: parse path: invalid path")
 	}
 	u := c.baseURL.ResolveReference(ref)
 
@@ -180,7 +182,7 @@ func (c *BaseClient) GetRaw(ctx context.Context, path string) ([]byte, error) {
 func (c *BaseClient) Upload(ctx context.Context, path, fieldName, fileName string, fileData io.Reader) error {
 	ref, err := url.Parse(path)
 	if err != nil {
-		return fmt.Errorf("arr: parse path: %w", err)
+		return errors.New("arr: parse path: invalid path")
 	}
 	u := c.baseURL.ResolveReference(ref)
 
@@ -277,7 +279,7 @@ func decodeResponse(statusCode int, method, path string, respBody []byte, dst an
 func (c *BaseClient) do(ctx context.Context, method, path string, body, dst any) error {
 	ref, err := url.Parse(path)
 	if err != nil {
-		return fmt.Errorf("arr: parse path: %w", err)
+		return errors.New("arr: parse path: invalid path")
 	}
 	u := c.baseURL.ResolveReference(ref)
 

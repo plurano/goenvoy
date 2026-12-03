@@ -3,6 +3,7 @@ package tpdb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -81,7 +82,8 @@ func decodeResponse(statusCode int, body []byte, dst any) error {
 func (c *Client) doRequest(ctx context.Context, method, path string, params url.Values, dst any) error {
 	u, err := url.Parse(c.BaseURL() + path)
 	if err != nil {
-		return fmt.Errorf("tpdb: parse URL: %w", err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return errors.New("tpdb: parse URL: invalid request URL")
 	}
 	if params != nil {
 		u.RawQuery = params.Encode()

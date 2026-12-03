@@ -3,6 +3,7 @@ package musicbrainz
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -66,7 +67,8 @@ func decodeResponse(statusCode int, body []byte, dst any) error {
 func (c *Client) get(ctx context.Context, path string, params url.Values, dst any) error {
 	u, err := url.Parse(c.BaseURL() + path)
 	if err != nil {
-		return fmt.Errorf("musicbrainz: parse URL: %w", err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return errors.New("musicbrainz: parse URL: invalid request URL")
 	}
 	if params == nil {
 		params = url.Values{}

@@ -61,10 +61,11 @@ func New(endpoint string, opts ...Option) (*Client, error) {
 
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return nil, fmt.Errorf("rtorrent: invalid endpoint %q: %w", endpoint, err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("rtorrent: invalid endpoint")
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("rtorrent: invalid endpoint %q: must be http(s) with a host", endpoint)
+		return nil, errors.New("rtorrent: invalid endpoint: must be http(s) with a host")
 	}
 
 	c := &Client{

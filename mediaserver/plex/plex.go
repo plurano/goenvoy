@@ -3,6 +3,7 @@ package plex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -66,10 +67,11 @@ func New(baseURL, token string, opts ...Option) (*Client, error) {
 
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("plex: invalid base URL %q: %w", baseURL, err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("plex: invalid base URL")
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("plex: invalid base URL %q: must be http(s) with a host", baseURL)
+		return nil, errors.New("plex: invalid base URL: must be http(s) with a host")
 	}
 
 	c := &Client{
@@ -108,7 +110,7 @@ type containerResponse struct {
 func (c *Client) get(ctx context.Context, path string, params url.Values) (*MediaContainer, error) {
 	u, err := url.Parse(c.rawBaseURL + path)
 	if err != nil {
-		return nil, fmt.Errorf("plex: parse URL: %w", err)
+		return nil, errors.New("plex: parse URL: invalid request URL")
 	}
 	if params != nil {
 		u.RawQuery = params.Encode()
@@ -153,7 +155,7 @@ func (c *Client) get(ctx context.Context, path string, params url.Values) (*Medi
 func (c *Client) getRaw(ctx context.Context, path string) ([]byte, error) {
 	u, err := url.Parse(c.rawBaseURL + path)
 	if err != nil {
-		return nil, fmt.Errorf("plex: parse URL: %w", err)
+		return nil, errors.New("plex: parse URL: invalid request URL")
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
