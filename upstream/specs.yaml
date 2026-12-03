@@ -23,10 +23,10 @@ specs:
     module: arr/sonarr
   - name: radarr
     repository: Radarr/Radarr
-    tag: v6.4.4.10685
-    commit: a96bf7c3ecb23cb76993770727285dc17a613fbc
+    tag: v7.0.3.10918
+    commit: af772b051ac27a0615c7f8b7f78622b6dc183be0
     path: src/Radarr.Api.V3/openapi.json
-    sha256: 95ea9062485118d6a8abed8250b9bfbf94e4de0f55e9c5611da6805864f9a26e
+    sha256: 01520188df1e1039d41f03f9dfb22e488dc04365195762ea92e0825e7ecb217f
     license: GPL-3.0
   - name: lidarr
     repository: Lidarr/Lidarr
@@ -37,10 +37,10 @@ specs:
     license: GPL-3.0
   - name: seerr
     repository: seerr-team/seerr
-    tag: v3.5.1
-    commit: 564bfb08b54caa374bddaf820abfd226e5e69151
+    tag: v3.5.2
+    commit: 18a90b4ed962cc56abc9087e305da5c18a3c7275
     path: seerr-api.yml
-    sha256: 9533fc4ce04a5e68ef3d7c2deef5a25c43b560dbde07c361eb0f736fce66bf56
+    sha256: 12a8cbd41d83be4a08a5d1c2fcc320899750daf6698d6aa4762e20e8c8d49b8f
     license: MIT
     prefix: /api/v1
   - name: bookshelf
@@ -52,10 +52,10 @@ specs:
     license: GPL-3.0
   - name: chaptarr
     repository: Chaptarr/chaptarr
-    tag: v0.9.965
-    commit: e67374f4b3fed01bbf08f18672add944062fcb49
+    tag: v0.9.1000
+    commit: 04c1ed1fba2ba08b72ea5e80f85578eaa076ffe3
     path: src/Chaptarr.Api.V1/openapi.json
-    sha256: 1444bc8e56f39a741070b4434a63dea7a18b9ef7e6f0f2fb105a2882a2a352d6
+    sha256: 56cba94bc5a02fb46be5ae2b3994c772a349ccda022c1f5b96d5f0e419d7f056
     license: GPL-3.0
   - name: readarr-faustvii
     repository: Faustvii/Readarr

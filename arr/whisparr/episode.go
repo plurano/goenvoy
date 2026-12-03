@@ -2,12 +2,18 @@ package whisparr
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
 
 	"github.com/golusoris/goenvoy/arr/v2"
 )
 
-// GetEpisodes returns all episodes for a series.
+// GetEpisodes returns all episodes for seriesID in one GET /api/v3/episode?seriesId= request.
+// Whisparr v2 rejects unfiltered GET /api/v3/episode calls with HTTP 400 unless seriesId,
+// episodeIds, or episodeFileId is supplied, so full episode enumeration across S series takes S
+// requests. Episode.TvdbID holds a numeric Whisparr metadata scene ID, not a Sonarr/TheTVDB ID.
 func (c *Client) GetEpisodes(ctx context.Context, seriesID int) ([]Episode, error) {
 	path := fmt.Sprintf("/api/v3/episode?seriesId=%d", seriesID)
 	return arr.GetList[Episode](ctx, c.base, path)
@@ -17,6 +23,88 @@ func (c *Client) GetEpisodes(ctx context.Context, seriesID int) ([]Episode, erro
 func (c *Client) GetEpisode(ctx context.Context, id int) (*Episode, error) {
 	path := fmt.Sprintf("/api/v3/episode/%d", id)
 	return arr.GetOne[Episode](ctx, c.base, path)
+}
+
+// EpisodeDetails is a read-only projection of an episode with optional nested data.
+// It is distinct from [Episode], so [Client.UpdateEpisode] payloads are unchanged. Series and
+// EpisodeFile are nil when Whisparr omits them or returns null. IDs and namespace values
+// such as TvdbID are kept exactly as returned.
+type EpisodeDetails struct {
+	Episode
+	Series      *Series      `json:"series,omitempty"`
+	EpisodeFile *EpisodeFile `json:"episodeFile,omitempty"`
+}
+
+// EpisodeListOptions selects episodes for [Client.GetEpisodesWithOptions].
+// SeriesID takes precedence over EpisodeIDs, as in Whisparr v2, so EpisodeIDs are not sent
+// when SeriesID is set. One of them is required. Include flags are sent only when true.
+type EpisodeListOptions struct {
+	SeriesID           int
+	EpisodeIDs         []int
+	IncludeEpisodeFile bool
+	IncludeSeries      bool
+}
+
+// GetEpisodeDetails returns a single episode by ID, including the nested series and
+// episode file that Whisparr returns for GET /api/v3/episode/{id}.
+func (c *Client) GetEpisodeDetails(ctx context.Context, id int) (*EpisodeDetails, error) {
+	if err := checkEpisodeID(id); err != nil {
+		return nil, err
+	}
+	ep, err := arr.GetOne[EpisodeDetails](ctx, c.base, fmt.Sprintf("/api/v3/episode/%d", id))
+	if err != nil {
+		return nil, fmt.Errorf("whisparr: get episode details %d: %w", id, err)
+	}
+	return ep, nil
+}
+
+// GetEpisodesWithOptions lists episodes for a series or for explicit episode IDs, optionally
+// requesting nested episode files and series. It fails locally when no valid filter is given.
+func (c *Client) GetEpisodesWithOptions(ctx context.Context, opts EpisodeListOptions) ([]EpisodeDetails, error) {
+	q, err := episodeListQuery(opts)
+	if err != nil {
+		return nil, err
+	}
+	eps, err := arr.GetList[EpisodeDetails](ctx, c.base, "/api/v3/episode?"+q.Encode())
+	if err != nil {
+		return nil, fmt.Errorf("whisparr: list episodes with options: %w", err)
+	}
+	return eps, nil
+}
+
+// checkEpisodeID reports an error unless id is a positive episode ID.
+func checkEpisodeID(id int) error {
+	if id <= 0 {
+		return fmt.Errorf("whisparr: episode id must be positive, got %d", id)
+	}
+	return nil
+}
+
+// episodeListQuery builds the validated query values for an episode list request.
+func episodeListQuery(opts EpisodeListOptions) (url.Values, error) {
+	q := url.Values{}
+	switch {
+	case opts.SeriesID < 0:
+		return nil, fmt.Errorf("whisparr: series id must be positive, got %d", opts.SeriesID)
+	case opts.SeriesID > 0:
+		q.Set("seriesId", strconv.Itoa(opts.SeriesID))
+	case len(opts.EpisodeIDs) == 0:
+		return nil, errors.New("whisparr: series id or at least one episode id is required")
+	default:
+		for _, id := range opts.EpisodeIDs {
+			if err := checkEpisodeID(id); err != nil {
+				return nil, err
+			}
+			q.Add("episodeIds", strconv.Itoa(id))
+		}
+	}
+	if opts.IncludeEpisodeFile {
+		q.Set("includeEpisodeFile", "true")
+	}
+	if opts.IncludeSeries {
+		q.Set("includeSeries", "true")
+	}
+	return q, nil
 }
 
 // GetEpisodeFiles returns all episode files for a series.
@@ -31,7 +119,9 @@ func (c *Client) DeleteEpisodeFile(ctx context.Context, id int) error {
 	return c.base.Delete(ctx, path, nil, nil)
 }
 
-// UpdateEpisode updates an episode (e.g. monitored status).
+// UpdateEpisode updates an episode's monitored status via PUT /api/v3/episode/{id}.
+// Upstream EpisodeController.SetEpisodeMonitored reads only Monitored, so omitting
+// Episode.TvdbID does not overwrite stored metadata.
 func (c *Client) UpdateEpisode(ctx context.Context, ep *Episode) (*Episode, error) {
 	return arr.PutOne[Episode](ctx, c.base, fmt.Sprintf("/api/v3/episode/%d", ep.ID), ep)
 }

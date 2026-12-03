@@ -63,7 +63,7 @@ jobs:
           bash tools/semgrep-filter.sh semgrep.sarif
       - name: Upload SARIF
         if: always() && hashFiles('semgrep.sarif') != ''
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: semgrep.sarif
           category: semgrep
@@ -114,3 +114,47 @@ jobs:
         run: |
           set -euo pipefail
           trivy fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 .
+
+      # Why: a separate job would add a required status context, which the
+      # live branch ruleset must carry before a commit with it passes the audit.
+      # Download and verify osv-scanner at the version and sha256 pinned in
+      # tools/tool-versions.env
+      - name: Install osv-scanner
+        shell: bash
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          . tools/tool-versions.env
+          bin="$RUNNER_TEMP/osv-scanner"
+          url="https://github.com/google/osv-scanner/releases/download"
+          curl -q --proto '=https' --proto-redir '=https' -fsSL \
+            --max-time 120 -o "$bin" \
+            "$url/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_LINUX_X64_SHA256}  $bin" | sha256sum -c -
+          chmod +x "$bin"
+
+      # Verify OSV detection through tools/osv-scan.sh on a planted module under a path with a colon
+      - name: Verify OSV detection (planted case)
+        shell: bash
+        run: |
+          set -euo pipefail
+          plant="$RUNNER_TEMP/osv:planted"
+          mkdir -p "$plant"
+          printf '%s\n' 'module example.com/osv-planted' '' 'go 1.21' '' \
+            'require golang.org/x/net v0.16.0' > "$plant/go.mod"
+          rc=0
+          output=$(OSV_SCANNER="$RUNNER_TEMP/osv-scanner" bash tools/osv-scan.sh "$plant/go.mod") || rc=$?
+          echo "$output"
+          if [ "$rc" -ne 1 ] || ! echo "$output" | grep -q "GO-2023-2102"; then
+            echo "::error::tools/osv-scan.sh missed planted GO-2023-2102 (rc $rc)"
+            exit 1
+          fi
+          rm -rf "$plant"
+
+      # Scan every tracked go.mod with all severities; Scorecard counts every
+      # OSV entry of a required module, called or not
+      - name: Scan every tracked go.mod (OSV, all severities)
+        shell: bash
+        run: make osv-scan
+        env:
+          OSV_SCANNER: ${{ runner.temp }}/osv-scanner
