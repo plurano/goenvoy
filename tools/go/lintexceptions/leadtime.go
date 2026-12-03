@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -178,15 +179,30 @@ func OSVEntries(source string, data []byte) ([]Entry, error) {
 	var entries []Entry
 	var entry Entry
 	var ruleKey string
+	var multiline string
 	for i := 0; i < len(lines) && i < maxLines; i++ {
 		line := strings.TrimSpace(lines[i])
+		if multiline != "" {
+			if osvMultilineClosed(line, multiline) {
+				multiline = ""
+			}
+			continue
+		}
 		if strings.HasPrefix(line, "[") {
 			entries = appendOSV(entries, entry)
 			entry = Entry{Source: source}
 			ruleKey, entry.Rule = osvTableFields(line)
 			continue
 		}
-		if ruleKey == "" || strings.HasPrefix(line, "#") {
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		// Why: a multiline string in any table may hold lines that look like tables or expiry fields.
+		if delimiter, rest := osvMultilineStart(line); delimiter != "" && !osvMultilineClosed(rest, delimiter) {
+			multiline = delimiter
+			continue
+		}
+		if ruleKey == "" {
 			continue
 		}
 		if err := osvField(&entry, line, ruleKey, i+1); err != nil {
@@ -194,6 +210,39 @@ func OSVEntries(source string, data []byte) ([]Entry, error) {
 		}
 	}
 	return appendOSV(entries, entry), nil
+}
+
+// osvMultilineStart finds a multiline string at the start of a field value.
+func osvMultilineStart(line string) (string, string) {
+	_, value, ok := strings.Cut(line, "=")
+	if !ok {
+		return "", ""
+	}
+	value = strings.TrimSpace(value)
+	delimiters := [...]string{`"""`, `'''`}
+	for i := 0; i < len(delimiters) && i < maxNodes; i++ {
+		delimiter := delimiters[i]
+		if strings.HasPrefix(value, delimiter) {
+			return delimiter, value[len(delimiter):]
+		}
+	}
+	return "", ""
+}
+
+// osvMultilineClosed finds an unescaped closing delimiter on a line.
+func osvMultilineClosed(line, delimiter string) bool {
+	escaped := false
+	for i := 0; i < len(line) && i < maxNodes; i++ {
+		if delimiter == `"""` && line[i] == '\\' {
+			escaped = !escaped
+			continue
+		}
+		if strings.HasPrefix(line[i:], delimiter) && !escaped {
+			return true
+		}
+		escaped = false
+	}
+	return false
 }
 
 // osvTableFields identifies an exception table's label field and default label.
@@ -245,6 +294,11 @@ func osvField(entry *Entry, line, ruleKey string, number int) error {
 
 var osvStringValue = regexp.MustCompile(`^("(?:[^"\\]|\\.)*"|'[^']*')[\t ]*(?:#.*)?$`)
 
+var (
+	osvBasicEscapes    = map[byte]byte{'b': '\b', 't': '\t', 'n': '\n', 'f': '\f', 'r': '\r', 'e': 0x1b, '"': '"', '\\': '\\'}
+	osvHexEscapeWidths = map[byte]int{'x': 2, 'u': 4, 'U': 8}
+)
+
 // osvString reads a single-line TOML string with an optional trailing comment.
 func osvString(value string) (string, error) {
 	match := osvStringValue.FindStringSubmatch(value)
@@ -255,11 +309,48 @@ func osvString(value string) (string, error) {
 	if quoted[0] == '\'' {
 		return quoted[1 : len(quoted)-1], nil
 	}
-	rule, err := strconv.Unquote(quoted)
+	rule, err := osvDecodeBasic(quoted)
 	if err != nil {
 		return "", fmt.Errorf("decode TOML basic string: %w", err)
 	}
 	return rule, nil
+}
+
+// osvDecodeBasic decodes only the escapes accepted by OSV Scanner's TOML decoder.
+func osvDecodeBasic(quoted string) (string, error) {
+	if len(quoted) > maxNodes {
+		return "", fmt.Errorf("TOML basic string exceeds %d bytes", maxNodes)
+	}
+	var decoded strings.Builder
+	for i := 1; i < len(quoted)-1 && i < maxNodes; i++ {
+		if quoted[i] != '\\' {
+			decoded.WriteByte(quoted[i])
+			continue
+		}
+		i++
+		if value, ok := osvBasicEscapes[quoted[i]]; ok {
+			decoded.WriteByte(value)
+			continue
+		}
+		width, ok := osvHexEscapeWidths[quoted[i]]
+		if !ok {
+			return "", fmt.Errorf("invalid TOML escape \\%c", quoted[i])
+		}
+		if i+width >= len(quoted) {
+			return "", fmt.Errorf("short TOML escape \\%c", quoted[i])
+		}
+		hex := quoted[i+1 : i+1+width]
+		point, err := strconv.ParseUint(hex, 16, 32)
+		if err != nil {
+			return "", fmt.Errorf("invalid TOML escape \\%c%s: %w", quoted[i], hex, err)
+		}
+		if !utf8.ValidRune(rune(point)) {
+			return "", fmt.Errorf("invalid TOML escape \\%c%s: invalid Unicode code point", quoted[i], hex)
+		}
+		decoded.WriteRune(rune(point))
+		i += width
+	}
+	return decoded.String(), nil
 }
 
 // SemgrepEntries reads the JSON exception array assigned by the Semgrep filter.

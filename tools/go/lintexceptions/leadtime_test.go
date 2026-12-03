@@ -153,6 +153,33 @@ func TestOSVEntries(t *testing.T) {
 				"[[IgnoredVulns]]\nid = \"GO-2026-3\"\n[[Other]]\nignoreUntil = invalid",
 			want: []Entry{{Source: source, Line: 2, Rule: "PackageOverrides", Expires: "2026-12-04"}},
 		},
+		{
+			name: "multiline basic reason hides fields and tables",
+			data: "[[IgnoredVulns]]\nid = \"GO-1\"\nignoreUntil = 2026-12-01\nreason = \"\"\"\n" +
+				"effectiveUntil = 2026-12-02\n[[IgnoredVulns]]\n\\\"\"\"\n\"\"\"\n" +
+				"[[IgnoredVulns]]\nid = \"GO-2\"\neffectiveUntil = 2026-12-05",
+			want: []Entry{
+				{Source: source, Line: 3, Rule: "GO-1", Expires: "2026-12-01"},
+				{Source: source, Line: 11, Rule: "GO-2", Expires: "2026-12-05"},
+			},
+		},
+		{
+			name: "multiline literal reason hides expiry",
+			data: "[[IgnoredVulns]]\nid = \"GO-1\"\nreason = '''\nignoreUntil = 2026-12-09\n'''\nignoreUntil = 2026-12-06",
+			want: []Entry{{Source: source, Line: 6, Rule: "GO-1", Expires: "2026-12-06"}},
+		},
+		{
+			name: "multiline string outside exception tables hides tables",
+			data: "note = '''\n[[IgnoredVulns]]\nignoreUntil = 2026-12-08\n'''\n" +
+				"[[IgnoredVulns]]\nid = \"GO-3\"\nignoreUntil = 2026-12-09",
+			want: []Entry{{Source: source, Line: 7, Rule: "GO-3", Expires: "2026-12-09"}},
+		},
+		{"one-line multiline reason", "[[IgnoredVulns]]\nid = \"GO-1\"\nreason = \"\"\"closed on one line\"\"\"\nignoreUntil = 2026-12-07", []Entry{{Source: source, Line: 4, Rule: "GO-1", Expires: "2026-12-07"}}},
+		{
+			name: "TOML basic string escapes",
+			data: "[[PackageOverrides]]\n" + `name = "a\\b\"c\e\x41\u00e9\U0001F600\t"` + "\neffectiveUntil = 2026-12-03",
+			want: []Entry{{Source: source, Line: 3, Rule: "a\\b\"c\x1bAé\U0001F600\t", Expires: "2026-12-03"}},
+		},
 	}
 	for i := 0; i < len(cases) && i < maxNodes; i++ {
 		c := cases[i]
@@ -183,6 +210,14 @@ func TestSourceReadersRejectMalformedInput(t *testing.T) {
 		},
 		{"OSV unquoted ID", "[[IgnoredVulns]]\nid = GO-1\nignoreUntil = 2026-12-01", "fixture:2: parse OSV id", OSVEntries},
 		{"OSV invalid basic string", "[[PackageOverrides]]\nname = \"\\x\"", "fixture:2: parse OSV name", OSVEntries},
+		{"OSV BEL escape", `[[PackageOverrides]]
+name = "pkg\a"`, "fixture:2: parse OSV name", OSVEntries},
+		{"OSV octal escape", `[[PackageOverrides]]
+name = "\101"`, "fixture:2: parse OSV name", OSVEntries},
+		{"OSV surrogate escape", `[[PackageOverrides]]
+name = "\ud800"`, "fixture:2: parse OSV name", OSVEntries},
+		{"OSV whitespace escape", `[[PackageOverrides]]
+name = "a\ b"`, "fixture:2: parse OSV name", OSVEntries},
 		{"Semgrep absent", "# renamed filter\n", "missing exceptions assignment", SemgrepEntries},
 		{"Semgrep JSON", "exceptions='[}'\n", "decode exceptions JSON", SemgrepEntries},
 		{"Semgrep date", "exceptions='[{\"expires\":\"yesterday\"}]'\n", "expiry", SemgrepEntries},
