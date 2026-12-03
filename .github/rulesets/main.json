@@ -76,6 +76,9 @@
             "context": "Workflows (actionlint, pinned actions)"
           },
           {
+            "context": "PR body (template)"
+          },
+          {
             "context": "Go API Compatibility"
           },
           {

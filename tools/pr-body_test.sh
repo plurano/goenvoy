@@ -68,48 +68,44 @@ expect_status 'missing go.work item rejected' 1 'checklist item missing: `go.wor
 sed 's/^Adds a client method\.$/   /' "$BODY" > "$WORK/blank-description.md"
 expect_status 'whitespace description rejected' 1 'Description is empty' bash "$CHECK" "$WORK/blank-description.md"
 
-# Why: planted Renovate shapes must not bypass the repository template requirements.
-cat > "$WORK/renovate-go.md" <<'EOF'
-This PR contains the following updates:
-
-| Package | Change | Age | Confidence |
-| --- | --- | --- | --- |
-| github.com/golusoris/goenvoy/arr/v2 | `v2.6.3` -> `v2.7.0` |  |  |
-
-### Release Notes
-
-<details>
-<summary>golusoris/goenvoy (github.com/golusoris/goenvoy/arr/v2)</summary>
-</details>
-
----
-### Configuration
-Schedule: Branch creation - At any time.
-- [ ] <!-- rebase-check -->If you want to rebase/retry this PR, check this box
-<!--renovate-debug:planted-->
-EOF
+# Why: keep one Renovate fixture frame for each rejected update shape.
+renovate_body() {
+  local output=$1 header=$2 row=$3 summary=$4 extra=${5-}
+  {
+    printf '%s\n' \
+      'This PR contains the following updates:' \
+      '' \
+      "$header" \
+      '| --- | --- | --- | --- |' \
+      "$row" \
+      '' \
+      '### Release Notes' \
+      '' \
+      '<details>' \
+      "<summary>$summary</summary>"
+    if [[ -n $extra ]]; then printf '%s\n' "$extra"; fi
+    printf '%s\n' \
+      '</details>' \
+      '' \
+      '---' \
+      '### Configuration' \
+      'Schedule: Branch creation - At any time.' \
+      '- [ ] <!-- rebase-check -->If you want to rebase/retry this PR, check this box' \
+      '<!--renovate-debug:planted-->'
+  } > "$output"
+}
+# shellcheck disable=SC2016
+renovate_body "$WORK/renovate-go.md" \
+  '| Package | Change | Age | Confidence |' \
+  '| github.com/golusoris/goenvoy/arr/v2 | `v2.6.3` -> `v2.7.0` |  |  |' \
+  'golusoris/goenvoy (github.com/golusoris/goenvoy/arr/v2)'
 expect_status 'Renovate Go update rejected' 1 'missing heading ## Description' bash "$CHECK" "$WORK/renovate-go.md"
-cat > "$WORK/renovate-node.md" <<'EOF'
-This PR contains the following updates:
-
-| Package | Type | Update | Change |
-| --- | --- | --- | --- |
-| node |  | minor | `26.13.0` -> `26.14.0` |
-
-### Release Notes
-
-<details>
-<summary>nodejs/node (node)</summary>
-
-### [`v26.14.0`]
-</details>
-
----
-### Configuration
-Schedule: Branch creation - At any time.
-- [ ] <!-- rebase-check -->If you want to rebase/retry this PR, check this box
-<!--renovate-debug:planted-->
-EOF
+# shellcheck disable=SC2016
+renovate_body "$WORK/renovate-node.md" \
+  '| Package | Type | Update | Change |' \
+  '| node |  | minor | `26.13.0` -> `26.14.0` |' \
+  'nodejs/node (node)' \
+  '### [`v26.14.0`]'
 expect_status 'Renovate node update rejected' 1 'missing heading ## Module(s) Affected' bash "$CHECK" "$WORK/renovate-node.md"
 
 # Why: short agent checklists must report each omitted required item.
@@ -156,5 +152,34 @@ expect_status 'template over line limit rejected' 2 'pr-body: cannot read' bash 
 # Why: script-relative template lookup must work outside a Git working tree.
 # shellcheck disable=SC2016
 expect_pass 'default template outside Git tree' bash -c 'cd "$1" && bash "$2" "$3"' _ "$WORK" "$CHECK" "$BODY"
+
+# Why: assemble shared notes-driven body structure once for positive and negative Renovate cases.
+renovate_notes_body() {
+  local output=$1 notes=$2
+  {
+    printf '%s\n' \
+      '## Description' \
+      '' \
+      'Renovate proposes this dependency update.' \
+      '' \
+      '## Pre-Merge Verification Checklist' \
+      '' \
+      '- [ ] Local verification passed' \
+      '' \
+      'This PR contains the following updates:' \
+      ''
+    printf '%s\n' "$notes"
+    printf '%s\n' '### Release Notes'
+  } > "$output"
+}
+# Why: exercise the configured Renovate notes with a concrete module directory.
+renovate_notes=$(jq -r '.prBodyNotes | join("\n\n")' "$REPO_ROOT/renovate.json" | sed 's|{{#if packageFileDir}}{{packageFileDir}}{{else}}(repository root){{/if}}|arr/lidarr|g')
+renovate_notes_body "$WORK/renovate-notes.md" "$renovate_notes"
+expect_pass 'Renovate notes accepted' bash "$CHECK" "$WORK/renovate-notes.md"
+# Why: prove the configured notes fail closed when the go.work checklist item is removed.
+renovate_notes_without_go_work=$(jq -r '.prBodyNotes |= map(sub("\n- \\[ \\] `go.work` updated if new module added"; "")) | .prBodyNotes | join("\n\n")' "$REPO_ROOT/renovate.json" | sed 's|{{#if packageFileDir}}{{packageFileDir}}{{else}}(repository root){{/if}}|arr/lidarr|g')
+renovate_notes_body "$WORK/renovate-notes-no-go-work.md" "$renovate_notes_without_go_work"
+# shellcheck disable=SC2016
+expect_status 'Renovate notes missing go.work rejected' 1 'checklist item missing: `go.work` updated if new module added' bash "$CHECK" "$WORK/renovate-notes-no-go-work.md"
 
 echo 'pr-body_test: all cases pass'
