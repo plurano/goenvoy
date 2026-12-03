@@ -181,6 +181,10 @@ func OSVEntries(source string, data []byte) ([]Entry, error) {
 	var ruleKey string
 	var multiline string
 	for i := 0; i < len(lines) && i < maxLines; i++ {
+		if len(lines[i]) > maxNodes {
+			// Why: osvMultilineClosed scans maxNodes bytes, so a longer line could hide its closing delimiter.
+			return nil, fmt.Errorf("%s:%d: line exceeds %d bytes", source, i+1, maxNodes)
+		}
 		line := strings.TrimSpace(lines[i])
 		if multiline != "" {
 			if osvMultilineClosed(line, multiline) {

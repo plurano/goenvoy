@@ -175,6 +175,7 @@ func TestOSVEntries(t *testing.T) {
 			want: []Entry{{Source: source, Line: 7, Rule: "GO-3", Expires: "2026-12-09"}},
 		},
 		{"one-line multiline reason", "[[IgnoredVulns]]\nid = \"GO-1\"\nreason = \"\"\"closed on one line\"\"\"\nignoreUntil = 2026-12-07", []Entry{{Source: source, Line: 4, Rule: "GO-1", Expires: "2026-12-07"}}},
+		{"one-line multiline reason at the line limit", "[[IgnoredVulns]]\nid = \"GO-1\"\n" + `reason = """` + strings.Repeat("x", maxNodes-15) + `"""` + "\nignoreUntil = 2026-12-07", []Entry{{Source: source, Line: 4, Rule: "GO-1", Expires: "2026-12-07"}}},
 		{
 			name: "TOML basic string escapes",
 			data: "[[PackageOverrides]]\n" + `name = "a\\b\"c\e\x41\u00e9\U0001F600\t"` + "\neffectiveUntil = 2026-12-03",
@@ -227,6 +228,8 @@ name = "\U00110000"`, "fixture:2: parse OSV name", OSVEntries},
 name = "\UFFFFFFFF"`, "fixture:2: parse OSV name", OSVEntries},
 		{"OSV whitespace escape", `[[PackageOverrides]]
 name = "a\ b"`, "fixture:2: parse OSV name", OSVEntries},
+		{"OSV line over the limit", "[[IgnoredVulns]]\nid = \"GO-1\"\n" + `reason = """` + strings.Repeat("x", maxNodes-14) + `"""` + "\nignoreUntil = 2026-12-07", "fixture:3: line exceeds 100000 bytes", OSVEntries},
+		{"OSV one-line multiline string past the scan limit", "[[IgnoredVulns]]\nid = \"GO-1\"\n" + `reason = """` + strings.Repeat("x", maxNodes) + `"""` + "\nignoreUntil = 2026-12-07", "fixture:3: line exceeds 100000 bytes", OSVEntries},
 		{"Semgrep absent", "# renamed filter\n", "missing exceptions assignment", SemgrepEntries},
 		{"Semgrep JSON", "exceptions='[}'\n", "decode exceptions JSON", SemgrepEntries},
 		{"Semgrep date", "exceptions='[{\"expires\":\"yesterday\"}]'\n", "expiry", SemgrepEntries},
