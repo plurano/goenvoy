@@ -229,6 +229,16 @@ func recordAssignStmt(stmt *ast.AssignStmt, counts map[string]int, exprs map[str
 // maxConcatDepth bounds the walk down a left-nested concatenation.
 const maxConcatDepth = 64
 
+// literalHasPrefix reports whether e is a string literal whose value starts with prefix.
+func literalHasPrefix(e ast.Expr, prefix string) bool {
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return false
+	}
+	value, err := strconv.Unquote(lit.Value)
+	return err == nil && strings.HasPrefix(value, prefix)
+}
+
 // isQuerySuffix reports whether stmt is `x += "?..." + ...`, which only appends a query string.
 func isQuerySuffix(stmt *ast.AssignStmt) bool {
 	if stmt.Tok != token.ADD_ASSIGN || len(stmt.Rhs) != 1 {
@@ -242,12 +252,7 @@ func isQuerySuffix(stmt *ast.AssignStmt) bool {
 		}
 		cur = bin.X
 	}
-	lit, ok := cur.(*ast.BasicLit)
-	if !ok || lit.Kind != token.STRING {
-		return false
-	}
-	value, err := strconv.Unquote(lit.Value)
-	return err == nil && strings.HasPrefix(value, "?")
+	return literalHasPrefix(cur, "?")
 }
 
 // recordDeclStmt records variable declarations within a function body.
@@ -333,15 +338,9 @@ func extractPathArg(call *ast.CallExpr) ast.Expr {
 	case 1:
 		return call.Args[0]
 	default:
-		if len(call.Args) >= 3 && isClientBase(call.Args[1]) {
+		// Why: a shared helper takes ctx, client and path; a literal absolute path in argument 3 marks that shape when the client is not named base.
+		if len(call.Args) >= 3 && (isClientBase(call.Args[1]) || literalHasPrefix(call.Args[2], "/")) {
 			return call.Args[2]
-		}
-		if len(call.Args) >= 3 {
-			if lit, ok := call.Args[2].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				if value, err := strconv.Unquote(lit.Value); err == nil && strings.HasPrefix(value, "/") {
-					return call.Args[2]
-				}
-			}
 		}
 		if isContext(call.Args[0]) {
 			return call.Args[1]
@@ -363,6 +362,9 @@ func isClientBase(e ast.Expr) bool {
 
 // isServiceWrapperCall reports whether a shared helper name is called as a service method.
 func isServiceWrapperCall(call *ast.CallExpr, name string) bool {
+	if len(call.Args) < 2 {
+		return false
+	}
 	switch name {
 	case "GetManualImportCandidates", "SendManualImport", "GetList":
 	default:
@@ -371,14 +373,8 @@ func isServiceWrapperCall(call *ast.CallExpr, name string) bool {
 	if isClientBase(call.Args[1]) {
 		return false
 	}
-	if len(call.Args) >= 3 {
-		lit, ok := call.Args[2].(*ast.BasicLit)
-		if ok && lit.Kind == token.STRING {
-			value, err := strconv.Unquote(lit.Value)
-			if err == nil && strings.HasPrefix(value, "/") {
-				return false
-			}
-		}
+	if len(call.Args) >= 3 && literalHasPrefix(call.Args[2], "/") {
+		return false
 	}
 	return true
 }
