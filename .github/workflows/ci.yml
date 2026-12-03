@@ -100,6 +100,8 @@ jobs:
         run: bash tools/workflow-ready_test.sh
       - name: Release-please config matches its generator and the PR template
         run: bash tools/release-config_test.sh
+      - name: PR body check refuses its planted bodies
+        run: bash tools/pr-body_test.sh
       - name: Test fixtures stay apart from the calling repository
         run: bash tools/testlib_test.sh
       - name: Module discovery maps paths to go.mod directories

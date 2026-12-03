@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Why: planted PR bodies exercise template acceptance and rejection without forge access.
+set -euo pipefail
+
+if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
+  echo "pr-body_test.sh: needs bash >= 4.4 (mapfile, local -n); macOS: install a current bash" >&2
+  exit 2
+fi
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/testlib.sh
+# shellcheck disable=SC1091
+. "$HERE/testlib.sh"
+REPO_ROOT="$(cd "$HERE/.." && pwd)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+CHECK="$HERE/pr-body.sh"
+TEMPLATE="$REPO_ROOT/.github/pull_request_template.md"
+
+# Why: derive a valid body from the live template so template wording stays the fixture source.
+filled() {
+  # shellcheck disable=SC2016
+  sed \
+    -e 's/^Brief description of the change\.$/Adds a client method./' \
+    -e 's/^- \[ \] `arr\/\.\.\.`/- [x] `arr\/...`/' \
+    -e 's/^- \[ \] Bug fix/- [x] Bug fix/' \
+    -e '/^## Checklist$/,$ s/^- \[ \] /- [x] /' \
+    "$TEMPLATE" > "$1"
+}
+
+# Why: create the passing source body used by independent mutations below.
+BODY="$WORK/filled.md"
+filled "$BODY"
+
+# Why: test template defaults, line normalization, and accepted agent footer content.
+expect_status 'unfilled template rejected' 1 'Description is empty' bash "$CHECK" "$TEMPLATE"
+expect_pass 'filled template accepted' bash "$CHECK" "$BODY"
+sed 's/$/\r/' "$BODY" > "$WORK/crlf.md"
+expect_pass 'CRLF body accepted' bash "$CHECK" "$WORK/crlf.md"
+sed 's/- \[x\] /- [X] /g' "$BODY" > "$WORK/uppercase.md"
+expect_pass 'uppercase checkboxes accepted' bash "$CHECK" "$WORK/uppercase.md"
+cat "$BODY" > "$WORK/summary.md"
+cat >> "$WORK/summary.md" <<'EOF'
+## Summary by CodeRabbit
+
+- New features
+EOF
+expect_pass 'CodeRabbit summary accepted' bash "$CHECK" "$WORK/summary.md"
+
+# Why: ensure type selection and module selection are independently enforced.
+sed -e 's/- \[x\] Bug fix/- [ ] Bug fix/' \
+  -e 's/- \[ \] New feature \/ API endpoint/- [x] New feature \/ API endpoint (additive client fields)/' \
+  "$BODY" > "$WORK/additive.md"
+expect_pass 'additive change type accepted' bash "$CHECK" "$WORK/additive.md"
+sed 's/- \[x\] Bug fix/- [x] Chore/' "$BODY" > "$WORK/no-type.md"
+expect_status 'non-template change type rejected' 1 'no template change type ticked' bash "$CHECK" "$WORK/no-type.md"
+# shellcheck disable=SC2016
+sed 's/- \[x\] `arr\/\.\.\.`/- [ ] `arr\/...`/' "$BODY" > "$WORK/no-module.md"
+expect_status 'unticked module rejected' 1 'no module ticked' bash "$CHECK" "$WORK/no-module.md"
+
+# Why: check required headings, checklist content, and empty descriptions.
+sed '/^## Checklist$/,$d' "$BODY" > "$WORK/no-checklist.md"
+expect_status 'missing checklist heading rejected' 1 'missing heading ## Checklist' bash "$CHECK" "$WORK/no-checklist.md"
+# shellcheck disable=SC2016
+sed '/`go\.work` updated if new module added/d' "$BODY" > "$WORK/no-go-work.md"
+# shellcheck disable=SC2016
+expect_status 'missing go.work item rejected' 1 'checklist item missing: `go.work` updated if new module added' bash "$CHECK" "$WORK/no-go-work.md"
+sed 's/^Adds a client method\.$/   /' "$BODY" > "$WORK/blank-description.md"
+expect_status 'whitespace description rejected' 1 'Description is empty' bash "$CHECK" "$WORK/blank-description.md"
+
+# Why: planted Renovate shapes must not bypass the repository template requirements.
+cat > "$WORK/renovate-go.md" <<'EOF'
+This PR contains the following updates:
+
+| Package | Change | Age | Confidence |
+| --- | --- | --- | --- |
+| github.com/golusoris/goenvoy/arr/v2 | `v2.6.3` -> `v2.7.0` |  |  |
+
+### Release Notes
+
+<details>
+<summary>golusoris/goenvoy (github.com/golusoris/goenvoy/arr/v2)</summary>
+</details>
+
+---
+### Configuration
+Schedule: Branch creation - At any time.
+- [ ] <!-- rebase-check -->If you want to rebase/retry this PR, check this box
+<!--renovate-debug:planted-->
+EOF
+expect_status 'Renovate Go update rejected' 1 'missing heading ## Description' bash "$CHECK" "$WORK/renovate-go.md"
+cat > "$WORK/renovate-node.md" <<'EOF'
+This PR contains the following updates:
+
+| Package | Type | Update | Change |
+| --- | --- | --- | --- |
+| node |  | minor | `26.13.0` -> `26.14.0` |
+
+### Release Notes
+
+<details>
+<summary>nodejs/node (node)</summary>
+
+### [`v26.14.0`]
+</details>
+
+---
+### Configuration
+Schedule: Branch creation - At any time.
+- [ ] <!-- rebase-check -->If you want to rebase/retry this PR, check this box
+<!--renovate-debug:planted-->
+EOF
+expect_status 'Renovate node update rejected' 1 'missing heading ## Module(s) Affected' bash "$CHECK" "$WORK/renovate-node.md"
+
+# Why: short agent checklists must report each omitted required item.
+cat > "$WORK/agent-short.md" <<'EOF'
+## Description
+Adds a client method.
+
+## Module(s) Affected
+- [x] `arr/whisparr`
+
+## Type of Change
+- [x] New feature / API endpoint (additive client fields)
+- [x] Documentation
+
+## Checklist
+- [x] Tests pass (`make test-all`).
+- [x] Lint passes (`make lint-all`).
+- [x] Race tests pass for the whisparr module.
+
+## Summary by CodeRabbit
+- New Features
+EOF
+expect_status 'agent missing tests checklist' 1 'checklist item missing: New functionality has tests' bash "$CHECK" "$WORK/agent-short.md"
+# shellcheck disable=SC2016
+expect_status 'agent missing example checklist' 1 'checklist item missing: `example_test.go` updated if public API changed' bash "$CHECK" "$WORK/agent-short.md"
+# shellcheck disable=SC2016
+expect_status 'agent missing go.work checklist' 1 'checklist item missing: `go.work` updated if new module added' bash "$CHECK" "$WORK/agent-short.md"
+
+# Why: command shape and file-size limits fail with usage or read diagnostics.
+expect_status 'no arguments rejected' 2 'pr-body: usage' bash "$CHECK"
+expect_status 'too many arguments rejected' 2 'pr-body: usage' bash "$CHECK" "$BODY" "$TEMPLATE" "$TEMPLATE"
+expect_status 'missing body rejected' 2 'pr-body: cannot read' bash "$CHECK" "$WORK/missing.md"
+seq 20001 > "$WORK/too-many-lines.md"
+expect_status 'body over line limit rejected' 2 'pr-body: cannot read' bash "$CHECK" "$WORK/too-many-lines.md"
+cp "$BODY" "$WORK/limit-body.md"
+line_count=$(wc -l < "$WORK/limit-body.md")
+for ((index = line_count; index < 20000; index++)); do printf '\n' >> "$WORK/limit-body.md"; done
+expect_pass 'body at line limit accepted' bash "$CHECK" "$WORK/limit-body.md"
+cp "$TEMPLATE" "$WORK/large-template.md"
+line_count=$(wc -l < "$WORK/large-template.md")
+for ((index = line_count; index < 501; index++)); do printf '\n' >> "$WORK/large-template.md"; done
+expect_status 'template over line limit rejected' 2 'pr-body: cannot read' bash "$CHECK" "$BODY" "$WORK/large-template.md"
+
+# Why: script-relative template lookup must work outside a Git working tree.
+# shellcheck disable=SC2016
+expect_pass 'default template outside Git tree' bash -c 'cd "$1" && bash "$2" "$3"' _ "$WORK" "$CHECK" "$BODY"
+
+echo 'pr-body_test: all cases pass'

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
-  echo "pr-body.sh: needs bash >= 4 (mapfile); macOS: install a current bash" >&2
+if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
+  echo "pr-body.sh: needs bash >= 4.4 (mapfile, local -n); macOS: install a current bash" >&2
   exit 2
 fi
 export LC_ALL=C
@@ -11,7 +11,7 @@ if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
   exit 2
 fi
 body=$1
-template=${2:-"$(git rev-parse --show-toplevel)/.github/pull_request_template.md"}
+template=${2:-"$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.github/pull_request_template.md"}
 for file in "$body" "$template"; do
   if [[ ! -f $file || ! -r $file ]]; then
     echo "pr-body: cannot read $file" >&2
