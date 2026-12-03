@@ -99,12 +99,16 @@ type SeriesStatistics struct {
 // ExternalId; scope positive values to a Whisparr/TPDB namespace so they do not collide
 // with Sonarr episode IDs.
 type Episode struct {
-	ID                    int     `json:"id"`
-	SeriesID              int     `json:"seriesId"`
-	SeasonNumber          int     `json:"seasonNumber"`
-	EpisodeNumber         int     `json:"episodeNumber"`
-	Title                 string  `json:"title,omitempty"`
-	AirDate               string  `json:"airDate,omitempty"`
+	ID            int    `json:"id"`
+	SeriesID      int    `json:"seriesId"`
+	SeasonNumber  int    `json:"seasonNumber"`
+	EpisodeNumber int    `json:"episodeNumber"`
+	Title         string `json:"title,omitempty"`
+	AirDate       string `json:"airDate,omitempty"`
+	// ReleaseDate is the scene release date (YYYY-MM-DD) that Whisparr v2 sends in place of airDate.
+	ReleaseDate string `json:"releaseDate,omitempty"`
+	// Runtime is the scene length in minutes.
+	Runtime               int     `json:"runtime,omitempty"`
 	Overview              string  `json:"overview,omitempty"`
 	EpisodeFileID         int     `json:"episodeFileId,omitempty"`
 	HasFile               bool    `json:"hasFile"`

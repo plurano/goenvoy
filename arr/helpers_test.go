@@ -116,3 +116,123 @@ func TestSendManualImport_Refused(t *testing.T) {
 		t.Fatalf("refused import sent a request: %s", *sent)
 	}
 }
+
+// candidateServer answers every request with status and body, and records the last request path and query.
+func candidateServer(t *testing.T, status int, body string) (*arr.BaseClient, *string, *string) {
+	t.Helper()
+	var pathPtr, queryPtr string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pathPtr = r.URL.Path
+		queryPtr = r.URL.RawQuery
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := arr.NewBaseClient(srv.URL, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, &pathPtr, &queryPtr
+}
+
+// candidate is the manual import item shape the tests decode.
+type candidate struct {
+	Path string `json:"path"`
+}
+
+// TestGetManualImportCandidates checks the query string the helper builds for each ManualImportQuery shape.
+func TestGetManualImportCandidates(t *testing.T) {
+	t.Parallel()
+	zero := 0
+	for _, tc := range []struct {
+		name string
+		q    arr.ManualImportQuery
+		want string
+	}{
+		{
+			name: "zero query",
+			q:    arr.ManualImportQuery{},
+			want: "filterExistingFiles=false",
+		},
+		{
+			name: "all fields",
+			q: arr.ManualImportQuery{
+				Folder:              "/dl/a b",
+				DownloadID:          "abc",
+				SeriesID:            7,
+				SeasonNumber:        &zero,
+				FilterExistingFiles: true,
+			},
+			want: "downloadId=abc&filterExistingFiles=true&folder=%2Fdl%2Fa+b&seasonNumber=0&seriesId=7",
+		},
+		{
+			name: "season nil and series zero omitted",
+			q: arr.ManualImportQuery{
+				Folder:              "/x",
+				SeriesID:            0,
+				SeasonNumber:        nil,
+				FilterExistingFiles: false,
+			},
+			want: "filterExistingFiles=false&folder=%2Fx",
+		},
+		{
+			name: "download id only",
+			q: arr.ManualImportQuery{
+				DownloadID:          "SAB_1&2",
+				FilterExistingFiles: false,
+			},
+			want: "downloadId=SAB_1%262&filterExistingFiles=false",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c, pathPtr, queryPtr := candidateServer(t, http.StatusOK, `[{"path":"/dl/a.mkv"}]`)
+			list, err := arr.GetManualImportCandidates[candidate](context.Background(), c, "/api/v3/manualimport", tc.q)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			assertCandidateRequest(t, list, *pathPtr, *queryPtr, tc.want)
+		})
+	}
+}
+
+// assertCandidateRequest fails t unless one /dl/a.mkv candidate came back from the manualimport path with wantQuery.
+func assertCandidateRequest(t *testing.T, list []candidate, gotPath, gotQuery, wantQuery string) {
+	t.Helper()
+	if len(list) != 1 || list[0].Path != "/dl/a.mkv" {
+		t.Fatalf("list = %v, want one item with path /dl/a.mkv", list)
+	}
+	if gotPath != "/api/v3/manualimport" {
+		t.Errorf("path = %q, want %q", gotPath, "/api/v3/manualimport")
+	}
+	if gotQuery != wantQuery {
+		t.Errorf("query = %q, want %q", gotQuery, wantQuery)
+	}
+}
+
+// TestGetManualImportCandidates_Error checks that a 500 reply returns an APIError and no list.
+func TestGetManualImportCandidates_Error(t *testing.T) {
+	t.Parallel()
+	c, _, _ := candidateServer(t, http.StatusInternalServerError, `{"message":"boom"}`)
+	list, err := arr.GetManualImportCandidates[candidate](context.Background(), c, "/api/v3/manualimport", arr.ManualImportQuery{})
+	if list != nil {
+		t.Errorf("got non-nil list: %v", list)
+	}
+	var apiErr *arr.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusInternalServerError {
+		t.Errorf("err = %v; want APIError with status 500", err)
+	}
+}
+
+// TestGetManualImportCandidates_NullBody checks that a JSON null reply decodes to an empty list without error.
+func TestGetManualImportCandidates_NullBody(t *testing.T) {
+	t.Parallel()
+	c, _, _ := candidateServer(t, http.StatusOK, "null")
+	list, err := arr.GetManualImportCandidates[candidate](context.Background(), c, "/api/v3/manualimport", arr.ManualImportQuery{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(list) != 0 {
+		t.Errorf("got %d items, want 0", len(list))
+	}
+}

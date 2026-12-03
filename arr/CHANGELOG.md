@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.7.0](https://github.com/plurano/goenvoy/compare/arr/v2.6.3...arr/v2.7.0) (2026-12-01)
+
+
+### Features
+
+* **arr:** add a shared manual import candidates query ([#405](https://github.com/plurano/goenvoy/issues/405)) ([ea8a4d2](https://github.com/plurano/goenvoy/commit/ea8a4d29ecc49ab5c828518f12e6e690b010f0d0))
+
 ## [2.6.3](https://github.com/golusoris/goenvoy/compare/arr/v2.6.2...arr/v2.6.3) (2026-11-12)
 
 

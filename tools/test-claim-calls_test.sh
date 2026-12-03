@@ -98,6 +98,22 @@ func TestMatch(t *testing.T) { other.errors.Is(err, target) }
 GO
 expect_status qualified_chain_mismatch 1 'qualified_chain_mismatch_test.go:3: comment claims outer.errors.Is(' "${SUT[@]}" "$WORK/qualified_chain_mismatch"
 
+track_fixture qualified_dot_boundary qualified_dot_boundary_test.go <<'GO'
+package example
+
+// TestMatch verifies outer.errors.Is(err, target).
+func TestMatch(t *testing.T) { xouter.errors.Is(err, target) }
+GO
+expect_status qualified_dot_boundary 1 'qualified_dot_boundary_test.go:3: comment claims outer.errors.Is(' "${SUT[@]}" "$WORK/qualified_dot_boundary"
+
+track_fixture qualified_longer_claim qualified_longer_claim_test.go <<'GO'
+package example
+
+// TestMatch verifies a.outer.errors.Is(err, target).
+func TestMatch(t *testing.T) { outer.errors.Is(err, target) }
+GO
+expect_status qualified_longer_claim 1 'qualified_longer_claim_test.go:3: comment claims a.outer.errors.Is(' "${SUT[@]}" "$WORK/qualified_longer_claim"
+
 track_fixture type_args type_args_test.go <<'GO'
 package example
 

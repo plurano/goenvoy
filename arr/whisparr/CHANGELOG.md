@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/plurano/goenvoy/compare/arr/whisparr/v1.7.0...arr/whisparr/v1.8.0) (2026-12-01)
+
+
+### Features
+
+* **whisparr:** read inline v2 episode files and series ([#394](https://github.com/plurano/goenvoy/issues/394)) ([6464701](https://github.com/plurano/goenvoy/commit/6464701ee1b65561e5330fc4d72803bfab24e91d))
+
 ## [1.7.0](https://github.com/plurano/goenvoy/compare/arr/whisparr/v1.6.2...arr/whisparr/v1.7.0) (2026-11-28)
 
 

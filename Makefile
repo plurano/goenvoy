@@ -152,6 +152,10 @@ semgrep-local: ## Repository Semgrep rules: planted fixtures, then the tree (reg
 	semgrep --test --metrics=off tools/semgrep/
 	semgrep scan --config tools/semgrep/ --exclude tools/semgrep --error --metrics=off --disable-version-check .
 
+.PHONY: osv-scan
+osv-scan: ## OSV scan of every tracked go.mod, all severities (needs osv-scanner at OSV_SCANNER_VERSION from tools/tool-versions.env; CI runs it before merge)
+	bash tools/osv-scan.sh
+
 .PHONY: release-config-check
 release-config-check: ## Release-please config matches its generator and carries the PR template headings: planted cases, then the repository
 	bash tools/release-config_test.sh
