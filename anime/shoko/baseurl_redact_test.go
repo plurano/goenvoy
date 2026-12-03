@@ -9,6 +9,7 @@ import (
 	"testing"
 )
 
+// TestBaseURLRedaction checks constructor and request errors hide the embedded key and wrapped parse cause.
 func TestBaseURLRedaction(t *testing.T) {
 	t.Parallel()
 	for _, raw := range []string{"http://user:plain-key@h/%zz", "http://plain-key:80x", "ftp://plain-key"} {
@@ -28,6 +29,7 @@ func TestBaseURLRedaction(t *testing.T) {
 	})
 }
 
+// assertRedacted fails the test unless err is non-nil, wraps no cause, and never prints the secret.
 func assertRedacted(t *testing.T, err error) {
 	t.Helper()
 	if err == nil {

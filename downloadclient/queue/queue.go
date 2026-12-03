@@ -126,6 +126,7 @@ func countQBittorrent(torrents []qbit.Torrent, snap *Snapshot) {
 	}
 }
 
+// transmissionTarget splits a Transmission base URL into its host and RPC path.
 func transmissionTarget(baseURL string) (string, string, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil {

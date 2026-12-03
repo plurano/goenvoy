@@ -140,6 +140,7 @@ func parseResponse(statusCode int, respBody []byte, dst any) error {
 	return nil
 }
 
+// doRequest builds, sends, and decodes one HTTP request.
 func (c *Client) doRequest(ctx context.Context, method, path string, body, dst any) error {
 	u, err := url.Parse(c.rawBaseURL + path)
 	if err != nil {

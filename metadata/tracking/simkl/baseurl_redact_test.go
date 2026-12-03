@@ -10,6 +10,7 @@ import (
 	"github.com/golusoris/goenvoy/metadata"
 )
 
+// TestBaseURLRedaction checks request builders reject malformed URLs without exposing the embedded key or parse cause.
 func TestBaseURLRedaction(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -26,6 +27,7 @@ func TestBaseURLRedaction(t *testing.T) {
 	}
 }
 
+// assertRedacted fails the test unless err is non-nil, wraps no cause, and never prints the secret.
 func assertRedacted(t *testing.T, err error) {
 	t.Helper()
 	if err == nil {

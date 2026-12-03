@@ -8,6 +8,7 @@ import (
 	"testing"
 )
 
+// TestBaseURLRedaction checks malformed base URLs are rejected without exposing the embedded key or parse cause.
 func TestBaseURLRedaction(t *testing.T) {
 	t.Parallel()
 	for _, raw := range []string{"http://user:plain-key@h/%zz", "http://plain-key:80x", "ftp://plain-key"} {
@@ -23,6 +24,7 @@ func TestBaseURLRedaction(t *testing.T) {
 	}
 }
 
+// assertBaseURLRedacted fails unless err is non-nil, wraps no cause, and never prints the secret.
 func assertBaseURLRedacted(t *testing.T, err error) {
 	t.Helper()
 	if err == nil {
@@ -36,6 +38,7 @@ func assertBaseURLRedacted(t *testing.T, err error) {
 	}
 }
 
+// TestRequestURLRedaction checks malformed request URLs do not expose the embedded key or parse cause.
 func TestRequestURLRedaction(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

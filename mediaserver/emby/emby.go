@@ -156,6 +156,7 @@ func parseResponse(statusCode int, respBody []byte, dst any) error {
 	return nil
 }
 
+// doRequest builds, sends, and decodes one HTTP request.
 func (c *Client) doRequest(ctx context.Context, method, path string, body, dst any) error {
 	u, err := url.Parse(c.rawBaseURL + path)
 	if err != nil {
@@ -181,6 +182,7 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body, dst a
 	return parseResponse(resp.StatusCode, respBody, dst)
 }
 
+// get sends a GET request with query parameters and returns its response body.
 func (c *Client) get(ctx context.Context, path string, params url.Values) ([]byte, error) {
 	if params != nil {
 		path += "?" + params.Encode()

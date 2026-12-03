@@ -133,6 +133,7 @@ func decodeResponse(statusCode int, body []byte, dst any) error {
 	return nil
 }
 
+// get sends a GET request, decodes its response, and returns pagination headers.
 func (c *Client) get(ctx context.Context, path string, params url.Values, dst any) (*PaginationHeaders, error) {
 	u, err := url.Parse(c.BaseURL() + path)
 	if err != nil {

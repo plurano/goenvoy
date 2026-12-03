@@ -8,7 +8,10 @@ import (
 
 type client struct{}
 
+// BaseURL returns the fixture client's base URL.
 func (client) BaseURL() string { return "" }
+
+// parse exercises URL parse error message cases for the Semgrep rule.
 func parse(raw string) error {
 	_, err := url.Parse(raw)
 	if err != nil {
@@ -40,6 +43,7 @@ func parse(raw string) error {
 	return fmt.Errorf("bad: %w", err)
 }
 
+// messages exercises URL and method values in error message cases for the Semgrep rule.
 func messages(baseURL, base, method string, c client) []error {
 	return []error{
 		// ruleid: url-parse-error-in-message

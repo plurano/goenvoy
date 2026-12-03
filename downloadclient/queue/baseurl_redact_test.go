@@ -7,6 +7,7 @@ import (
 	"testing"
 )
 
+// TestBaseURLRedaction checks malformed Transmission base URLs are rejected without exposing the embedded key or parse cause.
 func TestBaseURLRedaction(t *testing.T) {
 	t.Parallel()
 	for _, raw := range []string{"http://user:plain-key@h/%zz", "http://plain-key:80x"} {

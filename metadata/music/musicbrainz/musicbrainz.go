@@ -64,6 +64,7 @@ func decodeResponse(statusCode int, body []byte, dst any) error {
 	return nil
 }
 
+// get sends a GET request and decodes its response.
 func (c *Client) get(ctx context.Context, path string, params url.Values, dst any) error {
 	u, err := url.Parse(c.BaseURL() + path)
 	if err != nil {

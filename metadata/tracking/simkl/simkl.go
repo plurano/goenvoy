@@ -114,6 +114,7 @@ func decodeResponse(statusCode int, body []byte, dst any) error {
 	return nil
 }
 
+// doGet sends a GET request to a base URL and decodes its response.
 func (c *Client) doGet(ctx context.Context, baseURL, path string, params url.Values, dst any) error {
 	u, err := url.Parse(baseURL + path)
 	if err != nil {

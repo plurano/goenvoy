@@ -111,6 +111,7 @@ func marshalBody(reqBody any) (io.Reader, error) {
 	return bytes.NewReader(data), nil
 }
 
+// newRequest builds an HTTP request with query parameters, an optional JSON body, and client headers.
 func (c *Client) newRequest(
 	ctx context.Context,
 	method, fullPath string,

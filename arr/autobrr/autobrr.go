@@ -74,6 +74,7 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("autobrr: HTTP %d", e.StatusCode)
 }
 
+// do builds, sends, and reads one API request.
 func (c *Client) do(ctx context.Context, method, path string, reqBody any) ([]byte, error) {
 	u, err := url.Parse(c.rawBaseURL + "/api" + path)
 	if err != nil {

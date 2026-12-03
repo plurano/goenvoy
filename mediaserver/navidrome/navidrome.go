@@ -132,6 +132,7 @@ func decodeSubsonicResponse(resp *http.Response, body []byte) (*responseBody, er
 	return &sr.Response, nil
 }
 
+// get builds and sends an authenticated GET request for an API method.
 func (c *Client) get(ctx context.Context, method string, extra url.Values) (*responseBody, error) {
 	params, err := c.authParams()
 	if err != nil {

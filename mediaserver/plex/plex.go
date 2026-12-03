@@ -107,6 +107,7 @@ type containerResponse struct {
 	MediaContainer MediaContainer `json:"MediaContainer"`
 }
 
+// get sends a GET request and decodes its media container response.
 func (c *Client) get(ctx context.Context, path string, params url.Values) (*MediaContainer, error) {
 	u, err := url.Parse(c.rawBaseURL + path)
 	if err != nil {
@@ -152,6 +153,7 @@ func (c *Client) get(ctx context.Context, path string, params url.Values) (*Medi
 	return &wrapper.MediaContainer, nil
 }
 
+// getRaw sends a GET request and returns its raw response body.
 func (c *Client) getRaw(ctx context.Context, path string) ([]byte, error) {
 	u, err := url.Parse(c.rawBaseURL + path)
 	if err != nil {
