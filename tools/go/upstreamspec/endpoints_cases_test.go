@@ -3,7 +3,29 @@ package main
 import "strings"
 
 func positiveCases(specSha string) []endpointCase {
-	return append(append(positiveBasicCases(specSha), positivePlantedCases(specSha)...), positiveWrapperCases(specSha)...)
+	return append(append(append(positiveBasicCases(specSha), positivePlantedCases(specSha)...), positiveWrapperCases(specSha)...), positiveArgumentCases(specSha)...)
+}
+
+// positiveArgumentCases lists calls whose path argument position the scanner must pick correctly.
+func positiveArgumentCases(specSha string) []endpointCase {
+	return []endpointCase{
+		{
+			name:        "(7d) shared arr helper GetList with a non-literal path through a client variable counts",
+			code:        "func (c *Client) L(ctx context.Context) error { cl := c.base; path := \"/items\"; _, err := arr.GetList[Item](ctx, cl, path); return err }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 1,
+			wantInSpec:  1,
+		},
+		{
+			name:        "(7e) Post body string starting with a slash does not replace the path",
+			code:        "func (c *Client) P(ctx context.Context) error { return c.Post(ctx, \"/b\", \"/payload\") }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 1,
+			wantInSpec:  1,
+		},
+	}
 }
 
 // positiveWrapperCases lists wrapper methods and shared arr helpers the scanner must classify correctly.
@@ -307,6 +329,13 @@ func negativeParamCases(specSha string) []endpointCase {
 		{
 			name:     "(2d) param conditional reassign fails unresolved",
 			code:     "func (c *Client) B(ctx context.Context, p string) error { if p == \"\" { p = \"/default\" }; return c.Get(ctx, p) }\n",
+			module:   "testmod",
+			sha:      specSha,
+			wantPart: "path unresolved",
+		},
+		{
+			name:     "(2e) shared arr helper with an unresolvable path fails unresolved",
+			code:     "func (c *Client) U(ctx context.Context, cl *arr.BaseClient, p string) error { _, err := arr.GetList[Item](ctx, cl, p); return err }\n",
 			module:   "testmod",
 			sha:      specSha,
 			wantPart: "path unresolved",

@@ -338,8 +338,8 @@ func extractPathArg(call *ast.CallExpr) ast.Expr {
 	case 1:
 		return call.Args[0]
 	default:
-		// Why: a shared helper takes ctx, client and path; a literal absolute path in argument 3 marks that shape when the client is not named base.
-		if len(call.Args) >= 3 && (isClientBase(call.Args[1]) || literalHasPrefix(call.Args[2], "/")) {
+		// Why: shared arr helpers and calls that pass the base client take ctx, client and path; other request methods keep the path in argument 2.
+		if len(call.Args) >= 3 && (isClientBase(call.Args[1]) || isArrHelperCall(call)) {
 			return call.Args[2]
 		}
 		if isContext(call.Args[0]) {
@@ -360,14 +360,42 @@ func isClientBase(e ast.Expr) bool {
 	return false
 }
 
+// isSharedHelperName reports whether a name belongs to a shared arr helper.
+func isSharedHelperName(name string) bool {
+	switch name {
+	case "GetManualImportCandidates", "SendManualImport", "GetList":
+		return true
+	default:
+		return false
+	}
+}
+
+// isArrHelperCall reports whether a call targets a shared helper in package arr.
+func isArrHelperCall(call *ast.CallExpr) bool {
+	var target ast.Expr = call.Fun
+	switch fun := target.(type) {
+	case *ast.IndexExpr:
+		target = fun.X
+	case *ast.IndexListExpr:
+		target = fun.X
+	}
+	sel, ok := target.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	ident, ok := sel.X.(*ast.Ident)
+	return ok && ident.Name == "arr" && isSharedHelperName(sel.Sel.Name)
+}
+
 // isServiceWrapperCall reports whether a shared helper name is called as a service method.
 func isServiceWrapperCall(call *ast.CallExpr, name string) bool {
 	if len(call.Args) < 2 {
 		return false
 	}
-	switch name {
-	case "GetManualImportCandidates", "SendManualImport", "GetList":
-	default:
+	if !isSharedHelperName(name) {
+		return false
+	}
+	if isArrHelperCall(call) {
 		return false
 	}
 	if isClientBase(call.Args[1]) {
