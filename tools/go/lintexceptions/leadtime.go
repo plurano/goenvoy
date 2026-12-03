@@ -220,8 +220,7 @@ func osvMultilineStart(line string) (string, string) {
 	}
 	value = strings.TrimSpace(value)
 	delimiters := [...]string{`"""`, `'''`}
-	for i := 0; i < len(delimiters) && i < maxNodes; i++ {
-		delimiter := delimiters[i]
+	for _, delimiter := range delimiters {
 		if strings.HasPrefix(value, delimiter) {
 			return delimiter, value[len(delimiter):]
 		}
@@ -344,10 +343,14 @@ func osvDecodeBasic(quoted string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("invalid TOML escape \\%c%s: %w", quoted[i], hex, err)
 		}
-		if !utf8.ValidRune(rune(point)) {
+		if point > utf8.MaxRune {
 			return "", fmt.Errorf("invalid TOML escape \\%c%s: invalid Unicode code point", quoted[i], hex)
 		}
-		decoded.WriteRune(rune(point))
+		r := rune(point)
+		if !utf8.ValidRune(r) {
+			return "", fmt.Errorf("invalid TOML escape \\%c%s: invalid Unicode code point", quoted[i], hex)
+		}
+		decoded.WriteRune(r)
 		i += width
 	}
 	return decoded.String(), nil

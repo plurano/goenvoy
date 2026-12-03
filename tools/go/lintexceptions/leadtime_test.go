@@ -180,6 +180,11 @@ func TestOSVEntries(t *testing.T) {
 			data: "[[PackageOverrides]]\n" + `name = "a\\b\"c\e\x41\u00e9\U0001F600\t"` + "\neffectiveUntil = 2026-12-03",
 			want: []Entry{{Source: source, Line: 3, Rule: "a\\b\"c\x1bAé\U0001F600\t", Expires: "2026-12-03"}},
 		},
+		{
+			name: "TOML escape at the top of the Unicode range",
+			data: "[[PackageOverrides]]\n" + `name = "\U0010FFFF"` + "\neffectiveUntil = 2026-12-03",
+			want: []Entry{{Source: source, Line: 3, Rule: "\U0010FFFF", Expires: "2026-12-03"}},
+		},
 	}
 	for i := 0; i < len(cases) && i < maxNodes; i++ {
 		c := cases[i]
@@ -216,6 +221,10 @@ name = "pkg\a"`, "fixture:2: parse OSV name", OSVEntries},
 name = "\101"`, "fixture:2: parse OSV name", OSVEntries},
 		{"OSV surrogate escape", `[[PackageOverrides]]
 name = "\ud800"`, "fixture:2: parse OSV name", OSVEntries},
+		{"OSV escape above the Unicode range", `[[PackageOverrides]]
+name = "\U00110000"`, "fixture:2: parse OSV name", OSVEntries},
+		{"OSV escape at the 32-bit limit", `[[PackageOverrides]]
+name = "\UFFFFFFFF"`, "fixture:2: parse OSV name", OSVEntries},
 		{"OSV whitespace escape", `[[PackageOverrides]]
 name = "a\ b"`, "fixture:2: parse OSV name", OSVEntries},
 		{"Semgrep absent", "# renamed filter\n", "missing exceptions assignment", SemgrepEntries},
