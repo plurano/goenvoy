@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -169,7 +170,7 @@ func yamlScalar(node *yaml.Node) string {
 	return ""
 }
 
-// OSVEntries reads the ignoreUntil dates in OSV scanner's IgnoredVulns tables.
+// OSVEntries reads expiry dates from OSV Scanner's IgnoredVulns and PackageOverrides tables.
 func OSVEntries(source string, data []byte) ([]Entry, error) {
 	lines, err := sourceLines(source, data)
 	if err != nil {
@@ -177,24 +178,87 @@ func OSVEntries(source string, data []byte) ([]Entry, error) {
 	}
 	var entries []Entry
 	var entry Entry
-	var active bool
+	var ruleKey string
+	var multiline string
 	for i := 0; i < len(lines) && i < maxLines; i++ {
-		line, _, _ := strings.Cut(lines[i], "#")
-		line = strings.TrimSpace(line)
+		if len(lines[i]) > maxNodes {
+			// Why: osvMultilineClosed scans maxNodes bytes, so a longer line could hide its closing delimiter.
+			return nil, fmt.Errorf("%s:%d: line exceeds %d bytes", source, i+1, maxNodes)
+		}
+		line := strings.TrimSpace(lines[i])
+		if multiline != "" {
+			if osvMultilineClosed(line, multiline) {
+				multiline = ""
+			}
+			continue
+		}
 		if strings.HasPrefix(line, "[") {
 			entries = appendOSV(entries, entry)
 			entry = Entry{Source: source}
-			active = line == "[[IgnoredVulns]]"
+			ruleKey, entry.Rule = osvTableFields(line)
 			continue
 		}
-		if !active {
+		if strings.HasPrefix(line, "#") {
 			continue
 		}
-		if err := osvField(&entry, line, i+1); err != nil {
+		// Why: a multiline string in any table may hold lines that look like tables or expiry fields.
+		if delimiter, rest := osvMultilineStart(line); delimiter != "" && !osvMultilineClosed(rest, delimiter) {
+			multiline = delimiter
+			continue
+		}
+		if ruleKey == "" {
+			continue
+		}
+		if err := osvField(&entry, line, ruleKey, i+1); err != nil {
 			return nil, err
 		}
 	}
 	return appendOSV(entries, entry), nil
+}
+
+// osvMultilineStart finds a multiline string at the start of a field value.
+func osvMultilineStart(line string) (string, string) {
+	_, value, ok := strings.Cut(line, "=")
+	if !ok {
+		return "", ""
+	}
+	value = strings.TrimSpace(value)
+	delimiters := [...]string{`"""`, `'''`}
+	for _, delimiter := range delimiters {
+		if strings.HasPrefix(value, delimiter) {
+			return delimiter, value[len(delimiter):]
+		}
+	}
+	return "", ""
+}
+
+// osvMultilineClosed finds an unescaped closing delimiter on a line.
+func osvMultilineClosed(line, delimiter string) bool {
+	escaped := false
+	for i := 0; i < len(line) && i < maxNodes; i++ {
+		if delimiter == `"""` && line[i] == '\\' {
+			escaped = !escaped
+			continue
+		}
+		if strings.HasPrefix(line[i:], delimiter) && !escaped {
+			return true
+		}
+		escaped = false
+	}
+	return false
+}
+
+// osvTableFields identifies an exception table's label field and default label.
+func osvTableFields(line string) (string, string) {
+	header, _, _ := strings.Cut(line, "#")
+	switch strings.TrimSpace(header) {
+	case "[[IgnoredVulns]]":
+		return "id", ""
+	case "[[PackageOverrides]]":
+		return "name", "PackageOverrides"
+	default:
+		return "", ""
+	}
 }
 
 // appendOSV records a table with an explicit expiry.
@@ -205,25 +269,95 @@ func appendOSV(entries []Entry, entry Entry) []Entry {
 	return append(entries, entry)
 }
 
-// osvField reads the advisory ID and optional expiry of an ignore table.
-func osvField(entry *Entry, line string, number int) error {
+// osvField reads the rule label and expiry of an OSV exception table.
+func osvField(entry *Entry, line, ruleKey string, number int) error {
 	key, value, ok := strings.Cut(line, "=")
 	if !ok {
 		return nil
 	}
-	value = strings.TrimSpace(value)
 	switch strings.TrimSpace(key) {
-	case "id":
-		id, err := strconv.Unquote(value)
+	case ruleKey:
+		rule, err := osvString(strings.TrimSpace(value))
 		if err != nil {
-			return fmt.Errorf("%s:%d: parse OSV id: %w", entry.Source, number, err)
+			return fmt.Errorf("%s:%d: parse OSV %s: %w", entry.Source, number, ruleKey, err)
 		}
-		entry.Rule = id
-	case "ignoreUntil":
-		entry.Line, entry.Expires = number, value
+		if rule != "" {
+			entry.Rule = rule
+		}
+	case "ignoreUntil", "effectiveUntil":
+		if entry.Line != 0 {
+			return fmt.Errorf("%s:%d: duplicate OSV expiry (first declared on line %d)", entry.Source, number, entry.Line)
+		}
+		date, _, _ := strings.Cut(value, "#")
+		entry.Line, entry.Expires = number, strings.TrimSpace(date)
 		return entry.validateDate()
 	}
 	return nil
+}
+
+var osvStringValue = regexp.MustCompile(`^("(?:[^"\\]|\\.)*"|'[^']*')[\t ]*(?:#.*)?$`)
+
+var (
+	osvBasicEscapes    = map[byte]byte{'b': '\b', 't': '\t', 'n': '\n', 'f': '\f', 'r': '\r', 'e': 0x1b, '"': '"', '\\': '\\'}
+	osvHexEscapeWidths = map[byte]int{'x': 2, 'u': 4, 'U': 8}
+)
+
+// osvString reads a single-line TOML string with an optional trailing comment.
+func osvString(value string) (string, error) {
+	match := osvStringValue.FindStringSubmatch(value)
+	if match == nil {
+		return "", errors.New("expected a TOML basic or literal string")
+	}
+	quoted := match[1]
+	if quoted[0] == '\'' {
+		return quoted[1 : len(quoted)-1], nil
+	}
+	rule, err := osvDecodeBasic(quoted)
+	if err != nil {
+		return "", fmt.Errorf("decode TOML basic string: %w", err)
+	}
+	return rule, nil
+}
+
+// osvDecodeBasic decodes only the escapes accepted by OSV Scanner's TOML decoder.
+func osvDecodeBasic(quoted string) (string, error) {
+	if len(quoted) > maxNodes {
+		return "", fmt.Errorf("TOML basic string exceeds %d bytes", maxNodes)
+	}
+	var decoded strings.Builder
+	for i := 1; i < len(quoted)-1 && i < maxNodes; i++ {
+		if quoted[i] != '\\' {
+			decoded.WriteByte(quoted[i])
+			continue
+		}
+		i++
+		if value, ok := osvBasicEscapes[quoted[i]]; ok {
+			decoded.WriteByte(value)
+			continue
+		}
+		width, ok := osvHexEscapeWidths[quoted[i]]
+		if !ok {
+			return "", fmt.Errorf("invalid TOML escape \\%c", quoted[i])
+		}
+		if i+width >= len(quoted) {
+			return "", fmt.Errorf("short TOML escape \\%c", quoted[i])
+		}
+		hex := quoted[i+1 : i+1+width]
+		point, err := strconv.ParseUint(hex, 16, 32)
+		if err != nil {
+			return "", fmt.Errorf("invalid TOML escape \\%c%s: %w", quoted[i], hex, err)
+		}
+		if point > utf8.MaxRune {
+			return "", fmt.Errorf("invalid TOML escape \\%c%s: invalid Unicode code point", quoted[i], hex)
+		}
+		r := rune(point)
+		if !utf8.ValidRune(r) {
+			return "", fmt.Errorf("invalid TOML escape \\%c%s: invalid Unicode code point", quoted[i], hex)
+		}
+		decoded.WriteRune(r)
+		i += width
+	}
+	return decoded.String(), nil
 }
 
 // SemgrepEntries reads the JSON exception array assigned by the Semgrep filter.
@@ -296,7 +430,6 @@ func Expiring(entries []Entry, today time.Time, days int) ([]Due, error) {
 	if len(entries) > maxNodes {
 		return nil, fmt.Errorf("exceptions list exceeds %d entries", maxNodes)
 	}
-	today = today.UTC()
 	result := make([]Due, 0, len(entries))
 	for i := 0; i < len(entries) && i < maxNodes; i++ {
 		entry := entries[i]
@@ -309,17 +442,18 @@ func Expiring(entries []Entry, today time.Time, days int) ([]Due, error) {
 		}
 	}
 	slices.SortStableFunc(result, func(a, b Due) int {
-		return cmp.Or(cmp.Compare(a.Expires, b.Expires), cmp.Compare(a.Source, b.Source))
+		return cmp.Or(cmp.Compare(a.Expires, b.Expires), cmp.Compare(a.Source, b.Source), cmp.Compare(a.Line, b.Line))
 	})
 	return result, nil
 }
 
-// daysUntil returns the signed distance from the supplied calendar day to expiry.
+// daysUntil returns the signed distance from the supplied UTC calendar day to expiry.
 func daysUntil(expiry string, today time.Time) (int64, error) {
 	date, err := time.Parse(time.DateOnly, expiry)
 	if err != nil {
 		return 0, fmt.Errorf("expiry %q: %w", expiry, err)
 	}
+	today = today.UTC()
 	day := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 	const secondsPerDay = int64(24 * time.Hour / time.Second)
 	return date.Unix()/secondsPerDay - day.Unix()/secondsPerDay, nil
@@ -333,7 +467,7 @@ func Markdown(list []Due, total int, today time.Time, days int) string {
 		return string(fmt.Appendf(text, "None of the %d dated exceptions expires within %d days.\n", total, days))
 	}
 	text = append(text, "| Expires | Days left | Source | File | Rule |\n| --- | ---: | --- | --- | --- |\n"...)
-	escape := strings.NewReplacer("|", "\\|", "\r", " ", "\n", " ")
+	escape := strings.NewReplacer(`\`, `\\`, "|", `\|`, "\r", " ", "\n", " ")
 	for i := 0; i < len(list) && i < maxNodes; i++ {
 		entry := list[i]
 		location := escape.Replace(entry.Source) + ":" + strconv.Itoa(entry.Line)
