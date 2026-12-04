@@ -25,6 +25,14 @@ func positiveArgumentCases(specSha string) []endpointCase {
 			wantCodeOps: 1,
 			wantInSpec:  1,
 		},
+		{
+			name:        "(7f) helper name on a receiver that passes the base client and a path variable counts",
+			code:        "func (c *Client) G(ctx context.Context) error { path := \"/items\"; _, err := c.GetList(ctx, c.base, path); return err }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 1,
+			wantInSpec:  1,
+		},
 	}
 }
 
@@ -336,6 +344,13 @@ func negativeParamCases(specSha string) []endpointCase {
 		{
 			name:     "(2e) shared arr helper with an unresolvable path fails unresolved",
 			code:     "func (c *Client) U(ctx context.Context, cl *arr.BaseClient, p string) error { _, err := arr.GetList[Item](ctx, cl, p); return err }\n",
+			module:   "testmod",
+			sha:      specSha,
+			wantPart: "path unresolved",
+		},
+		{
+			name:     "(2f) helper name through another package with a literal path fails unresolved",
+			code:     "func (c *Client) A(ctx context.Context, cl *other.BaseClient) error { _, err := other.GetList[Item](ctx, cl, \"/items\"); return err }\n",
 			module:   "testmod",
 			sha:      specSha,
 			wantPart: "path unresolved",

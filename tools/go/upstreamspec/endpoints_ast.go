@@ -301,12 +301,7 @@ func inspectCall(fset *token.FileSet, relFile, fnName string, call *ast.CallExpr
 	}
 	cName := callName(call)
 	verb := verbForSelector(cName)
-	if verb != "" && len(call.Args) < 2 {
-		// Why: request helpers always take ctx plus path (>= 2 args); one-arg Get/Delete/Head are header or query accessors.
-		return codeOp{}, false
-	}
-	if verb != "" && isServiceWrapperCall(call, cName) {
-		// Why: service methods share these names with the arr helpers; a helper call passes the client base or a literal path.
+	if verb != "" && isVerbLookalike(call, cName) {
 		return codeOp{}, false
 	}
 	pathArg := extractPathArg(call)
@@ -328,6 +323,16 @@ func inspectCall(fset *token.FileSet, relFile, fnName string, call *ast.CallExpr
 		return codeOp{funcName: fnName, file: relFile, line: line, verb: "", path: path}, true
 	}
 	return codeOp{}, false
+}
+
+// isVerbLookalike reports whether a call named like a request verb is not a request call.
+func isVerbLookalike(call *ast.CallExpr, name string) bool {
+	if len(call.Args) < 2 {
+		// Why: request helpers always take ctx plus path (>= 2 args); one-arg Get/Delete/Head are header or query accessors.
+		return true
+	}
+	// Why: service methods share these names with the shared arr helpers.
+	return isServiceWrapperCall(call, name)
 }
 
 // extractPathArg selects the candidate path argument from call arguments.
@@ -372,7 +377,7 @@ func isSharedHelperName(name string) bool {
 
 // isArrHelperCall reports whether a call targets a shared helper in package arr.
 func isArrHelperCall(call *ast.CallExpr) bool {
-	var target ast.Expr = call.Fun
+	target := call.Fun
 	switch fun := target.(type) {
 	case *ast.IndexExpr:
 		target = fun.X
