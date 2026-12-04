@@ -3,8 +3,6 @@ package sonarr
 import (
 	"context"
 	"errors"
-	"net/url"
-	"strconv"
 
 	"github.com/golusoris/goenvoy/arr/v2"
 )
@@ -121,22 +119,7 @@ func (m *ManualImportCandidate) ImportFile() (ManualImportFile, bool) {
 // GetManualImportCandidates lists the files Sonarr offers for manual import,
 // each with its series and episode mapping and its rejections.
 func (c *Client) GetManualImportCandidates(ctx context.Context, opts ManualImportOptions) ([]ManualImportCandidate, error) {
-	q := make(url.Values)
-	if opts.Folder != "" {
-		q.Set("folder", opts.Folder)
-	}
-	if opts.DownloadID != "" {
-		q.Set("downloadId", opts.DownloadID)
-	}
-	if opts.SeriesID != 0 {
-		q.Set("seriesId", strconv.Itoa(opts.SeriesID))
-	}
-	if opts.SeasonNumber != nil {
-		q.Set("seasonNumber", strconv.Itoa(*opts.SeasonNumber))
-	}
-	q.Set("filterExistingFiles", strconv.FormatBool(opts.FilterExistingFiles))
-
-	return arr.GetList[ManualImportCandidate](ctx, c.base, "/api/v3/manualimport?"+q.Encode())
+	return arr.GetManualImportCandidates[ManualImportCandidate](ctx, c.base, "/api/v3/manualimport", arr.ManualImportQuery(opts))
 }
 
 // SendManualImport queues the ManualImport command, which imports the given files.
