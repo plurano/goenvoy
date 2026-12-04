@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -56,6 +57,11 @@ func New(opts ...metadata.Option) *Client {
 func (c *Client) Download(ctx context.Context) (err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL(), http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("launchbox: create request: invalid request URL")
+		}
 		return fmt.Errorf("launchbox: create request: %w", err)
 	}
 

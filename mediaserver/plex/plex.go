@@ -117,9 +117,9 @@ func (c *Client) get(ctx context.Context, path string, params url.Values) (*Medi
 		u.RawQuery = params.Encode()
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+	req, err := newRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("plex: create request: %w", err)
+		return nil, err
 	}
 
 	req.Header.Set("Accept", "application/json")
@@ -160,9 +160,9 @@ func (c *Client) getRaw(ctx context.Context, path string) ([]byte, error) {
 		return nil, errors.New("plex: parse URL: invalid request URL")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+	req, err := newRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("plex: create request: %w", err)
+		return nil, err
 	}
 
 	req.Header.Set("Accept", "application/json")
@@ -187,6 +187,20 @@ func (c *Client) getRaw(ctx context.Context, path string) ([]byte, error) {
 		return nil, &APIError{StatusCode: resp.StatusCode, RawBody: string(body)}
 	}
 	return body, nil
+}
+
+// newRequestWithContext creates a Plex request while redacting malformed URL errors.
+func newRequestWithContext(ctx context.Context, method, rawURL string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("plex: create request: invalid request URL")
+		}
+		return nil, fmt.Errorf("plex: create request: %w", err)
+	}
+	return req, nil
 }
 
 // Server information.

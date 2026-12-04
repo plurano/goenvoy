@@ -3,6 +3,7 @@ package googlebooks
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -47,6 +48,11 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, v any)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("googlebooks: create request: invalid request URL")
+		}
 		return fmt.Errorf("googlebooks: create request: %w", err)
 	}
 
@@ -81,6 +87,11 @@ func (c *Client) post(ctx context.Context, path string, params url.Values) error
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("googlebooks: create request: invalid request URL")
+		}
 		return fmt.Errorf("googlebooks: create request: %w", err)
 	}
 

@@ -109,6 +109,11 @@ func (c *Client) doRequest(ctx context.Context, method, path string, form url.Va
 
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("qbit: create request: invalid request URL")
+		}
 		return fmt.Errorf("qbit: create request: %w", err)
 	}
 
@@ -147,6 +152,11 @@ func (c *Client) post(ctx context.Context, path string, form url.Values) error {
 func (c *Client) getRaw(ctx context.Context, path string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return "", errors.New("qbit: create request: invalid request URL")
+		}
 		return "", fmt.Errorf("qbit: create request: %w", err)
 	}
 	req.Header.Set("User-Agent", c.userAgent)
