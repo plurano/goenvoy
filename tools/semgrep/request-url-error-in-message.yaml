@@ -30,15 +30,16 @@ rules:
                   - pattern: fmt.Errorf(..., $UE, ...)
                   - pattern: errors.Join(..., $UE, ...)
                   - pattern: $UE.Error()
+                  - pattern: $UE.URL
                   - pattern: return ..., $UE
                   - pattern: return $UE
           - patterns:
               - pattern-inside: |
                   if $ERR != nil { ... }
+              # Why: semgrep cannot prove that every path through a longer body returns, so only a one-statement guard exempts the fallback.
               - pattern-not-inside: |
                   var $UE *url.Error
                   if errors.As($ERR, &$UE) {
-                    ...
                     return ...
                   }
                   ...

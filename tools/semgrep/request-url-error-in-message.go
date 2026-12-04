@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 )
@@ -86,6 +87,51 @@ func fixed(ctx context.Context, raw string) (*http.Request, error) {
 			return nil, errors.New("build: invalid request URL")
 		}
 		// ok: request-url-error-in-message
+		return nil, fmt.Errorf("build: %w", err)
+	}
+	return req, nil
+}
+
+// conditionalGuard exercises a guard that returns only on one conditional path.
+func conditionalGuard(ctx context.Context, raw string, strict bool) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			if strict {
+				return nil, errors.New("build: invalid request URL")
+			}
+			log.Print("lenient")
+		}
+		// ruleid: request-url-error-in-message
+		return nil, fmt.Errorf("build: %w", err)
+	}
+	return req, nil
+}
+
+// urlFieldInsideGuard exercises including the matched URL field inside the guard.
+func urlFieldInsideGuard(ctx context.Context, raw string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// ruleid: request-url-error-in-message
+			return nil, fmt.Errorf("build %s: invalid request URL", urlErr.URL)
+		}
+	}
+	return req, nil
+}
+
+// longGuard exercises a guard body that the rule accepts only when it has one statement.
+func longGuard(ctx context.Context, raw string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			log.Print("bad request URL")
+			return nil, errors.New("build: invalid request URL")
+		}
+		// ruleid: request-url-error-in-message
 		return nil, fmt.Errorf("build: %w", err)
 	}
 	return req, nil
