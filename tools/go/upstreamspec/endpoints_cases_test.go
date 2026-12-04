@@ -2,6 +2,7 @@ package main
 
 import "strings"
 
+// positiveCases joins every positive case table.
 func positiveCases(specSha string) []endpointCase {
 	return append(append(append(positiveBasicCases(specSha), positivePlantedCases(specSha)...), positiveWrapperCases(specSha)...), positiveArgumentCases(specSha)...)
 }
@@ -325,6 +326,7 @@ func negativeCases(specSha string) []endpointCase {
 	return append(append(negativeBasicCases(specSha), negativeParamCases(specSha)...), negativeAllowCases(specSha)...)
 }
 
+// negativeParamCases lists calls whose path the scanner must fail to resolve or reject.
 func negativeParamCases(specSha string) []endpointCase {
 	return []endpointCase{
 		{
