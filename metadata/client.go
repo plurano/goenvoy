@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -111,6 +112,11 @@ func (c *BaseClient) UserAgent() string { return c.userAgent }
 func (c *BaseClient) DoRaw(ctx context.Context, method, path string, body io.Reader) (data []byte, statusCode int, err error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, 0, fmt.Errorf("%s: create request: invalid request URL", c.pkgName)
+		}
 		return nil, 0, fmt.Errorf("%s: create request: %w", c.pkgName, err)
 	}
 
@@ -140,6 +146,11 @@ func (c *BaseClient) DoRaw(ctx context.Context, method, path string, body io.Rea
 func (c *BaseClient) DoRawURL(ctx context.Context, method, rawURL string, body io.Reader) (data []byte, statusCode int, err error) {
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, 0, fmt.Errorf("%s: create request: invalid request URL", c.pkgName)
+		}
 		return nil, 0, fmt.Errorf("%s: create request: %w", c.pkgName, err)
 	}
 
@@ -182,6 +193,11 @@ func (c *BaseClient) newRequest(ctx context.Context, method, targetURL string, p
 
 	req, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, fmt.Errorf("%s: create request: invalid request URL", c.pkgName)
+		}
 		return nil, fmt.Errorf("%s: create request: %w", c.pkgName, err)
 	}
 

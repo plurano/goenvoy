@@ -200,6 +200,11 @@ func readAndClose(resp *http.Response) ([]byte, error) {
 func (c *Client) doHTTP(ctx context.Context, body []byte) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+c.rpcPath, bytes.NewReader(body))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("transmission: create request: invalid request URL")
+		}
 		return nil, fmt.Errorf("transmission: create request: %w", err)
 	}
 

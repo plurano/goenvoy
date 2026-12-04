@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -53,6 +54,11 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, v any)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("discogs: build request: invalid request URL")
+		}
 		return fmt.Errorf("discogs: build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Discogs token="+c.token)
@@ -93,6 +99,11 @@ func (c *Client) newJSONRequest(ctx context.Context, method, targetURL string, p
 
 	req, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("discogs: build request: invalid request URL")
+		}
 		return nil, fmt.Errorf("discogs: build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Discogs token="+c.token)
@@ -692,6 +703,11 @@ func (c *Client) DownloadExport(ctx context.Context, exportID int) ([]byte, erro
 	u := c.BaseURL() + fmt.Sprintf("/inventory/export/%d/download", exportID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("discogs: build request: invalid request URL")
+		}
 		return nil, fmt.Errorf("discogs: build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Discogs token="+c.token)

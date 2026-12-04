@@ -89,6 +89,11 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, v any)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("komga: build request: invalid request URL")
+		}
 		return fmt.Errorf("komga: build request: %w", err)
 	}
 	req.SetBasicAuth(c.username, c.password)

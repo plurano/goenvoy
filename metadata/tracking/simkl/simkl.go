@@ -127,6 +127,11 @@ func (c *Client) doGet(ctx context.Context, baseURL, path string, params url.Val
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("simkl: create request: invalid request URL")
+		}
 		return fmt.Errorf("simkl: create request: %w", err)
 	}
 
@@ -467,6 +472,11 @@ func (c *Client) post(ctx context.Context, path string, body, dst any) error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL()+path, bytes.NewReader(payload))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("simkl: create request: invalid request URL")
+		}
 		return fmt.Errorf("simkl: create request: %w", err)
 	}
 
@@ -628,6 +638,11 @@ func (c *Client) ExchangeCode(ctx context.Context, code, redirectURI string) (st
 func (c *Client) del(ctx context.Context, path string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.BaseURL()+path, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("simkl: create request: invalid request URL")
+		}
 		return fmt.Errorf("simkl: create request: %w", err)
 	}
 
@@ -882,6 +897,11 @@ func (c *Client) buildWatchedRequest(ctx context.Context, items []WatchedCheckIt
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(payload))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("simkl: create request: invalid request URL")
+		}
 		return nil, fmt.Errorf("simkl: create request: %w", err)
 	}
 

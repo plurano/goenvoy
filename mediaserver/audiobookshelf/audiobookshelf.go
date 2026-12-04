@@ -133,6 +133,11 @@ func (c *Client) newRequest(
 
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), bodyReader)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("audiobookshelf: create request: invalid request URL")
+		}
 		return nil, fmt.Errorf("audiobookshelf: create request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")

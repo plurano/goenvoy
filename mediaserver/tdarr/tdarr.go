@@ -96,6 +96,11 @@ func (c *Client) buildRequest(ctx context.Context, method, targetURL string, bod
 
 	req, err := http.NewRequestWithContext(ctx, method, targetURL, reqBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("tdarr: create request: invalid request URL")
+		}
 		return nil, fmt.Errorf("tdarr: create request: %w", err)
 	}
 
@@ -147,6 +152,11 @@ func (c *Client) do(ctx context.Context, method, path string, body, v any) error
 func (c *Client) doText(ctx context.Context, method, path string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return "", errors.New("tdarr: create request: invalid request URL")
+		}
 		return "", fmt.Errorf("tdarr: create request: %w", err)
 	}
 	if c.apiKey != "" {
