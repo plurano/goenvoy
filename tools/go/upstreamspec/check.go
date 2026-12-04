@@ -53,7 +53,7 @@ func (c checker) fetch(ctx context.Context, p pin) ([]byte, error) {
 			// Why: url.Error repeats the request URL, which may hold a password or key.
 			return nil, errors.New("request: invalid request URL")
 		}
-		return nil, fmt.Errorf("request %s: %w", source, err)
+		return nil, fmt.Errorf("request: %w", err)
 	}
 	// #nosec G107 G704 -- the address is the fixed base plus manifest fields matched against patterns
 	reply, err := c.client.Do(request)

@@ -1,6 +1,6 @@
 rules:
   - id: request-url-error-in-message
-    message: http.NewRequestWithContext errors carry a *url.Error that repeats the request URL, which may hold a password or key; return a fixed message for a *url.Error.
+    message: http.NewRequestWithContext errors carry a *url.Error that repeats the request URL, which may hold a password or key; return a fixed message for a *url.Error that does not repeat the URL argument.
     severity: ERROR
     languages: [go]
     paths:
@@ -10,10 +10,10 @@ rules:
       # Why: noctx and the HISS-02 audit already refuse http.NewRequest, so only the context constructor needs this rule.
       - pattern-either:
           - pattern-inside: |
-              $REQ, $ERR := http.NewRequestWithContext(...)
+              $REQ, $ERR := http.NewRequestWithContext($CTX, $METHOD, $URL, $BODY)
               if $ERR != nil { ... }
           - pattern-inside: |
-              $REQ, $ERR = http.NewRequestWithContext(...)
+              $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $URL, $BODY)
               if $ERR != nil { ... }
       - pattern-either:
           - patterns:
@@ -49,3 +49,10 @@ rules:
                   - pattern: $ERR.Error()
                   - pattern: return ..., $ERR
                   - pattern: return $ERR
+          - patterns:
+              - pattern-inside: |
+                  if $ERR != nil { ... }
+              # Why: a replacement message that repeats the URL argument leaks it as surely as the wrapped *url.Error. A message built only from literals and other values stays accepted.
+              - pattern-either:
+                  - pattern: fmt.Errorf(..., <... $URL ...>, ...)
+                  - pattern: errors.New(<... $URL ...>)

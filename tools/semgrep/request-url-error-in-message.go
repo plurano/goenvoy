@@ -92,6 +92,62 @@ func fixed(ctx context.Context, raw string) (*http.Request, error) {
 	return req, nil
 }
 
+// urlArgInsideGuard exercises a replacement message that repeats the URL argument.
+func urlArgInsideGuard(ctx context.Context, raw string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// ruleid: request-url-error-in-message
+			return nil, fmt.Errorf("build %s: invalid request URL", raw)
+		}
+	}
+	return req, nil
+}
+
+// urlArgErrorsNew exercises errors.New with a URL argument in its message.
+func urlArgErrorsNew(ctx context.Context, raw string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// ruleid: request-url-error-in-message
+			return nil, errors.New("build " + raw + ": invalid request URL")
+		}
+	}
+	return req, nil
+}
+
+// urlArgFallback exercises a URL argument in an unwrapped fallback message.
+func urlArgFallback(ctx context.Context, raw string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// ok: request-url-error-in-message
+			return nil, errors.New("build: invalid request URL")
+		}
+		// ruleid: request-url-error-in-message
+		return nil, fmt.Errorf("build %s: failed", raw)
+	}
+	return req, nil
+}
+
+// fixedWithPrefix exercises a fixed replacement message with a separate prefix.
+func fixedWithPrefix(ctx context.Context, raw, prefix string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// ok: request-url-error-in-message
+			return nil, fmt.Errorf("%s: invalid request URL", prefix)
+		}
+		// ok: request-url-error-in-message
+		return nil, fmt.Errorf("build: %w", err)
+	}
+	return req, nil
+}
+
 // conditionalGuard exercises a guard that returns only on one conditional path.
 func conditionalGuard(ctx context.Context, raw string, strict bool) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
