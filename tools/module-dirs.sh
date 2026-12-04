@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # Discover go.mod module directories and map file paths to their nearest module.
+# Pass --include-tools-go to include the unreleased tools/go module.
 set -euo pipefail
 
 readonly MAX_ANCESTOR_DEPTH=64
 readonly MAX_INPUT_PATHS=4096
 
-# all_modules: prints every go.mod directory outside .workingdir and tools/go, sorted.
+# all_modules: prints every go.mod directory outside .workingdir, sorted; tools/go is opt-in.
 all_modules() {
-  find . -name go.mod -not -path './.workingdir*' -not -path './tools/go/*' -exec dirname {} \; \
-    | sed 's#^\./##' | sort -u
+  if [ "$include_tools_go" -eq 1 ]; then
+    find . -name go.mod -not -path './.workingdir*' -exec dirname {} \; \
+      | sed 's#^\./##' | sort -u
+  else
+    find . -name go.mod -not -path './.workingdir*' -not -path './tools/go/*' -exec dirname {} \; \
+      | sed 's#^\./##' | sort -u
+  fi
 }
 
 # nearest_module FILE ALL_LIST: prints the closest module directory that holds FILE.
@@ -37,6 +43,12 @@ nearest_module() {
   done
   return 0
 }
+
+include_tools_go=0
+if [ "${1:-}" = "--include-tools-go" ]; then
+  include_tools_go=1
+  shift
+fi
 
 if [ "${1:-}" = "--all" ]; then
   all_modules
