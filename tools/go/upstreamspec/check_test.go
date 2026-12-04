@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -91,6 +93,24 @@ func TestCheckRefuses(t *testing.T) {
 				t.Errorf("a refused pin was reported as matching: %q", out)
 			}
 		})
+	}
+}
+
+// TestCheckRejectsMalformedURLWithoutEchoingItsPath checks malformed request URLs do not expose path data.
+func TestCheckRejectsMalformedURLWithoutEchoingItsPath(t *testing.T) {
+	t.Parallel()
+	server := serve(t, []byte(sampleSpec))
+	malformed := samplePin(digest([]byte(sampleSpec)))
+	malformed.Path = "src/%zz?key=plain-key"
+	_, err := check(t, server.URL, malformed)
+	if err == nil {
+		t.Fatal("check succeeded for a malformed request URL")
+	}
+	if text := err.Error(); strings.Contains(text, "plain-key") || strings.Contains(text, "%zz") {
+		t.Errorf("check error = %q, contains request URL data", text)
+	}
+	if errors.As(err, new(*url.Error)) {
+		t.Errorf("check error = %v, still exposes a url.Error", err)
 	}
 }
 

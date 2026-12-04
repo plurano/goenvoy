@@ -51,7 +51,7 @@ func (c checker) fetch(ctx context.Context, p pin) ([]byte, error) {
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {
 			// Why: url.Error repeats the request URL, which may hold a password or key.
-			return nil, fmt.Errorf("request %s: invalid request URL", source)
+			return nil, errors.New("request: invalid request URL")
 		}
 		return nil, fmt.Errorf("request %s: %w", source, err)
 	}

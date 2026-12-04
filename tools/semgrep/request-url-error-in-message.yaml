@@ -15,18 +15,36 @@ rules:
           - pattern-inside: |
               $REQ, $ERR = http.NewRequestWithContext(...)
               if $ERR != nil { ... }
-      - pattern-inside: |
-          if $ERR != nil { ... }
-      - pattern-not-inside: |
-          if $ERR != nil {
-            ...
-            var $UE *url.Error
-            if errors.As($ERR, &$UE) { ... }
-            ...
-          }
       - pattern-either:
-          - pattern: fmt.Errorf(..., $ERR, ...)
-          - pattern: errors.Join(..., $ERR, ...)
-          - pattern: $ERR.Error()
-          - pattern: return ..., $ERR
-          - pattern: return $ERR
+          - patterns:
+              - pattern-inside: |
+                  if $ERR != nil { ... }
+              - pattern-inside: |
+                  if errors.As($ERR, &$UE) { ... }
+              - pattern-either:
+                  - pattern: fmt.Errorf(..., $ERR, ...)
+                  - pattern: errors.Join(..., $ERR, ...)
+                  - pattern: $ERR.Error()
+                  - pattern: return ..., $ERR
+                  - pattern: return $ERR
+                  - pattern: fmt.Errorf(..., $UE, ...)
+                  - pattern: errors.Join(..., $UE, ...)
+                  - pattern: $UE.Error()
+                  - pattern: return ..., $UE
+                  - pattern: return $UE
+          - patterns:
+              - pattern-inside: |
+                  if $ERR != nil { ... }
+              - pattern-not-inside: |
+                  var $UE *url.Error
+                  if errors.As($ERR, &$UE) {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-either:
+                  - pattern: fmt.Errorf(..., $ERR, ...)
+                  - pattern: errors.Join(..., $ERR, ...)
+                  - pattern: $ERR.Error()
+                  - pattern: return ..., $ERR
+                  - pattern: return $ERR

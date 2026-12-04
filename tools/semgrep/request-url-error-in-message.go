@@ -91,6 +91,62 @@ func fixed(ctx context.Context, raw string) (*http.Request, error) {
 	return req, nil
 }
 
+// wrapInsideGuard exercises wrapping the request error inside the URL guard.
+func wrapInsideGuard(ctx context.Context, raw string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// ruleid: request-url-error-in-message
+			return nil, fmt.Errorf("build: %w", err)
+		}
+	}
+	return req, nil
+}
+
+// urlErrInsideGuard exercises returning the matched URL error inside the guard.
+func urlErrInsideGuard(ctx context.Context, raw string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// ruleid: request-url-error-in-message
+			return nil, urlErr
+		}
+	}
+	return req, nil
+}
+
+// openGuard exercises a URL guard without a terminating return.
+func openGuard(ctx context.Context, raw string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			_ = urlErr
+		}
+		// ruleid: request-url-error-in-message
+		return nil, fmt.Errorf("build: %w", err)
+	}
+	return req, nil
+}
+
+// leakBeforeGuard exercises a request error leak before a terminating URL guard.
+func leakBeforeGuard(ctx context.Context, raw string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
+	if err != nil {
+		// ruleid: request-url-error-in-message
+		msg := err.Error()
+		_ = msg
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return nil, errors.New("build: invalid request URL")
+		}
+		return nil, fmt.Errorf("build: %w", err)
+	}
+	return req, nil
+}
+
 // wrappedRedactor exercises wrapping an error returned by a redactor.
 func wrappedRedactor(ctx context.Context, raw string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
