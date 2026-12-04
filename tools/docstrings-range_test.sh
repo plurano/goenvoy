@@ -213,7 +213,11 @@ c11_real_engine() {
   else
     status=$?
   fi
-  [ "$status" -eq 1 ]
+  if [ "$status" -ne 1 ]; then
+    printf 'FAIL C11-range: status %s, want 1\n' "$status" >&2
+    cat "$output" >&2
+    exit 1
+  fi
   printf 'C11: real engine main range passed; pushed range refused (status %s)\n' "$status"
 }
 
@@ -304,6 +308,46 @@ expect_status C9 2 'usage: bash tools/docstrings-range.sh [--worktree]' run_bogu
 
 # C10: hook and lane wiring names the range checker in both required lists.
 expect_pass C10 check_wiring
+
+# assert_c12_index: check both missing-index snapshots use the empty tree.
+assert_c12_index() {
+  local empty_tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+  [ "$(wc -l <"$STUB_LOG")" -eq 2 ] || return 1
+  [ "$(log_line tree 1)" = "$empty_tree" ] || return 1
+  [ "$(log_line tree 2)" = "$empty_tree" ] || return 1
+}
+
+# assert_c12_worktree: check worktree mode uses the real tree and leaves the index absent.
+assert_c12_worktree() {
+  local expected_tree
+  expected_tree=$(git -C "$REPO" rev-parse "HEAD^{tree}")
+  [ "$(wc -l <"$STUB_LOG")" -eq 2 ] || return 1
+  [ "$(log_line tree 1)" = "$expected_tree" ] || return 1
+  [ "$(log_line tree 2)" = "$expected_tree" ] || return 1
+  [ ! -e "$REPO/.git/index" ] || return 1
+}
+
+# C12: a missing index is treated as empty and remains absent in worktree mode.
+new_fixture c12
+rm -f "$REPO/.git/index"
+clear_log
+expect_pass C12 run_range
+expect_pass C12-index assert_c12_index
+clear_log
+expect_pass C12-worktree run_worktree_range
+expect_pass C12-worktree-index assert_c12_worktree
+
+# assert_c13_no_calls: check the unborn-HEAD guard skips the engine.
+assert_c13_no_calls() {
+  [ ! -e "$STUB_LOG" ] || [ ! -s "$STUB_LOG" ] || return 1
+}
+
+# C13: an unborn HEAD skips range judging without invoking the engine.
+new_fixture c13
+git -C "$REPO" checkout -q --orphan fresh
+clear_log
+expect_status C13 0 "HEAD has no commit yet" run_range
+expect_pass C13-engine assert_c13_no_calls
 
 # C11: use the real engine when available; Ubuntu CI intentionally skips this leg.
 if [ -n "$REAL_PRAETORCTL" ]; then

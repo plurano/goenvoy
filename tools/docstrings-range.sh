@@ -19,11 +19,22 @@ if ! base_default=$(git symbolic-ref -q --short refs/remotes/origin/HEAD); then
   exit 2
 fi
 
+# Why: the first commit of a repository or orphan branch has no parent, so no range exists to judge yet.
+if ! git rev-parse -q --verify "HEAD^{commit}" >/dev/null 2>&1; then
+  echo "docstrings-range: HEAD has no commit yet; no range to judge, check skipped" >&2
+  exit 0
+fi
+
 index_file=${GIT_INDEX_FILE:-$(git rev-parse --git-path index)}
 snapshot_index=$(mktemp "$(git rev-parse --git-path index).XXXXXX")
 trap 'rm -f -- "$snapshot_index"' EXIT
-cp -- "$index_file" "$snapshot_index"
 # Why: the copy keeps the job clear of the index lock that the parallel gofmt job takes.
+# Why: git reads an absent index as empty but refuses a zero-byte one, so the empty temporary file goes.
+if [ -f "$index_file" ]; then
+  cp -- "$index_file" "$snapshot_index"
+else
+  rm -f -- "$snapshot_index"
+fi
 if [ "$mode" = worktree ]; then
   GIT_INDEX_FILE="$snapshot_index" git add -A
 fi

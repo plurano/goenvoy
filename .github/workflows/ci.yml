@@ -103,7 +103,7 @@ jobs:
       - name: Test fixtures stay apart from the calling repository
         run: bash tools/testlib_test.sh
       # Why: the workflows job runs on Ubuntu (HISS-21 stated skip for macOS and Windows); runners install no praetorctl, so the real-engine case skips with a stated reason.
-      - name: Pre-commit docstring range refuses its planted cases
+      - name: Pre-commit docstring range routes its planted cases through the stub engine
         run: bash tools/docstrings-range_test.sh
       - name: Module discovery maps paths to go.mod directories
         run: bash tools/module-dirs_test.sh
