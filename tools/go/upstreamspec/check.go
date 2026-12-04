@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 )
 
 // maxSpecBytes bounds one download; the pinned specs are about 300 kB each.
@@ -47,6 +48,11 @@ func (c checker) fetch(ctx context.Context, p pin) ([]byte, error) {
 	source := p.source(c.base)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, fmt.Errorf("request %s: invalid request URL", source)
+		}
 		return nil, fmt.Errorf("request %s: %w", source, err)
 	}
 	// #nosec G107 G704 -- the address is the fixed base plus manifest fields matched against patterns

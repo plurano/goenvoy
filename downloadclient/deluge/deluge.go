@@ -128,6 +128,11 @@ func (c *Client) call(ctx context.Context, method string, params []any, dst any)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/json", bytes.NewReader(buf))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("deluge: create request: invalid request URL")
+		}
 		return fmt.Errorf("deluge: create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")

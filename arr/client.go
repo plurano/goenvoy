@@ -114,9 +114,9 @@ func (c *BaseClient) Head(ctx context.Context, path string) error {
 	}
 	u := c.baseURL.ResolveReference(ref)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, u.String(), http.NoBody)
+	req, err := newRequestWithContext(ctx, http.MethodHead, u.String(), http.NoBody)
 	if err != nil {
-		return fmt.Errorf("arr: create request: %w", err)
+		return err
 	}
 
 	req.Header.Set("X-Api-Key", c.apiKey)
@@ -147,9 +147,9 @@ func (c *BaseClient) GetRaw(ctx context.Context, path string) ([]byte, error) {
 	}
 	u := c.baseURL.ResolveReference(ref)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+	req, err := newRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("arr: create request: %w", err)
+		return nil, err
 	}
 
 	req.Header.Set("X-Api-Key", c.apiKey)
@@ -199,9 +199,9 @@ func (c *BaseClient) Upload(ctx context.Context, path, fieldName, fileName strin
 		return fmt.Errorf("arr: close multipart writer: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), &buf)
+	req, err := newRequestWithContext(ctx, http.MethodPost, u.String(), &buf)
 	if err != nil {
-		return fmt.Errorf("arr: create request: %w", err)
+		return err
 	}
 
 	req.Header.Set("X-Api-Key", c.apiKey)
@@ -241,9 +241,9 @@ func (c *BaseClient) newRequest(ctx context.Context, method, targetURL string, b
 		reqBody = bytes.NewReader(buf)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, targetURL, reqBody)
+	req, err := newRequestWithContext(ctx, method, targetURL, reqBody)
 	if err != nil {
-		return nil, fmt.Errorf("arr: create request: %w", err)
+		return nil, err
 	}
 
 	req.Header.Set("X-Api-Key", c.apiKey)
@@ -252,6 +252,20 @@ func (c *BaseClient) newRequest(ctx context.Context, method, targetURL string, b
 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
+}
+
+// newRequestWithContext creates an Arr request while redacting malformed URL errors.
+func newRequestWithContext(ctx context.Context, method, targetURL string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, body)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("arr: create request: invalid request URL")
+		}
+		return nil, fmt.Errorf("arr: create request: %w", err)
 	}
 	return req, nil
 }

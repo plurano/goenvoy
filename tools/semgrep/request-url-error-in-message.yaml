@@ -1,0 +1,32 @@
+rules:
+  - id: request-url-error-in-message
+    message: http.NewRequestWithContext errors carry a *url.Error that repeats the request URL, which may hold a password or key; return a fixed message for a *url.Error.
+    severity: ERROR
+    languages: [go]
+    paths:
+      exclude:
+        - "*_test.go"
+    patterns:
+      # Why: noctx and the HISS-02 audit already refuse http.NewRequest, so only the context constructor needs this rule.
+      - pattern-either:
+          - pattern-inside: |
+              $REQ, $ERR := http.NewRequestWithContext(...)
+              if $ERR != nil { ... }
+          - pattern-inside: |
+              $REQ, $ERR = http.NewRequestWithContext(...)
+              if $ERR != nil { ... }
+      - pattern-inside: |
+          if $ERR != nil { ... }
+      - pattern-not-inside: |
+          if $ERR != nil {
+            ...
+            var $UE *url.Error
+            if errors.As($ERR, &$UE) { ... }
+            ...
+          }
+      - pattern-either:
+          - pattern: fmt.Errorf(..., $ERR, ...)
+          - pattern: errors.Join(..., $ERR, ...)
+          - pattern: $ERR.Error()
+          - pattern: return ..., $ERR
+          - pattern: return $ERR

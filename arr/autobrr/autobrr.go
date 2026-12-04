@@ -92,9 +92,9 @@ func (c *Client) do(ctx context.Context, method, path string, reqBody any) ([]by
 		body = http.NoBody
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
+	req, err := newRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
-		return nil, fmt.Errorf("autobrr: create request: %w", err)
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-Api-Token", c.apiKey)
@@ -118,6 +118,20 @@ func (c *Client) do(ctx context.Context, method, path string, reqBody any) ([]by
 	}
 
 	return data, nil
+}
+
+// newRequestWithContext creates an Autobrr request while redacting malformed URL errors.
+func newRequestWithContext(ctx context.Context, method, rawURL string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("autobrr: create request: invalid request URL")
+		}
+		return nil, fmt.Errorf("autobrr: create request: %w", err)
+	}
+	return req, nil
 }
 
 func (c *Client) get(ctx context.Context, path string) ([]byte, error) {

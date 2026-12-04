@@ -120,9 +120,9 @@ func (c *Client) buildRequest(ctx context.Context, method, rawURL string, body a
 		reqBody = bytes.NewReader(data)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, reqBody)
+	req, err := newRequestWithContext(ctx, method, rawURL, reqBody)
 	if err != nil {
-		return nil, fmt.Errorf("emby: create request: %w", err)
+		return nil, err
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -135,6 +135,20 @@ func (c *Client) buildRequest(ctx context.Context, method, rawURL string, body a
 	req.Header.Set("X-Emby-Device-Id", c.deviceID)
 	req.Header.Set("X-Emby-Device-Name", c.deviceName)
 	req.Header.Set("User-Agent", c.userAgent)
+	return req, nil
+}
+
+// newRequestWithContext creates an Emby request while redacting malformed URL errors.
+func newRequestWithContext(ctx context.Context, method, rawURL string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("emby: create request: invalid request URL")
+		}
+		return nil, fmt.Errorf("emby: create request: %w", err)
+	}
 	return req, nil
 }
 
@@ -192,9 +206,9 @@ func (c *Client) get(ctx context.Context, path string, params url.Values) ([]byt
 		return nil, errors.New("emby: parse URL: invalid request URL")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+	req, err := newRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("emby: create request: %w", err)
+		return nil, err
 	}
 
 	req.Header.Set("Accept", "application/json")

@@ -27,6 +27,35 @@ func TestBaseURLRedaction(t *testing.T) {
 	}
 }
 
+// TestRequestURLRedaction checks direct request errors do not expose the embedded key or parse cause.
+func TestRequestURLRedaction(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	c := New("", metadata.WithBaseURL("http://user:plain-key@h/%zz"))
+	tests := []struct {
+		name string
+		call func() error
+	}{
+		{
+			name: "post",
+			call: func() error {
+				_, err := c.ExchangeCode(ctx, "code", "")
+				return err
+			},
+		},
+		{
+			name: "delete",
+			call: func() error { return c.DeletePlayback(ctx, 1) },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assertRedacted(t, tt.call())
+		})
+	}
+}
+
 // assertRedacted fails the test unless err is non-nil, wraps no cause, and never prints the secret.
 func assertRedacted(t *testing.T, err error) {
 	t.Helper()

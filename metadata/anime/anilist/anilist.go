@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 
 	"github.com/golusoris/goenvoy/metadata"
 )
@@ -158,6 +160,11 @@ func (c *Client) Query(ctx context.Context, query string, variables map[string]a
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL(), bytes.NewReader(payload))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("anilist: create request: invalid request URL")
+		}
 		return fmt.Errorf("anilist: create request: %w", err)
 	}
 
