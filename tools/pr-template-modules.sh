@@ -5,12 +5,12 @@ set -euo pipefail
 readonly SECTION='## Module(s) Affected'
 template="${1:-.github/pull_request_template.md}"
 
-# template_boxes FILE: prints the sorted box names listed inside the module section only.
+# template_boxes FILE: prints the sorted box names inside the module section only, nested names such as a/x included so the comparison reports them.
 template_boxes() {
   awk -v section="$SECTION" '
     { sub(/\r$/, "") }
     /^## / { inside = ($0 == section); next }
-    inside && match($0, /^- \[ \] `[^/`]+\/\.\.\.`/) {
+    inside && match($0, /^- \[ \] `[^`]+\/\.\.\.`/) {
       print substr($0, 8, RLENGTH - 12)
     }' "$1" | LC_ALL=C sort -u
 }

@@ -41,6 +41,9 @@ expect_output 'boxes a, b, tools match' '' check_fixture "$WORK/match.md"
 write_template "$WORK/extra.md" a b tools stash
 expect_status 'extra box stash' 1 'box stash/... names no top-level module directory' check_fixture "$WORK/extra.md"
 
+write_template "$WORK/nested.md" a b tools a/x
+expect_status 'nested box a/x' 1 'box a/x/... names no top-level module directory' check_fixture "$WORK/nested.md"
+
 write_template "$WORK/nobox.md" a b
 expect_status 'box tools missing' 1 'top-level module directory tools has no box' check_fixture "$WORK/nobox.md"
 
