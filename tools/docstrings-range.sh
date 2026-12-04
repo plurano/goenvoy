@@ -14,15 +14,15 @@ esac
 
 cd "$(git rev-parse --show-toplevel)"
 
-if ! base_default=$(git symbolic-ref -q --short refs/remotes/origin/HEAD); then
-  echo "docstrings-range: refs/remotes/origin/HEAD is not set; run: git remote set-head origin --auto" >&2
-  exit 2
-fi
-
-# Why: the first commit of a repository or orphan branch has no parent, so no range exists to judge yet.
+# Why: an unborn HEAD (new repository or orphan branch) has no range to judge, whatever the remote state, so it skips before the origin/HEAD check.
 if ! git rev-parse -q --verify "HEAD^{commit}" >/dev/null 2>&1; then
   echo "docstrings-range: HEAD has no commit yet; no range to judge, check skipped" >&2
   exit 0
+fi
+
+if ! base_default=$(git symbolic-ref -q --short refs/remotes/origin/HEAD); then
+  echo "docstrings-range: refs/remotes/origin/HEAD is not set; run: git remote set-head origin --auto" >&2
+  exit 2
 fi
 
 index_file=${GIT_INDEX_FILE:-$(git rev-parse --git-path index)}

@@ -296,12 +296,17 @@ expect_refusal C7-main 'docstrings-range:' run_range
 expect_pass C7-both-again assert_c7
 unset STUB_FAIL_BASE
 
+# assert_no_engine_calls: check the stub engine was never called.
+assert_no_engine_calls() {
+  [ ! -e "$STUB_LOG" ] || [ ! -s "$STUB_LOG" ] || return 1
+}
+
 # C8: origin/HEAD absence fails before invoking the engine.
 new_fixture c8
 clear_log
 git -C "$REPO" remote set-head origin -d
 expect_status C8 2 'git remote set-head origin --auto' run_range
-[ ! -s "$STUB_LOG" ]
+expect_pass C8-engine assert_no_engine_calls
 
 # C9: unsupported arguments are rejected.
 expect_status C9 2 'usage: bash tools/docstrings-range.sh [--worktree]' run_bogus_range
@@ -337,17 +342,20 @@ clear_log
 expect_pass C12-worktree run_worktree_range
 expect_pass C12-worktree-index assert_c12_worktree
 
-# assert_c13_no_calls: check the unborn-HEAD guard skips the engine.
-assert_c13_no_calls() {
-  [ ! -e "$STUB_LOG" ] || [ ! -s "$STUB_LOG" ] || return 1
-}
-
 # C13: an unborn HEAD skips range judging without invoking the engine.
 new_fixture c13
 git -C "$REPO" checkout -q --orphan fresh
 clear_log
 expect_status C13 0 "HEAD has no commit yet" run_range
-expect_pass C13-engine assert_c13_no_calls
+expect_pass C13-engine assert_no_engine_calls
+
+# C14: an unborn HEAD skips before the origin/HEAD check, so a new repository without a remote head passes.
+new_fixture c14
+git -C "$REPO" remote set-head origin -d
+git -C "$REPO" checkout -q --orphan fresh
+clear_log
+expect_status C14 0 "HEAD has no commit yet" run_range
+expect_pass C14-engine assert_no_engine_calls
 
 # C11: use the real engine when available; Ubuntu CI intentionally skips this leg.
 if [ -n "$REAL_PRAETORCTL" ]; then
