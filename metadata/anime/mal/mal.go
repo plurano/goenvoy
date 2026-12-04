@@ -101,7 +101,8 @@ func (e *APIError) Error() string {
 func (c *Client) buildGetRequest(ctx context.Context, path string, params url.Values) (*http.Request, error) {
 	u, err := url.Parse(c.BaseURL() + path)
 	if err != nil {
-		return nil, fmt.Errorf("mal: parse URL: %w", err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("mal: parse URL: invalid request URL")
 	}
 
 	if params != nil {

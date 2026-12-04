@@ -114,10 +114,12 @@ func decodeResponse(statusCode int, body []byte, dst any) error {
 	return nil
 }
 
+// doGet sends a GET request to a base URL and decodes its response.
 func (c *Client) doGet(ctx context.Context, baseURL, path string, params url.Values, dst any) error {
 	u, err := url.Parse(baseURL + path)
 	if err != nil {
-		return fmt.Errorf("simkl: parse URL: %w", err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return errors.New("simkl: parse URL: invalid request URL")
 	}
 	if params != nil {
 		u.RawQuery = params.Encode()
@@ -867,7 +869,7 @@ func (c *Client) buildWatchedRequest(ctx context.Context, items []WatchedCheckIt
 	}
 	u, err := url.Parse(c.BaseURL() + "/sync/watched/")
 	if err != nil {
-		return nil, fmt.Errorf("simkl: parse URL: %w", err)
+		return nil, errors.New("simkl: parse URL: invalid request URL")
 	}
 	if len(p) > 0 {
 		u.RawQuery = p.Encode()

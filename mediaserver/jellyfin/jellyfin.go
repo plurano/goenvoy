@@ -70,10 +70,11 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("jellyfin: invalid base URL %q: %w", baseURL, err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("jellyfin: invalid base URL")
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("jellyfin: invalid base URL %q: must be http(s) with a host", baseURL)
+		return nil, errors.New("jellyfin: invalid base URL: must be http(s) with a host")
 	}
 
 	c := &Client{
@@ -173,10 +174,11 @@ func parseResponse(statusCode int, respBody []byte, dst any) error {
 	return nil
 }
 
+// doRequest builds, sends, and decodes one HTTP request.
 func (c *Client) doRequest(ctx context.Context, method, path string, body, dst any) error {
 	u, err := url.Parse(c.rawBaseURL + path)
 	if err != nil {
-		return fmt.Errorf("jellyfin: parse URL: %w", err)
+		return errors.New("jellyfin: parse URL: invalid request URL")
 	}
 
 	req, err := c.buildRequest(ctx, method, u.String(), body)
@@ -198,13 +200,14 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body, dst a
 	return parseResponse(resp.StatusCode, respBody, dst)
 }
 
+// get sends a GET request with query parameters and returns its response body.
 func (c *Client) get(ctx context.Context, path string, params url.Values) ([]byte, error) {
 	if params != nil {
 		path += "?" + params.Encode()
 	}
 	u, err := url.Parse(c.rawBaseURL + path)
 	if err != nil {
-		return nil, fmt.Errorf("jellyfin: parse URL: %w", err)
+		return nil, errors.New("jellyfin: parse URL: invalid request URL")
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
