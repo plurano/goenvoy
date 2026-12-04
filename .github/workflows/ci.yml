@@ -165,6 +165,7 @@ jobs:
   # The complexity limits hold for every Go file; the dated per-file test
   # exceptions in .golangci.yml expire, and this job fails once one has (#141).
   # tools/go is linted here because the discover matrix holds only released modules.
+  # Linux only: no tools/go file has a GOOS or GOARCH build constraint or an OS file suffix, so one Linux run lints every file, as the module Lint jobs do.
   lint-exceptions:
     name: Dated lint exceptions
     runs-on: ubuntu-26.04
