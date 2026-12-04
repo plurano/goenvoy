@@ -82,6 +82,8 @@ jobs:
         with:
           persist-credentials: false
       # Why: the release scripts run only in release-please.yml and release.yml on ubuntu runners, so their planted cases run on ubuntu only (HISS-21 stated skip for macOS and Windows).
+      - name: Module tag lookup refuses its planted cases
+        run: bash tools/module-tag_test.sh
       - name: Release manifest check refuses its planted cases
         run: bash tools/release-manifest_test.sh
       - name: Release manifest versions match the module paths
@@ -327,10 +329,7 @@ jobs:
           set -euo pipefail
           MOD_PATH=${MODULE_DIR#./}
           TAG_PREFIX="${MOD_PATH}/v"
-          # The newest tag is the first line; no pipe into head, whose early exit
-          # would fail the pipeline under pipefail.
-          PREV_TAG=$(git tag --list --sort=-v:refname "${TAG_PREFIX}*")
-          PREV_TAG=${PREV_TAG%%$'\n'*}
+          PREV_TAG=$(bash tools/module-tag.sh latest "$MOD_PATH")
           if [ -z "$PREV_TAG" ]; then
             echo "No previous ${TAG_PREFIX}* tag — skipping (first release)."
             exit 0

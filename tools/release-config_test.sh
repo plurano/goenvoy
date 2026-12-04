@@ -21,6 +21,7 @@ setup_generator_dir() {
   local f
   mkdir -p "$target/tools"
   cp "$REPO_ROOT/tools/gen-release-please.sh" "$target/tools/gen-release-please.sh"
+  cp "$REPO_ROOT/tools/module-tag.sh" "$target/tools/module-tag.sh"
   mapfile -t mod_files < <(git -C "$REPO_ROOT" ls-files '*go.mod')
   for f in "${mod_files[@]}"; do
     mkdir -p "$target/$(dirname "$f")"
@@ -202,7 +203,7 @@ check_untracked_module() {
   printf 'untracked module %s absent from generator output\n' "$extra_mod"
 }
 
-# Why: verify generator fails atomically without modifying existing files on tag error.
+# Why: verify generator fails atomically without modifying existing files on tag lookup error.
 check_atomic_failure() {
   local gen_dir="$1"
   local gen_rc=0
@@ -211,11 +212,11 @@ check_atomic_failure() {
     PATH="$gen_dir:$PATH" bash tools/gen-release-please.sh >/dev/null 2>&1
   ) || gen_rc=$?
   if [ "$gen_rc" -eq 0 ]; then
-    printf 'FAIL %s: generator unexpectedly succeeded despite failing git tag\n' "case_h" >&2
+    printf 'FAIL %s: generator unexpectedly succeeded despite failing tag lookup\n' "case_h" >&2
     return 1
   fi
   if [ ! -f "$gen_dir/tag.called" ]; then
-    printf 'FAIL %s: failing git tag stub was never called\n' "case_h" >&2
+    printf 'FAIL %s: failing tag lookup stub was never called\n' "case_h" >&2
     return 1
   fi
   if ! cmp -s "$gen_dir/release-please-config.json" "$gen_dir/config.before"; then
@@ -309,7 +310,7 @@ mkdir -p "$CASE_G_DIR/extra/mod"
 touch "$CASE_G_DIR/extra/mod/go.mod"
 expect_pass "case_g: generator ignores untracked module" check_untracked_module "$CASE_G_DIR" "extra/mod"
 
-# Why: case h: failing git tag must fail atomically without touching config or manifest.
+# Why: case h: failing tag lookup must fail atomically without touching config or manifest.
 CASE_H_DIR="$WORK/case_h"
 setup_generator_dir "$CASE_H_DIR"
 cp "$REPO_ROOT/release-please-config.json" "$CASE_H_DIR/release-please-config.json"
@@ -320,7 +321,7 @@ cp "$CASE_H_DIR/.release-please-manifest.json" "$CASE_H_DIR/manifest.before"
 REAL_GIT="$(command -v git)"
 cat <<EOFSTUB > "$CASE_H_DIR/git"
 #!/usr/bin/env bash
-if [ "\${1:-}" = "tag" ]; then
+if [ "\${1:-}" = "for-each-ref" ]; then
   touch "$CASE_H_DIR/tag.called"
   exit 1
 fi
