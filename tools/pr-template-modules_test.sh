@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Planted cases for the PR template module boxes against the module tree.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/testlib.sh disable=SC1091
+. "$HERE/testlib.sh"
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+FIXTURE="$WORK/fixture"
+mkdir -p "$FIXTURE/a/x" "$FIXTURE/b" "$FIXTURE/tools/flaresolverr"
+printf 'module example/ax\n\ngo 1.22\n' >"$FIXTURE/a/x/go.mod"
+printf 'module example/b\n\ngo 1.22\n' >"$FIXTURE/b/go.mod"
+printf 'module example/flaresolverr\n\ngo 1.22\n' >"$FIXTURE/tools/flaresolverr/go.mod"
+cp "$HERE/module-dirs.sh" "$FIXTURE/tools/module-dirs.sh"
+
+# write_template FILE NAME...: writes a template whose module section holds one box per NAME.
+write_template() {
+  local file="$1" name
+  shift
+  {
+    printf '# Pull Request\n\n## Module(s) Affected\n\n'
+    for name in "$@"; do
+      printf -- "- [ ] \`%s/...\`\n" "$name"
+    done
+    printf '\n## Type of Change\n\n- [ ] Bug fix\n'
+  } >"$file"
+}
+
+# check_fixture TEMPLATE: runs the checker on TEMPLATE from the fixture root.
+check_fixture() {
+  # Why: the checker reads modules from its working directory, so every case runs inside the fixture.
+  (cd "$FIXTURE" && bash "$HERE/pr-template-modules.sh" "$1")
+}
+
+write_template "$WORK/match.md" a b tools
+expect_output 'boxes a, b, tools match' '' check_fixture "$WORK/match.md"
+
+write_template "$WORK/extra.md" a b tools stash
+expect_status 'extra box stash' 1 'box stash/... names no top-level module directory' check_fixture "$WORK/extra.md"
+
+write_template "$WORK/nobox.md" a b
+expect_status 'box tools missing' 1 'top-level module directory tools has no box' check_fixture "$WORK/nobox.md"
+
+printf "# Pull Request\n\n## Description\n\n- [ ] \`a/...\`\n" >"$WORK/nosection.md"
+expect_status 'template without the section' 1 'has no section' check_fixture "$WORK/nosection.md"
+
+expect_status 'template missing' 1 'not found' check_fixture "$WORK/absent.md"
+
+write_template "$WORK/outside.md" a b
+printf -- "- [ ] \`tools/...\`\n" >>"$WORK/outside.md"
+expect_status 'box outside the section does not count' 1 'top-level module directory tools has no box' check_fixture "$WORK/outside.md"
+
+# check_repository: runs the checker on the real template against the real tree.
+check_repository() {
+  (cd "$HERE/.." && bash tools/pr-template-modules.sh)
+}
+expect_output 'real template matches real tree' '' check_repository
+
+echo "pr-template-modules_test: all planted cases pass"
