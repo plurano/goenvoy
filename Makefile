@@ -133,8 +133,9 @@ lint-exceptions: ## Check lint exceptions and list repository exceptions expirin
 lint-exceptions-gen: ## Regenerate the dated complexity exceptions from a measured lint run (#141)
 	bash tools/lint-exceptions.sh
 
-hooks-test: ## Claude Code edit guard: planted import cases
+hooks-test: ## Claude Code edit guard and pre-commit docstring range: planted cases
 	bash .claude/hooks/guard-go-edit_test.sh
+	bash tools/docstrings-range_test.sh
 
 .PHONY: badges-check
 badges-check: ## README workflow badges point at existing workflows: planted cases, then the repository
