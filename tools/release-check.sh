@@ -94,7 +94,7 @@ echo "==> gosec"
 "$BIN_DIR/gosec" -quiet -exclude-generated ./...
 
 echo "==> apidiff vs previous tag"
-PREV=$(git for-each-ref --count=1 --sort=-v:refname --format='%(refname:strip=2)' "refs/tags/${MOD}/v*")
+PREV=$(bash "$REPO_ROOT/tools/module-tag.sh" latest "$MOD")
 if [ -z "$PREV" ]; then
   echo "   no previous ${MOD}/v* tag — first release, skipping apidiff"
 else

@@ -161,6 +161,7 @@ release-config-check: ## Release-please config matches its generator and carries
 
 .PHONY: release-scripts-check
 release-scripts-check: ## Release manifest, tagging, notes, publishing and release-PR CI scripts: planted cases, then the manifest
+	bash tools/module-tag_test.sh
 	bash tools/testlib_test.sh
 	bash tools/pin-literals_test.sh
 	bash tools/privileged-write_test.sh
