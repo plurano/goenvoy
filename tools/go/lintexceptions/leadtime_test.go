@@ -125,14 +125,16 @@ func TestSourceReaders(t *testing.T) {
 	}
 }
 
+type osvEntryCase struct {
+	name, data string
+	want       []Entry
+}
+
 // TestOSVEntries verifies date aliases, table boundaries, and rule labels.
 func TestOSVEntries(t *testing.T) {
 	t.Parallel()
 	const source = "osv-scanner.toml"
-	cases := [...]struct {
-		name, data string
-		want       []Entry
-	}{
+	runOSVEntryCases(t, source, []osvEntryCase{
 		{
 			name: "consecutive ignores through EOF",
 			data: "[[IgnoredVulns]]\nid = 'GO-2026-1'\nignoreUntil = 2026-12-01\n" +
@@ -174,6 +176,14 @@ func TestOSVEntries(t *testing.T) {
 				"[[IgnoredVulns]]\nid = \"GO-3\"\nignoreUntil = 2026-12-09",
 			want: []Entry{{Source: source, Line: 7, Rule: "GO-3", Expires: "2026-12-09"}},
 		},
+	})
+}
+
+// TestOSVEntriesStrings verifies one-line multiline strings and TOML string escapes.
+func TestOSVEntriesStrings(t *testing.T) {
+	t.Parallel()
+	const source = "osv-scanner.toml"
+	runOSVEntryCases(t, source, []osvEntryCase{
 		{"one-line multiline reason", "[[IgnoredVulns]]\nid = \"GO-1\"\nreason = \"\"\"closed on one line\"\"\"\nignoreUntil = 2026-12-07", []Entry{{Source: source, Line: 4, Rule: "GO-1", Expires: "2026-12-07"}}},
 		{"one-line multiline reason at the line limit", "[[IgnoredVulns]]\nid = \"GO-1\"\n" + `reason = """` + strings.Repeat("x", maxNodes-15) + `"""` + "\nignoreUntil = 2026-12-07", []Entry{{Source: source, Line: 4, Rule: "GO-1", Expires: "2026-12-07"}}},
 		{
@@ -186,7 +196,12 @@ func TestOSVEntries(t *testing.T) {
 			data: "[[PackageOverrides]]\n" + `name = "\U0010FFFF"` + "\neffectiveUntil = 2026-12-03",
 			want: []Entry{{Source: source, Line: 3, Rule: "\U0010FFFF", Expires: "2026-12-03"}},
 		},
-	}
+	})
+}
+
+// runOSVEntryCases runs OSV parser cases with a shared source label.
+func runOSVEntryCases(t *testing.T, source string, cases []osvEntryCase) {
+	t.Helper()
 	for i := 0; i < len(cases) && i < maxNodes; i++ {
 		c := cases[i]
 		t.Run(c.name, func(t *testing.T) {

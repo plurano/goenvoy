@@ -12,13 +12,15 @@ trap 'rm -rf "$WORK"' EXIT
 FIXTURE="$WORK/fixture"
 STUB_BIN="$WORK/bin"
 LOG="$WORK/golangci-stub.log"
-mkdir -p "$STUB_BIN" "$FIXTURE/tools" "$FIXTURE/a/b" "$FIXTURE/c"
+mkdir -p "$STUB_BIN" "$FIXTURE/tools" "$FIXTURE/tools/go" "$FIXTURE/a/b" "$FIXTURE/c"
 printf 'module example/a\n\ngo 1.22\n' >"$FIXTURE/a/go.mod"
 printf 'module example/ab\n\ngo 1.22\n' >"$FIXTURE/a/b/go.mod"
 printf 'module example/c\n\ngo 1.22\n' >"$FIXTURE/c/go.mod"
+printf 'module example/toolsgo\n\ngo 1.22\n' >"$FIXTURE/tools/go/go.mod"
 : >"$FIXTURE/a/x.go"
 : >"$FIXTURE/a/b/y.go"
 : >"$FIXTURE/c/q.go"
+: >"$FIXTURE/tools/go/x.go"
 : >"$FIXTURE/.golangci.yml"
 cp "$HERE/module-dirs.sh" "$HERE/golangci-modules.sh" "$FIXTURE/tools/"
 chmod +x "$FIXTURE/tools/module-dirs.sh" "$FIXTURE/tools/golangci-modules.sh"
@@ -70,6 +72,20 @@ grep -q "$FIXTURE/c run --config=$FIXTURE/.golangci.yml ./..." "$LOG" || {
 echo "ok   two modules from go files: log lines verified"
 
 : >"$LOG"
+expect_pass 'tools/go module from go file' invoke_sut tools/go/x.go
+if [ "$(wc -l <"$LOG" | tr -d ' ')" -ne 1 ]; then
+  printf 'FAIL tools/go module from go file: want 1 stub call\n' >&2
+  cat "$LOG" >&2
+  exit 1
+fi
+grep -q "$FIXTURE/tools/go run --config=$FIXTURE/.golangci.yml ./..." "$LOG" || {
+  printf 'FAIL log missing tools/go module invocation\n' >&2
+  cat "$LOG" >&2
+  exit 1
+}
+echo "ok   tools/go module from go file: log line verified"
+
+: >"$LOG"
 expect_output 'README only' 'no Go module selected' invoke_sut README.md
 if [ -s "$LOG" ]; then
   printf 'FAIL README only: stub was called\n' >&2
@@ -81,12 +97,12 @@ echo "ok   README only: stub not called"
 invoke_sut --all >/dev/null
 line_count=$(wc -l <"$LOG")
 line_count=${line_count// /}
-if [ "$line_count" -ne 3 ]; then
-  printf 'FAIL --all: log has %s lines, want 3\n' "$line_count" >&2
+if [ "$line_count" -ne 4 ]; then
+  printf 'FAIL --all: log has %s lines, want 4\n' "$line_count" >&2
   cat "$LOG" >&2
   exit 1
 fi
-echo "ok   --all: three stub calls"
+echo "ok   --all: four stub calls"
 
 touch "$FIXTURE/c/FAIL"
 : >"$LOG"

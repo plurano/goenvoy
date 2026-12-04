@@ -55,10 +55,6 @@ documentation:
   style_exclude:
     - "**/CHANGELOG.md"
 exceptions:
-  - rule: declared-linters
-    tool: golangci-lint
-    reason: 'category D: golangci-lint runs in the pinned reusable workflow plurano/golusoris ci-go.yml (ci.yml job ci, golangci-version v2.13.2); audit does not read remote reusable workflows; manifest caps expiry at 90 days'
-    expires: "2027-01-16"
   - rule: HISS-19
     path: arr/jackett/jackett.go
     reason: 'category D (ledger golusoris-goenvoy-dc-exceptions-20261018): catParams query builder repeated in two separate Go modules; scrub, carriesKey, appendWrapped, redactError and redactURL redaction helpers repeated in modules that send the API key as a query value; folding needs a new inter-module require; manifest caps expiry at 90 days'

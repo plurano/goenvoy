@@ -21,6 +21,7 @@ printf 'module example/toolsgo\n\ngo 1.22\n' >"$FIXTURE/tools/go/go.mod"
 : >"$FIXTURE/a/b/z/w.go"
 : >"$FIXTURE/c/q.go"
 : >"$FIXTURE/.workingdir2/x/f.go"
+: >"$FIXTURE/tools/go/x.go"
 : >"$FIXTURE/README.md"
 
 # run_in_fixture ARGS...: runs tools/module-dirs.sh with ARGS inside the fixture tree.
@@ -31,19 +32,28 @@ run_in_fixture() {
 
 # run_stdin_in_fixture: runs tools/module-dirs.sh inside the fixture tree with stdin.txt as input.
 run_stdin_in_fixture() {
-  (cd "$FIXTURE" && bash "$HERE/module-dirs.sh" <"$WORK/stdin.txt")
+  (cd "$FIXTURE" && bash "$HERE/module-dirs.sh" "$@" <"$WORK/stdin.txt")
 }
 
 want_all=$(printf '%s\n' a a/b c)
 want_all="${want_all%$'\n'}"
 expect_output '--all lists modules' "$want_all" run_in_fixture --all
 
-printf '%s\n' a/x.go a/b/y.go a/b/z/w.go c/q.go c/q.go README.md >"$WORK/stdin.txt"
+printf '%s\n' a/x.go a/b/y.go a/b/z/w.go c/q.go c/q.go tools/go/x.go README.md >"$WORK/stdin.txt"
 expect_output 'stdin path mapping' "$want_all" run_stdin_in_fixture
 
 expect_output 'root-only path' '' run_in_fixture README.md
 
 expect_output 'workingdir excluded' '' run_in_fixture .workingdir2/x/f.go
+
+expect_output 'tools/go excluded without flag' '' run_in_fixture tools/go/x.go
+
+want_all_with_tools_go=$(printf '%s\n' a a/b c tools/go)
+want_all_with_tools_go="${want_all_with_tools_go%$'\n'}"
+expect_output '--include-tools-go lists modules' "$want_all_with_tools_go" run_in_fixture --include-tools-go --all
+expect_output '--include-tools-go maps argument' tools/go run_in_fixture --include-tools-go tools/go/x.go
+printf '%s\n' tools/go/x.go >"$WORK/stdin.txt"
+expect_output '--include-tools-go maps stdin' tools/go run_stdin_in_fixture --include-tools-go
 
 expect_output 'argument form' "$want_all" run_in_fixture a/x.go a/b/y.go a/b/z/w.go c/q.go c/q.go README.md
 
