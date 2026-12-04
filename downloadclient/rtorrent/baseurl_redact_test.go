@@ -1,6 +1,7 @@
 package rtorrent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -21,6 +22,18 @@ func TestBaseURLRedaction(t *testing.T) {
 	if _, err := New(raw); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestRequestURLRedaction checks malformed request URLs do not expose embedded keys.
+func TestRequestURLRedaction(t *testing.T) {
+	t.Parallel()
+	c, err := New("http://127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.endpoint = "http://user:plain-key@h/%zz"
+	_, err = c.newRequest(context.Background(), buildCall("system.listMethods"))
+	assertBaseURLRedacted(t, err)
 }
 
 // assertBaseURLRedacted fails unless err is non-nil, wraps no cause, and never prints the secret.

@@ -1,10 +1,13 @@
 package stashbox
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/golusoris/goenvoy/metadata"
 )
 
 // TestBaseURLRedaction checks malformed base URLs are rejected without exposing the embedded key or parse cause.
@@ -21,6 +24,17 @@ func TestBaseURLRedaction(t *testing.T) {
 	if _, err := New(raw, ""); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestRequestURLRedaction checks malformed request URLs do not expose embedded keys.
+func TestRequestURLRedaction(t *testing.T) {
+	t.Parallel()
+	c, err := New("http://127.0.0.1", "", metadata.WithBaseURL("http://user:plain-key@h/%zz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.Query(context.Background(), "{x}", nil, nil)
+	assertBaseURLRedacted(t, err)
 }
 
 // assertBaseURLRedacted fails unless err is non-nil, wraps no cause, and never prints the secret.
