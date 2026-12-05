@@ -11,7 +11,8 @@ if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
   exit 2
 fi
 body=$1
-template=${2:-"$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.github/pull_request_template.md"}
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+template=${2:-"$root/.github/pull_request_template.md"}
 for file in "$body" "$template"; do
   if [[ ! -f $file || ! -r $file ]]; then
     echo "pr-body: cannot read $file" >&2
@@ -22,6 +23,33 @@ mapfile -t BODY < <(tr -d '\r' < "$body")
 mapfile -t TPL < <(tr -d '\r' < "$template")
 if ((${#BODY[@]} > 20000)); then echo "pr-body: cannot read $body" >&2; exit 2; fi
 if ((${#TPL[@]} > 500)); then echo "pr-body: cannot read $template" >&2; exit 2; fi
+
+# Why: trailing blank lines carry no header text on either side of the comparison.
+drop_trailing_blank() {
+  local -n trimmed=$1
+  while ((${#trimmed[@]})) && [[ -z ${trimmed[-1]//[[:space:]]/} ]]; do unset 'trimmed[-1]'; done
+}
+# Why: release-please writes the configured header verbatim; an exact match proves the body is the generated release body.
+release_header_matches() {
+  local config=$1 line found=0 index
+  local -a header=() head=()
+  [[ -f $config ]] || return 1
+  if ! command -v jq > /dev/null 2>&1; then echo 'pr-body: needs jq' >&2; exit 2; fi
+  mapfile -t -n 501 header < <(jq -r '."pull-request-header" // empty' "$config" 2> /dev/null | tr -d '\r')
+  if ((${#header[@]} > 500)); then echo "pr-body: cannot read $config" >&2; exit 2; fi
+  for line in "${BODY[@]}"; do
+    if [[ $line == '---' ]]; then found=1; break; fi
+    head+=("$line")
+  done
+  ((found)) || return 1
+  drop_trailing_blank header
+  drop_trailing_blank head
+  ((${#header[@]} > 0 && ${#header[@]} == ${#head[@]})) || return 1
+  for index in "${!header[@]}"; do
+    [[ ${header[index]} == "${head[index]}" ]] || return 1
+  done
+}
+if release_header_matches "$root/release-please-config.json"; then exit 0; fi
 
 # Why: return one named section while preserving its lines for checks.
 section() {

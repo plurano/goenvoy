@@ -182,4 +182,76 @@ renovate_notes_body "$WORK/renovate-notes-no-go-work.md" "$renovate_notes_withou
 # shellcheck disable=SC2016
 expect_status 'Renovate notes missing go.work rejected' 1 'checklist item missing: `go.work` updated if new module added' bash "$CHECK" "$WORK/renovate-notes-no-go-work.md"
 
+# Why: build release-please bodies from one header file so each case changes one part of the generated shape.
+release_body() {
+  local output=$1 header=$2 extra=${3:-}
+  {
+    cat "$header"
+    if [[ -n $extra ]]; then printf '%s\n' "$extra"; fi
+    printf '%s\n' \
+      '---' \
+      '' \
+      '<details><summary>arr: 2.7.0</summary>' \
+      '' \
+      '## 2.7.0 (2026-12-05)' \
+      '' \
+      '### Features' \
+      '' \
+      '* **arr:** add a shared manual import candidates query' \
+      '</details>' \
+      '' \
+      '---' \
+      'This PR was generated with Release Please.'
+  } > "$output"
+}
+RELEASE_HEADER="$WORK/release-header.md"
+jq -r '."pull-request-header"' "$REPO_ROOT/release-please-config.json" > "$RELEASE_HEADER"
+# Why: the generated release body carries the configured header verbatim and passes without the template rules.
+release_body "$WORK/release.md" "$RELEASE_HEADER"
+expect_pass 'release-please body accepted' bash "$CHECK" "$WORK/release.md"
+# Why: a pasted header with a wrong change type is no generated body, so the template rules apply.
+sed 's/^Release: version bumps and changelogs only\.$/Bug fix (non-breaking change that fixes an issue)/' "$RELEASE_HEADER" > "$WORK/release-header-wrong-type.md"
+release_body "$WORK/release-wrong-type.md" "$WORK/release-header-wrong-type.md"
+expect_status 'release header with a wrong type rejected' 1 'no module ticked' bash "$CHECK" "$WORK/release-wrong-type.md"
+# Why: one changed word in the header ends the exemption.
+sed 's/Release pull request opened by release-please\./Release pull request opened by hand./' "$RELEASE_HEADER" > "$WORK/release-header-by-hand.md"
+release_body "$WORK/release-by-hand.md" "$WORK/release-header-by-hand.md"
+expect_status 'release header opened by hand rejected' 1 'no module ticked' bash "$CHECK" "$WORK/release-by-hand.md"
+# Why: a line added before the separator ends the exemption.
+release_body "$WORK/release-extra.md" "$RELEASE_HEADER" '- [x] Extra item'
+expect_status 'release header with an extra line rejected' 1 'no module ticked' bash "$CHECK" "$WORK/release-extra.md"
+# Why: without the separator line the header cannot be told apart from the notes.
+grep -vx -- '---' "$WORK/release.md" > "$WORK/release-no-separator.md"
+expect_status 'release body without a separator rejected' 1 'no module ticked' bash "$CHECK" "$WORK/release-no-separator.md"
+# Why: a checkout without release-please-config.json has no header to match, so the template rules apply.
+mkdir -p "$WORK/norelease/tools" "$WORK/norelease/.github"
+cp "$CHECK" "$WORK/norelease/tools/pr-body.sh"
+cp "$TEMPLATE" "$WORK/norelease/.github/pull_request_template.md"
+expect_status 'release body without a config rejected' 1 'no module ticked' bash "$WORK/norelease/tools/pr-body.sh" "$WORK/release.md"
+# Why: the forge may deliver the body with CRLF line endings.
+sed 's/$/\r/' "$WORK/release.md" > "$WORK/release-crlf.md"
+expect_pass 'release-please body with CRLF accepted' bash "$CHECK" "$WORK/release-crlf.md"
+# Why: blank lines between the header and the separator carry no header text.
+{ cat "$RELEASE_HEADER"; printf '\n'; } > "$WORK/release-header-blank.md"
+release_body "$WORK/release-blank.md" "$WORK/release-header-blank.md"
+expect_pass 'release body with a blank line before the separator accepted' bash "$CHECK" "$WORK/release-blank.md"
+# Why: a present config the checker cannot read must fail closed, not fall through to the template rules.
+mkdir -p "$WORK/nojq"
+ln -s "$(command -v tr)" "$WORK/nojq/tr"
+ln -s "$(command -v dirname)" "$WORK/nojq/dirname"
+expect_status 'release config without jq refused' 2 'pr-body: needs jq' env PATH="$WORK/nojq" "$BASH" "$CHECK" "$WORK/release.md"
+# Why: the header read stops at 500 lines, the same cap as the template.
+header_checkout() {
+  local dir=$1 lines=$2
+  mkdir -p "$dir/tools" "$dir/.github"
+  cp "$CHECK" "$dir/tools/pr-body.sh"
+  cp "$TEMPLATE" "$dir/.github/pull_request_template.md"
+  jq -n --arg header "$(seq "$lines")" '{"pull-request-header": $header}' > "$dir/release-please-config.json"
+  { seq "$lines"; printf '%s\n' '---' 'notes'; } > "$dir/body.md"
+}
+header_checkout "$WORK/header500" 500
+expect_pass 'release header at 500 lines accepted' bash "$WORK/header500/tools/pr-body.sh" "$WORK/header500/body.md"
+header_checkout "$WORK/header501" 501
+expect_status 'release header over 500 lines refused' 2 'pr-body: cannot read' bash "$WORK/header501/tools/pr-body.sh" "$WORK/header501/body.md"
+
 echo 'pr-body_test: all cases pass'
