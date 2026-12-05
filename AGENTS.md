@@ -135,7 +135,7 @@ Hooks in `.claude/hooks/`: `guard-bash.sh` blocks hook-skip and unsigned-commit 
 
 ## Questions
 
-- Single session (no orchestrator): decision with options, missing context, or hard-to-reverse step without blocking hook -> client structured question tool, recommended option first; never buried in prose. Orchestrated session -> orchestrator decision channel.
+- Single session: decision with options, missing context, or hard-to-reverse step without blocking hook -> client structured question tool, recommended option first; never buried in prose. Orchestrated session -> orchestrator decision channel.
 - No re-ask of question answered this session. Plan approval -> client plan-mode flow, not question tool.
 
 ## Per-commit doc-sync
@@ -144,6 +144,6 @@ Hooks in `.claude/hooks/`: `guard-bash.sh` blocks hook-skip and unsigned-commit 
 - New module, upstream version bump or upstream API change -> same PR refreshes `docs/upstream/<service>.md` (doc URL, target version, version delta: changelog + OpenAPI entries, breaking changes; `last_verified` only via `/audit-service-docs`) and `<module>/AGENTS.md` (target version, auth, pagination, rate limits, quirks).
 - Client surface change -> `<module>/AGENTS.md` when convention moves. Any client touch -> read both files first; fix disproved assumptions.
 - Endpoint variant, auth flow or pagination style picked among options -> options + reason in `<module>/AGENTS.md`.
-- No hand edit of `CHANGELOG.md`; release-please writes notes from Conventional Commit subject.
+- No hand edit of `CHANGELOG.md`; release-please notes = Conventional Commit subject; upstream bump subject names old -> new version.
 - Bug, audit finding or hypothesis fixed, merged, confirmed or ruled out -> append one line to `.workingdir/STATE.md` same turn (id, status, PR or commit; branch until one exists, PR in later line), never batched to session end, never rewrite file; read it before re-diagnosing. Read-only session -> same line in its return.
 - Hardening pass ships full set: code fixes, agent/tooling drift, CI/local-gate parity, upstream-doc refresh, verification summary.
