@@ -121,7 +121,7 @@ make verify-all
 9. Breaking public API: `Migration:` footer, before/after Go snippets; `apidiff` vs last tag.
 10. User input in URL paths -> `url.PathEscape`.
 11. Comments: exported Go declaration -> doc comment (starts with name, ends with period; revive + godot enforce); other comments one-line `// Why:`. No new Markdown docs unless asked.
-12. Tests: `httptest` only, never live APIs. New method -> table-driven test + runnable godoc example.
+12. Tests: `httptest` only, never live APIs. New method -> table-driven test + runnable godoc example; mock body = upstream doc/OpenAPI example or scrubbed capture, never invented shape.
 
 ## CI gates
 
@@ -141,8 +141,9 @@ Hooks in `.claude/hooks/`: `guard-bash.sh` blocks hook-skip and unsigned-commit 
 ## Per-commit doc-sync
 
 - Module conventions changed -> `<module>/AGENTS.md`.
-- New module, upstream version bump or client surface change -> same PR refreshes `docs/upstream/<service>.md` (doc URL, target version, last-verified date, version delta: changelog + OpenAPI entries, breaking changes) and `<module>/AGENTS.md` (auth, pagination, rate limits, quirks); check both before new method.
+- New module, upstream version bump or upstream API change -> same PR refreshes `docs/upstream/<service>.md` (doc URL, target version, version delta: changelog + OpenAPI entries, breaking changes; `last_verified` only via `/audit-service-docs`) and `<module>/AGENTS.md` (auth, pagination, rate limits, quirks).
+- Client surface change -> `<module>/AGENTS.md` when convention moves. Any client touch -> read both files first; fix disproved assumptions.
 - Endpoint variant, auth flow or pagination style picked among options -> options + reason in `<module>/AGENTS.md`.
 - No hand edit of `CHANGELOG.md`; release-please writes notes from Conventional Commit subject.
-- Bug or audit finding fixed, confirmed or ruled out -> private `.workingdir/STATE.md` line same turn (id, status, PR or commit), never batched to session end; read it before re-diagnosing.
+- Bug, audit finding or hypothesis fixed, merged, confirmed or ruled out -> append one line to `.workingdir/STATE.md` same turn (id, status, PR or commit; branch until one exists, PR in later line), never batched to session end, never rewrite file; read it before re-diagnosing. Read-only session -> same line in its return.
 - Hardening pass ships full set: code fixes, agent/tooling drift, CI/local-gate parity, upstream-doc refresh, verification summary.
