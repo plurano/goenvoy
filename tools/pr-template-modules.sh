@@ -5,14 +5,14 @@ set -euo pipefail
 readonly SECTION='## Module(s) Affected'
 template="${1:-.github/pull_request_template.md}"
 
-# template_boxes FILE: prints the sorted box names inside the module section only, nested names such as a/x included so the comparison reports them.
+# template_boxes FILE: prints the sorted box names inside the module section only, one line per box so duplicates show, nested names such as a/x included so the comparison reports them.
 template_boxes() {
   awk -v section="$SECTION" '
     { sub(/\r$/, "") }
     /^## / { inside = ($0 == section); next }
     inside && match($0, /^- \[ \] `[^`]+\/\.\.\.`/) {
       print substr($0, 8, RLENGTH - 12)
-    }' "$1" | LC_ALL=C sort -u
+    }' "$1" | LC_ALL=C sort
 }
 
 # module_roots: prints the sorted first path component of every module directory from module-dirs.sh.
@@ -27,22 +27,30 @@ module_roots() {
 
 # missing_from LIST NAME: succeeds when the newline-separated LIST lacks NAME.
 missing_from() {
-  ! printf '%s\n' "$1" | grep -qxF -- "$2"
+  # Why: a here-string has no writer process, so grep -q stopping early cannot fail the test through SIGPIPE.
+  ! grep -qxF -- "$2" <<<"$1"
 }
 
 if [ ! -f "$template" ]; then
   echo "pr-template-modules: template $template not found" >&2
   exit 1
 fi
-if ! tr -d '\r' <"$template" | grep -qxF -- "$SECTION"; then
+# Why: awk reads the whole file itself; a tr | grep -q pipe fails under pipefail when grep stops early on a large file.
+if ! awk -v section="$SECTION" '{ sub(/\r$/, "") } $0 == section { found = 1 } END { exit !found }' "$template"; then
   echo "pr-template-modules: template $template has no section '$SECTION'" >&2
   exit 1
 fi
 
-boxes=$(template_boxes "$template")
+all_boxes=$(template_boxes "$template")
+boxes=$(uniq <<<"$all_boxes")
 roots=$(module_roots)
 
 status=0
+while IFS= read -r name; do
+  [ -n "$name" ] || continue
+  echo "pr-template-modules: box $name/... is listed more than once" >&2
+  status=1
+done <<<"$(uniq -d <<<"$all_boxes")"
 while IFS= read -r name; do
   [ -n "$name" ] || continue
   if missing_from "$roots" "$name"; then

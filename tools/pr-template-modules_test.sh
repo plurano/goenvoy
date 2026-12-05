@@ -44,6 +44,14 @@ expect_status 'extra box stash' 1 'box stash/... names no top-level module direc
 write_template "$WORK/nested.md" a b tools a/x
 expect_status 'nested box a/x' 1 'box a/x/... names no top-level module directory' check_fixture "$WORK/nested.md"
 
+write_template "$WORK/dup.md" a b tools tools
+expect_status 'duplicate box tools' 1 'box tools/... is listed more than once' check_fixture "$WORK/dup.md"
+
+write_template "$WORK/large.md" a b tools
+# Why: 2 MB outgrows the 64 KiB pipe buffer, so an early-exit grep behind a pipe would fail this case.
+head -c 2000000 /dev/zero | tr '\0' x | fold -w 100 >>"$WORK/large.md"
+expect_output 'section found in a 2 MB template' '' check_fixture "$WORK/large.md"
+
 write_template "$WORK/nobox.md" a b
 expect_status 'box tools missing' 1 'top-level module directory tools has no box' check_fixture "$WORK/nobox.md"
 
