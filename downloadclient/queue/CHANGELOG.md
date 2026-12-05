@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.9](https://github.com/plurano/goenvoy/compare/downloadclient/queue/v1.1.8...downloadclient/queue/v1.1.9) (2026-12-05)
+
+
+### Bug Fixes
+
+* keep base URLs and parse errors out of client errors ([1e52374](https://github.com/plurano/goenvoy/commit/1e5237465713552b9f081130c943c1c1025216e3))
+
 ## [1.1.8](https://github.com/plurano/goenvoy/compare/downloadclient/queue/v1.1.7...downloadclient/queue/v1.1.8) (2026-11-28)
 
 

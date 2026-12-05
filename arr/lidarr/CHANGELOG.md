@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.6](https://github.com/plurano/goenvoy/compare/arr/lidarr/v1.6.5...arr/lidarr/v1.6.6) (2026-12-05)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/golusoris/goenvoy/arr/v2 to v2.7.0 ([#421](https://github.com/plurano/goenvoy/issues/421)) ([247102e](https://github.com/plurano/goenvoy/commit/247102e1e9143eef206f70109c347a898929dd1a))
+
 ## [1.6.5](https://github.com/golusoris/goenvoy/compare/arr/lidarr/v1.6.4...arr/lidarr/v1.6.5) (2026-11-20)
 
 

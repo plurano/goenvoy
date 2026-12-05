@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.1.3](https://github.com/plurano/goenvoy/compare/downloadclient/qbit/v2.1.2...downloadclient/qbit/v2.1.3) (2026-12-05)
+
+
+### Bug Fixes
+
+* keep base URLs and parse errors out of client errors ([1e52374](https://github.com/plurano/goenvoy/commit/1e5237465713552b9f081130c943c1c1025216e3))
+* keep request URLs out of request-builder errors ([#433](https://github.com/plurano/goenvoy/issues/433)) ([bed3683](https://github.com/plurano/goenvoy/commit/bed36835eb0443536351acaaa4a0f9767aa946a6))
+
 ## [2.1.2](https://github.com/golusoris/goenvoy/compare/downloadclient/qbit/v2.1.1...downloadclient/qbit/v2.1.2) (2026-11-12)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.10](https://github.com/plurano/goenvoy/compare/metadata/book/googlebooks/v2.1.9...metadata/book/googlebooks/v2.1.10) (2026-12-05)
+
+
+### Bug Fixes
+
+* keep request URLs out of request-builder errors ([#433](https://github.com/plurano/goenvoy/issues/433)) ([bed3683](https://github.com/plurano/goenvoy/commit/bed36835eb0443536351acaaa4a0f9767aa946a6))
+
 ## [2.1.9](https://github.com/plurano/goenvoy/compare/metadata/book/googlebooks/v2.1.8...metadata/book/googlebooks/v2.1.9) (2026-11-28)
 
 
