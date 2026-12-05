@@ -25,12 +25,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Check the PR body against the PR template
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
+        # Why: the body comes from the event file; Linux caps one environment string at 128 KiB, below a 65536-character UTF-8 body.
         run: |
           body_file="$RUNNER_TEMP/pr-body.md"
           error_file="$RUNNER_TEMP/pr-body.err"
-          printf '%s\n' "$PR_BODY" > "$body_file"
+          jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > "$body_file"
           if ! bash tools/pr-body.sh "$body_file" 2>"$error_file"; then
             while IFS= read -r line; do
               case "$line" in

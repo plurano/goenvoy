@@ -51,6 +51,35 @@ release_header_matches() {
 }
 if release_header_matches "$root/release-please-config.json"; then exit 0; fi
 
+# Why: fenced code and HTML comments do not render, so their lines cannot fill a template section.
+visible_lines() {
+  local line fence='' marker in_comment=0 guard
+  for line in "${BODY[@]}"; do
+    if [[ -n $fence ]]; then
+      if [[ $line =~ ^\ {0,3}(\`{3,}|~{3,})[[:space:]]*$ ]]; then
+        marker=${BASH_REMATCH[1]}
+        [[ ${marker:0:1} == "${fence:0:1}" && ${#marker} -ge ${#fence} ]] && fence=''
+      fi
+      continue
+    fi
+    if ((in_comment)); then
+      [[ $line == *'-->'* ]] || continue
+      line=${line#*-->}
+      in_comment=0
+    fi
+    for ((guard = ${#line}; guard > 0; guard--)); do
+      [[ $line == *'<!--'*'-->'* ]] || break
+      marker=${line#*<!--}
+      line=${line%%<!--*}${marker#*-->}
+    done
+    if [[ $line == *'<!--'* ]]; then line=${line%%<!--*}; in_comment=1; fi
+    # Why: a backtick fence's info string holds no backtick (CommonMark 0.31.2 section 4.5); "```x``` y" is an inline code span.
+    if [[ $line =~ ^\ {0,3}(\`{3,})[^\`]*$ || $line =~ ^\ {0,3}(~{3,}) ]]; then fence=${BASH_REMATCH[1]}; continue; fi
+    printf '%s\n' "$line"
+  done
+}
+mapfile -t VISIBLE < <(visible_lines)
+
 # Why: return one named section while preserving its lines for checks.
 section() {
   local name=$1 array_name=$2 active=0 index line
@@ -72,45 +101,47 @@ labels() {
 }
 # Why: report failed rules and remember the overall result.
 fail() { printf 'FAIL pr-body: %s\n' "$1" >&2; FOUND=1; }
+# Why: an entry matches a label when it is the label or the label followed by a non-alphanumeric character, so "Bug fixer" is not "Bug fix".
+label_matches() { [[ $1 == "$2" || $1 == "$2"[![:alnum:]]* ]]; }
 
 FOUND=0
 for line in "${TPL[@]}"; do
   [[ $line == '## '* ]] || continue
   found=0
-  for body_line in "${BODY[@]}"; do
+  for body_line in "${VISIBLE[@]}"; do
     if [[ $body_line == "$line" ]]; then found=1; break; fi
   done
   ((found)) || fail "missing heading $line"
 done
-mapfile -t description < <(section Description BODY)
+mapfile -t description < <(section Description VISIBLE)
 has_description=0
 for line in "${description[@]}"; do
   [[ -n ${line//[[:space:]]/} && $line != 'Brief description of the change.' ]] && has_description=1
 done
 ((has_description)) || fail 'Description is empty'
-mapfile -t modules < <(section 'Module(s) Affected' BODY)
+mapfile -t modules < <(section 'Module(s) Affected' VISIBLE)
 has_module=0
 for line in "${modules[@]}"; do [[ $line =~ ^-\ \[[xX]\]\ .+ ]] && has_module=1; done
 ((has_module)) || fail 'no module ticked'
 mapfile -t change_types < <(labels 'Type of Change')
-mapfile -t type_section < <(section 'Type of Change' BODY)
+mapfile -t type_section < <(section 'Type of Change' VISIBLE)
 has_type=0
 for line in "${type_section[@]}"; do
   if [[ $line =~ ^-\ \[[xX]\]\ (.*)$ ]]; then
     text=${BASH_REMATCH[1]}
-    for label in "${change_types[@]}"; do [[ $text == "$label"* ]] && has_type=1; done
+    for label in "${change_types[@]}"; do label_matches "$text" "$label" && has_type=1; done
   fi
 done
 ((has_type)) || fail 'no template change type ticked'
 mapfile -t checklist_labels < <(labels Checklist)
-mapfile -t checklist < <(section Checklist BODY)
+mapfile -t checklist < <(section Checklist VISIBLE)
 for label in "${checklist_labels[@]}"; do
   found=0
   for line in "${checklist[@]}"; do
     if [[ $line == '- [ ] '* ]]; then text=${line:6}
     elif [[ $line == '- [x] '* || $line == '- [X] '* ]]; then text=${line:6}
     else continue; fi
-    if [[ $text == "$label"* ]]; then found=1; break; fi
+    if label_matches "$text" "$label"; then found=1; break; fi
   done
   ((found)) || fail "checklist item missing: $label"
 done

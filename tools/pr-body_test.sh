@@ -254,4 +254,60 @@ expect_pass 'release header at 500 lines accepted' bash "$WORK/header500/tools/p
 header_checkout "$WORK/header501" 501
 expect_status 'release header over 500 lines refused' 2 'pr-body: cannot read' bash "$WORK/header501/tools/pr-body.sh" "$WORK/header501/body.md"
 
+# Why: fenced code does not render, so headings inside a fence cannot fill a section.
+{ sed '/^## Checklist$/,$d' "$BODY"; printf '```text\n'; sed -n '/^## Checklist$/,$p' "$BODY"; printf '```\n'; } > "$WORK/fenced-checklist.md"
+expect_status 'checklist inside a backtick fence rejected' 1 'missing heading ## Checklist' bash "$CHECK" "$WORK/fenced-checklist.md"
+{ sed '/^## Checklist$/,$d' "$BODY"; printf '~~~~\n'; sed -n '/^## Checklist$/,$p' "$BODY"; printf '~~~~\n'; } > "$WORK/tilde-checklist.md"
+expect_status 'checklist inside a tilde fence rejected' 1 'missing heading ## Checklist' bash "$CHECK" "$WORK/tilde-checklist.md"
+# Why: a fence left open hides every later line, so the check fails closed.
+sed 's/^Adds a client method\.$/Adds a client method.\n```go/' "$BODY" > "$WORK/open-fence.md"
+expect_status 'unclosed fence rejected' 1 'missing heading ## Module(s) Affected' bash "$CHECK" "$WORK/open-fence.md"
+# Why: a shorter or different closing marker does not end the fence, so the rest stays hidden.
+# shellcheck disable=SC2016
+sed 's/^Adds a client method\.$/Adds a client method.\n````\n```/' "$BODY" > "$WORK/short-close.md"
+expect_status 'shorter closing fence rejected' 1 'missing heading ## Module(s) Affected' bash "$CHECK" "$WORK/short-close.md"
+# shellcheck disable=SC2016
+sed 's/^Adds a client method\.$/Adds a client method.\n```\n~~~/' "$BODY" > "$WORK/other-close.md"
+expect_status 'closing fence of the other character rejected' 1 'missing heading ## Module(s) Affected' bash "$CHECK" "$WORK/other-close.md"
+# Why: a fenced example inside the description still leaves the visible sections in force.
+# shellcheck disable=SC2016
+sed 's/^Adds a client method\.$/Adds a client method.\n```text\n## Checklist\n```/' "$BODY" > "$WORK/fenced-example.md"
+expect_pass 'fenced example in the description accepted' bash "$CHECK" "$WORK/fenced-example.md"
+# Why: three backticks with a backtick later on the line open an inline code span, not a fence.
+# shellcheck disable=SC2016
+sed 's/^Adds a client method\.$/```make lint-all``` adds a client method./' "$BODY" > "$WORK/inline-code.md"
+expect_pass 'inline code span with three backticks accepted' bash "$CHECK" "$WORK/inline-code.md"
+# Why: HTML comments do not render, so comment text cannot fill the description or tick a box.
+sed 's/^Adds a client method\.$/<!-- Adds a client method. -->/' "$BODY" > "$WORK/comment-description.md"
+expect_status 'description inside a comment rejected' 1 'Description is empty' bash "$CHECK" "$WORK/comment-description.md"
+# shellcheck disable=SC2016
+sed 's/^- \[x\] `arr\/\.\.\.`$/<!--\n- [x] `arr\/...`\n-->/' "$BODY" > "$WORK/comment-module.md"
+expect_status 'module ticked inside a multi-line comment rejected' 1 'no module ticked' bash "$CHECK" "$WORK/comment-module.md"
+sed 's/^Adds a client method\.$/Adds <!-- a hidden note --> a client method. <!-- second -->/' "$BODY" > "$WORK/inline-comment.md"
+expect_pass 'visible text around inline comments accepted' bash "$CHECK" "$WORK/inline-comment.md"
+# Why: a comment left open hides every later line, so the check fails closed.
+sed 's/^Adds a client method\.$/Adds a client method. <!-- open/' "$BODY" > "$WORK/open-comment.md"
+expect_status 'unclosed comment rejected' 1 'missing heading ## Module(s) Affected' bash "$CHECK" "$WORK/open-comment.md"
+
+# Why: a ticked entry must be a whole template label, optionally followed by punctuation or a note.
+sed 's/- \[x\] Bug fix$/- [x] Bug fixer/' "$BODY" > "$WORK/bug-fixer.md"
+expect_status 'change type with a longer word rejected' 1 'no template change type ticked' bash "$CHECK" "$WORK/bug-fixer.md"
+# shellcheck disable=SC2016
+sed 's/^- \[x\] Lint passes (`make lint-all`)$/- [x] Lint passes (`make lint-all`)ed/' "$BODY" > "$WORK/lint-suffix.md"
+# shellcheck disable=SC2016
+expect_status 'checklist item with trailing letters rejected' 1 'checklist item missing: Lint passes (`make lint-all`)' bash "$CHECK" "$WORK/lint-suffix.md"
+sed 's/- \[x\] Bug fix$/- [x] Bug fix: closes a race in the queue client/' "$BODY" > "$WORK/bug-fix-note.md"
+expect_pass 'change type with a note after punctuation accepted' bash "$CHECK" "$WORK/bug-fix-note.md"
+
+# Why: the workflow must read the body from the event file; an environment string over 128 KiB stops the step before the checker runs.
+workflow="$REPO_ROOT/.github/workflows/pr-body.yml"
+if grep -q 'github\.event\.pull_request\.body' "$workflow"; then
+  # shellcheck disable=SC2016
+  echo 'FAIL workflow expands the PR body expression; read it from $GITHUB_EVENT_PATH' >&2
+  exit 1
+fi
+# shellcheck disable=SC2016
+grep -q '"\$GITHUB_EVENT_PATH"' "$workflow" || { echo 'FAIL workflow does not read $GITHUB_EVENT_PATH' >&2; exit 1; }
+echo 'ok   workflow reads the body from the event file'
+
 echo 'pr-body_test: all cases pass'
