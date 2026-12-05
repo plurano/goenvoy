@@ -11,7 +11,7 @@ Brief description of the change.
 - [ ] `downloadclient/...`
 - [ ] `mediaserver/...`
 - [ ] `anime/...`
-- [ ] `stash/...`
+- [ ] `tools/...`
 - [ ] Repository-wide (tools, CI, docs)
 
 ## Type of Change
