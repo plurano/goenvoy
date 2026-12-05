@@ -28,7 +28,7 @@ The user says "add a client for <service>" and you need to create an entire new 
    - `<service>.go` — `New(baseURL, apiKey string, opts ...Option) (*Client, error)` + `Option` type + `WithHTTPClient` + `WithTimeout` + `WithHeader` + helper `do(ctx, method, path, body, out) error`.
    - `<service>_test.go` — table-driven `TestNew` + one HTTP method test using `httptest.NewServer`.
    - `example_test.go` — `func ExampleNew()` that shows the idiomatic construction.
-   - `AGENTS.md` — auth model, pagination style, error shape, pinned upstream URL, last-verified date.
+   - `AGENTS.md` — target upstream API version, auth model, pagination style, error shape, pinned upstream URL, last-verified date.
 3. Append the new module to `go.work` (`use ./<category>/<service>`).
 4. Add `docs/upstream/<category>-<service>.md` with URL + version + today's date + a one-paragraph "what this API does".
 5. Do not edit CHANGELOG.md; release-please creates the module CHANGELOG on the first release. Add the package to both `release-please-config.json` and `.release-please-manifest.json`.

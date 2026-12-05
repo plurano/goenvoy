@@ -138,7 +138,7 @@ Hooks in `.claude/hooks/`: `guard-bash.sh` blocks hook-skip and unsigned-commit 
 ## Per-commit doc-sync
 
 - Module conventions changed -> `<module>/AGENTS.md`.
-- New module, upstream version bump or upstream API change -> same PR refreshes `docs/upstream/<service>.md` (doc URL, target version, version delta: changelog + OpenAPI entries, breaking changes; `last_verified` only via `/audit-service-docs`) and `<module>/AGENTS.md` (auth, pagination, rate limits, quirks).
+- New module, upstream version bump or upstream API change -> same PR refreshes `docs/upstream/<service>.md` (doc URL, target version, version delta: changelog + OpenAPI entries, breaking changes; `last_verified` only via `/audit-service-docs`) and `<module>/AGENTS.md` (target version, auth, pagination, rate limits, quirks).
 - Client surface change -> `<module>/AGENTS.md` when convention moves. Any client touch -> read both files first; fix disproved assumptions.
 - Endpoint variant, auth flow or pagination style picked among options -> options + reason in `<module>/AGENTS.md`.
 - No hand edit of `CHANGELOG.md`; release-please writes notes from Conventional Commit subject.
