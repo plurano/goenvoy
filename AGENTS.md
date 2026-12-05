@@ -121,11 +121,11 @@ make verify-all
 9. Breaking public API: `Migration:` footer, before/after Go snippets; `apidiff` vs last tag.
 10. User input in URL paths -> `url.PathEscape`.
 11. Comments: exported Go declaration -> doc comment (starts with name, ends with period; revive + godot enforce); other comments one-line `// Why:`. No new Markdown docs unless asked.
-12. Tests: `httptest` only, never live APIs. New method -> table-driven test + runnable godoc example; mock body = upstream doc/OpenAPI example or scrubbed capture, never invented shape; fault-injection bodies exempt.
+12. Tests: `httptest` only, never live APIs. New method -> table-driven test + runnable godoc example; upstream bump -> re-record changed endpoints' bodies; mock body = upstream doc/OpenAPI example or scrubbed capture, never invented shape; fault-injection bodies exempt.
 
 ## CI gates
 
-Per module: `golangci-lint run` (`.golangci.yml`), `gosec` (SARIF), `govulncheck`, `go test -race -count=1 -cover`, `apidiff`, `go vet`, `go build`. Repo-wide: Conventional Commits PR title, CodeQL (`security-extended,security-and-quality`), OSSF Scorecard.
+Per module: `golangci-lint run` (`.golangci.yml`), `gosec` (SARIF), `govulncheck`, `go test -race -count=1 -cover`, `apidiff`, `go vet`, `go build`. Repo-wide: Conventional Commits PR title, Semgrep, Trivy, gitleaks, OSSF Scorecard.
 
 ## Skills, hooks
 
