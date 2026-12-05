@@ -55,10 +55,6 @@ documentation:
   style_exclude:
     - "**/CHANGELOG.md"
 exceptions:
-  - rule: declared-linters
-    tool: golangci-lint
-    reason: 'category D: golangci-lint runs in the pinned reusable workflow plurano/golusoris ci-go.yml (ci.yml job ci, golangci-version v2.13.2); audit does not read remote reusable workflows; manifest caps expiry at 90 days'
-    expires: "2027-01-16"
   - rule: HISS-19
     path: arr/jackett/jackett.go
     reason: 'category D (ledger golusoris-goenvoy-dc-exceptions-20261018): catParams query builder repeated in two separate Go modules; scrub, carriesKey, appendWrapped, redactError and redactURL redaction helpers repeated in modules that send the API key as a query value; folding needs a new inter-module require; manifest caps expiry at 90 days'
@@ -84,17 +80,9 @@ exceptions:
     reason: 'category D (ledger goenvoy-dedupe-hiss19-unexcepted-20261108-order): scrub, carriesKey, appendWrapped, redactError and redactURL repeat the arr/jackett redaction helpers for the apikey query value (issue 299) in a separate Go module; folding needs a new inter-module require; manifest caps expiry at 90 days'
     expires: "2027-02-15"
   - rule: HISS-19
-    path: arr/sonarr/manualimport.go
-    reason: 'category D (ledger goenvoy-dedupe-hiss19-unexcepted-20261108-order): GetManualImportCandidates repeated in the sonarr and whisparr modules; folding needs a new arr helper released before both modules can require it; manifest caps expiry at 90 days'
-    expires: "2027-02-06"
-  - rule: HISS-19
     path: arr/mylar/redact.go
     reason: 'category D (ledger goenvoy-dedupe-hiss19-unexcepted-20261108-order): scrub, carriesKey, appendWrapped, redactError and redactURL repeat the arr/jackett redaction helpers for the apikey query value (issue 299) in a separate Go module; folding needs a new inter-module require; manifest caps expiry at 90 days'
     expires: "2027-02-15"
-  - rule: HISS-19
-    path: arr/whisparr/manualimport.go
-    reason: 'category D (ledger goenvoy-dedupe-hiss19-unexcepted-20261108-order): GetManualImportCandidates repeated in the sonarr and whisparr modules; folding needs a new arr helper released before both modules can require it; manifest caps expiry at 90 days'
-    expires: "2027-02-06"
   - rule: HISS-19
     path: downloadclient/sabnzbd/redact.go
     reason: 'category D (ledger goenvoy-dedupe-hiss19-unexcepted-20261108-order): scrub, carriesKey, appendWrapped, redactError and redactURL repeat the arr/jackett redaction helpers for the apikey query value (issue 299) in a separate Go module; folding needs a new inter-module require; manifest caps expiry at 90 days'

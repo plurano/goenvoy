@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -52,10 +53,11 @@ func New(baseURL, apiKey string, opts ...Option) (*Client, error) {
 
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("kavita: invalid base URL %q: %w", baseURL, err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("kavita: invalid base URL")
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("kavita: invalid base URL %q: must be http(s) with a host", baseURL)
+		return nil, errors.New("kavita: invalid base URL: must be http(s) with a host")
 	}
 
 	c := &Client{
@@ -79,6 +81,11 @@ func (c *Client) Authenticate(ctx context.Context) error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/Plugin/authenticate", bytes.NewReader(body))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("kavita: build auth request: invalid request URL")
+		}
 		return fmt.Errorf("kavita: build auth request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -195,6 +202,11 @@ func (c *Client) send(ctx context.Context, method, path string, body any) (*http
 
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reqBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("kavita: build request: invalid request URL")
+		}
 		return nil, fmt.Errorf("kavita: build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.getToken())

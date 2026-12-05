@@ -73,9 +73,7 @@ EOF
     mod="${MODS[$i]}"
     sep=","
     [ "$i" -eq "$last" ] && sep=""
-    # Why: avoid pipe to head under pipefail; take first line via parameter expansion.
-    latest=$(git tag --list "${mod}/v[0-9]*" --sort=-v:refname)
-    latest=${latest%%$'\n'*}
+    latest=$(bash tools/module-tag.sh latest "$mod")
     if [ -n "$latest" ]; then
       ver="${latest##*/v}"
     else

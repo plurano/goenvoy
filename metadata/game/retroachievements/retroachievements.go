@@ -49,6 +49,11 @@ func (c *Client) get(ctx context.Context, endpoint string, params url.Values, v 
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("retroachievements: create request: invalid request URL")
+		}
 		return fmt.Errorf("retroachievements: create request: %w", err)
 	}
 

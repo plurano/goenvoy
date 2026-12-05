@@ -15,11 +15,11 @@ if [ "${1:-}" = "--all" ]; then
     echo "golangci-modules: unexpected arguments after --all" >&2
     exit 2
   fi
-  listed="$(bash "$MODULE_DIRS" --all)"
+  listed="$(bash "$MODULE_DIRS" --include-tools-go --all)"
 elif [ "$#" -gt 0 ]; then
-  listed="$(bash "$MODULE_DIRS" "$@")"
+  listed="$(bash "$MODULE_DIRS" --include-tools-go "$@")"
 else
-  listed="$(bash "$MODULE_DIRS")"
+  listed="$(bash "$MODULE_DIRS" --include-tools-go)"
 fi
 modules=()
 if [ -n "$listed" ]; then

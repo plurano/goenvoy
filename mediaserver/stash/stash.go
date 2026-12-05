@@ -171,10 +171,11 @@ func New(endpoint, apiKey string, opts ...Option) (*Client, error) {
 
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return nil, fmt.Errorf("stash: invalid endpoint %q: %w", endpoint, err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("stash: invalid endpoint")
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("stash: invalid endpoint %q: must be http(s) with a host", endpoint)
+		return nil, errors.New("stash: invalid endpoint: must be http(s) with a host")
 	}
 
 	c := &Client{
@@ -255,6 +256,11 @@ func (c *Client) Query(ctx context.Context, query string, variables map[string]a
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("stash: create request: invalid request URL")
+		}
 		return fmt.Errorf("stash: create request: %w", err)
 	}
 

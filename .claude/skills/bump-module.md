@@ -18,7 +18,7 @@ The user says "bump <module> <level>" — e.g. "bump arr/sonarr minor". release-
 
 ## Steps
 
-1. Find the latest tag for this module: `git tag --list "<module>/v*" --sort=-v:refname | head -1`.
+1. Find the latest tag for this module: `bash tools/module-tag.sh latest <module>` (prints nothing when the module has no tag).
 2. Compute the next version from `$2`:
    - `major` — `vN.0.0` (next major; reset minor+patch; only if an ADR justifies it and there's a `BREAKING CHANGE:` footer in the pending commits).
    - `minor` — `vN.M+1.0` (new feature, backwards compatible).

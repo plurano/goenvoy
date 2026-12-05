@@ -72,9 +72,9 @@ func (c *Client) Login(ctx context.Context) error {
 		return fmt.Errorf("tvdb: marshal login body: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL()+"/login", bytes.NewReader(payload))
+	req, err := newRequestWithContext(ctx, http.MethodPost, c.BaseURL()+"/login", bytes.NewReader(payload))
 	if err != nil {
-		return fmt.Errorf("tvdb: create login request: %w", err)
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -112,6 +112,20 @@ func (c *Client) Login(ctx context.Context) error {
 	c.token = result.Data.Token
 	c.mu.Unlock()
 	return nil
+}
+
+// newRequestWithContext creates a TVDB request while redacting malformed URL errors.
+func newRequestWithContext(ctx context.Context, method, rawURL string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("tvdb: create login request: invalid request URL")
+		}
+		return nil, fmt.Errorf("tvdb: create login request: %w", err)
+	}
+	return req, nil
 }
 
 // currentToken returns the cached bearer token.

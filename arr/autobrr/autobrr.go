@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -42,10 +43,11 @@ func New(baseURL, apiKey string, opts ...Option) (*Client, error) {
 
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("autobrr: invalid base URL %q: %w", baseURL, err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("autobrr: invalid base URL")
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("autobrr: invalid base URL %q: must be http(s) with a host", baseURL)
+		return nil, errors.New("autobrr: invalid base URL: must be http(s) with a host")
 	}
 
 	c := &Client{
@@ -72,10 +74,11 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("autobrr: HTTP %d", e.StatusCode)
 }
 
+// do builds, sends, and reads one API request.
 func (c *Client) do(ctx context.Context, method, path string, reqBody any) ([]byte, error) {
 	u, err := url.Parse(c.rawBaseURL + "/api" + path)
 	if err != nil {
-		return nil, fmt.Errorf("autobrr: parse URL: %w", err)
+		return nil, errors.New("autobrr: parse URL: invalid request URL")
 	}
 
 	var body io.Reader
@@ -89,9 +92,9 @@ func (c *Client) do(ctx context.Context, method, path string, reqBody any) ([]by
 		body = http.NoBody
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
+	req, err := newRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
-		return nil, fmt.Errorf("autobrr: create request: %w", err)
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-Api-Token", c.apiKey)
@@ -115,6 +118,20 @@ func (c *Client) do(ctx context.Context, method, path string, reqBody any) ([]by
 	}
 
 	return data, nil
+}
+
+// newRequestWithContext creates an Autobrr request while redacting malformed URL errors.
+func newRequestWithContext(ctx context.Context, method, rawURL string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("autobrr: create request: invalid request URL")
+		}
+		return nil, fmt.Errorf("autobrr: create request: %w", err)
+	}
+	return req, nil
 }
 
 func (c *Client) get(ctx context.Context, path string) ([]byte, error) {

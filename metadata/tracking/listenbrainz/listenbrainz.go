@@ -60,6 +60,11 @@ func (c *Client) get(ctx context.Context, path string, v any) error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("listenbrainz: create request: invalid request URL")
+		}
 		return fmt.Errorf("listenbrainz: create request: %w", err)
 	}
 
@@ -76,6 +81,11 @@ func (c *Client) post(ctx context.Context, path string, body, v any) error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(data))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("listenbrainz: create request: invalid request URL")
+		}
 		return fmt.Errorf("listenbrainz: create request: %w", err)
 	}
 

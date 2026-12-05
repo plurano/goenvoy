@@ -68,10 +68,11 @@ func New(baseURL, token string, opts ...Option) (*Client, error) {
 
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("audiobookshelf: invalid base URL %q: %w", baseURL, err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("audiobookshelf: invalid base URL")
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("audiobookshelf: invalid base URL %q: must be http(s) with a host", baseURL)
+		return nil, errors.New("audiobookshelf: invalid base URL: must be http(s) with a host")
 	}
 
 	c := &Client{
@@ -110,6 +111,7 @@ func marshalBody(reqBody any) (io.Reader, error) {
 	return bytes.NewReader(data), nil
 }
 
+// newRequest builds an HTTP request with query parameters, an optional JSON body, and client headers.
 func (c *Client) newRequest(
 	ctx context.Context,
 	method, fullPath string,
@@ -118,7 +120,7 @@ func (c *Client) newRequest(
 ) (*http.Request, error) {
 	u, err := url.Parse(c.rawBaseURL + fullPath)
 	if err != nil {
-		return nil, fmt.Errorf("audiobookshelf: parse URL: %w", err)
+		return nil, errors.New("audiobookshelf: parse URL: invalid request URL")
 	}
 	if len(params) > 0 {
 		u.RawQuery = params.Encode()
@@ -131,6 +133,11 @@ func (c *Client) newRequest(
 
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), bodyReader)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("audiobookshelf: create request: invalid request URL")
+		}
 		return nil, fmt.Errorf("audiobookshelf: create request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")

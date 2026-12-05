@@ -133,10 +133,12 @@ func decodeResponse(statusCode int, body []byte, dst any) error {
 	return nil
 }
 
+// get sends a GET request, decodes its response, and returns pagination headers.
 func (c *Client) get(ctx context.Context, path string, params url.Values, dst any) (*PaginationHeaders, error) {
 	u, err := url.Parse(c.BaseURL() + path)
 	if err != nil {
-		return nil, fmt.Errorf("trakt: parse URL: %w", err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("trakt: parse URL: invalid request URL")
 	}
 	if params != nil {
 		u.RawQuery = params.Encode()
@@ -144,6 +146,11 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, dst an
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("trakt: create request: invalid request URL")
+		}
 		return nil, fmt.Errorf("trakt: create request: %w", err)
 	}
 
@@ -1809,6 +1816,11 @@ func (c *Client) post(ctx context.Context, path string, body, dst any) error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL()+path, bytes.NewReader(payload))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("trakt: create request: invalid request URL")
+		}
 		return fmt.Errorf("trakt: create request: %w", err)
 	}
 
@@ -1840,6 +1852,11 @@ func (c *Client) post(ctx context.Context, path string, body, dst any) error {
 func (c *Client) del(ctx context.Context, path string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.BaseURL()+path, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("trakt: create request: invalid request URL")
+		}
 		return fmt.Errorf("trakt: create request: %w", err)
 	}
 
@@ -1882,6 +1899,11 @@ func (c *Client) put(ctx context.Context, path string, body any) error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.BaseURL()+path, bytes.NewReader(payload))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("trakt: create request: invalid request URL")
+		}
 		return fmt.Errorf("trakt: create request: %w", err)
 	}
 

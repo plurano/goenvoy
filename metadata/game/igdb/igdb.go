@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -50,6 +51,11 @@ func (c *Client) query(ctx context.Context, endpoint, body string, v any) (err e
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(body))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("igdb: create request: invalid request URL")
+		}
 		return fmt.Errorf("igdb: create request: %w", err)
 	}
 

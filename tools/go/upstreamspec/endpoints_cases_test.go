@@ -2,15 +2,63 @@ package main
 
 import "strings"
 
+// positiveCases joins every positive case table.
 func positiveCases(specSha string) []endpointCase {
-	return append(append(positiveBasicCases(specSha), positivePlantedCases(specSha)...), positiveWrapperCases(specSha)...)
+	return append(append(append(positiveBasicCases(specSha), positivePlantedCases(specSha)...), positiveWrapperCases(specSha)...), positiveArgumentCases(specSha)...)
 }
 
+// positiveArgumentCases lists calls whose path argument position the scanner must pick correctly.
+func positiveArgumentCases(specSha string) []endpointCase {
+	return []endpointCase{
+		{
+			name:        "(7d) shared arr helper GetList with a non-literal path through a client variable counts",
+			code:        "func (c *Client) L(ctx context.Context) error { cl := c.base; path := \"/items\"; _, err := arr.GetList[Item](ctx, cl, path); return err }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 1,
+			wantInSpec:  1,
+		},
+		{
+			name:        "(7e) Post body string starting with a slash does not replace the path",
+			code:        "func (c *Client) P(ctx context.Context) error { return c.Post(ctx, \"/b\", \"/payload\") }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 1,
+			wantInSpec:  1,
+		},
+		{
+			name:        "(7f) helper name on a receiver that passes the base client and a path variable counts",
+			code:        "func (c *Client) G(ctx context.Context) error { path := \"/items\"; _, err := c.GetList(ctx, c.base, path); return err }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 1,
+			wantInSpec:  1,
+		},
+	}
+}
+
+// positiveWrapperCases lists wrapper methods and shared arr helpers the scanner must classify correctly.
 func positiveWrapperCases(specSha string) []endpointCase {
 	return []endpointCase{
 		{
 			name:        "(6) wrapper method with Get prefix is not treated as request",
 			code:        "func (c *Client) GetStrikes(ctx context.Context, page int) error { return nil }\nfunc (c *Client) W(ctx context.Context, page int) error { return c.GetStrikes(ctx, page) }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 0,
+			wantInSpec:  0,
+		},
+		{
+			name:        "(6b) service method GetManualImportCandidates is not treated as request",
+			code:        "func (c *Client) W(ctx context.Context, opts ManualImportOptions) error { _, err := c.GetManualImportCandidates(ctx, opts); return err }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 0,
+			wantInSpec:  0,
+		},
+		{
+			name:        "(6c) service method SendManualImport is not treated as request",
+			code:        "func (c *Client) W(ctx context.Context, files []ManualImportFile) error { _, err := c.SendManualImport(ctx, ImportModeAuto, files); return err }\n",
 			module:      "testmod",
 			sha:         specSha,
 			wantCodeOps: 0,
@@ -23,6 +71,22 @@ func positiveWrapperCases(specSha string) []endpointCase {
 			sha:         specSha,
 			wantCodeOps: 0,
 			wantInSpec:  0,
+		},
+		{
+			name:        "(7b) shared arr helper GetManualImportCandidates counts as GET on its path argument",
+			code:        "func (c *Client) List(ctx context.Context, q arr.ManualImportQuery) error { _, err := arr.GetManualImportCandidates[Candidate](ctx, c.base, \"/items\", q); return err }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 1,
+			wantInSpec:  1,
+		},
+		{
+			name:        "(7c) shared arr helper GetList with a literal path counts without a base receiver",
+			code:        "func (c *Client) L(ctx context.Context, cl *arr.BaseClient) error { _, err := arr.GetList[Item](ctx, cl, \"/items\"); return err }\n",
+			module:      "testmod",
+			sha:         specSha,
+			wantCodeOps: 1,
+			wantInSpec:  1,
 		},
 	}
 }
@@ -262,6 +326,7 @@ func negativeCases(specSha string) []endpointCase {
 	return append(append(negativeBasicCases(specSha), negativeParamCases(specSha)...), negativeAllowCases(specSha)...)
 }
 
+// negativeParamCases lists calls whose path the scanner must fail to resolve or reject.
 func negativeParamCases(specSha string) []endpointCase {
 	return []endpointCase{
 		{
@@ -274,6 +339,20 @@ func negativeParamCases(specSha string) []endpointCase {
 		{
 			name:     "(2d) param conditional reassign fails unresolved",
 			code:     "func (c *Client) B(ctx context.Context, p string) error { if p == \"\" { p = \"/default\" }; return c.Get(ctx, p) }\n",
+			module:   "testmod",
+			sha:      specSha,
+			wantPart: "path unresolved",
+		},
+		{
+			name:     "(2e) shared arr helper with an unresolvable path fails unresolved",
+			code:     "func (c *Client) U(ctx context.Context, cl *arr.BaseClient, p string) error { _, err := arr.GetList[Item](ctx, cl, p); return err }\n",
+			module:   "testmod",
+			sha:      specSha,
+			wantPart: "path unresolved",
+		},
+		{
+			name:     "(2f) helper name through another package with a literal path fails unresolved",
+			code:     "func (c *Client) A(ctx context.Context, cl *other.BaseClient) error { _, err := other.GetList[Item](ctx, cl, \"/items\"); return err }\n",
 			module:   "testmod",
 			sha:      specSha,
 			wantPart: "path unresolved",

@@ -82,6 +82,8 @@ jobs:
         with:
           persist-credentials: false
       # Why: the release scripts run only in release-please.yml and release.yml on ubuntu runners, so their planted cases run on ubuntu only (HISS-21 stated skip for macOS and Windows).
+      - name: Module tag lookup refuses its planted cases
+        run: bash tools/module-tag_test.sh
       - name: Release manifest check refuses its planted cases
         run: bash tools/release-manifest_test.sh
       - name: Release manifest versions match the module paths
@@ -104,6 +106,9 @@ jobs:
         run: bash tools/pr-body_test.sh
       - name: Test fixtures stay apart from the calling repository
         run: bash tools/testlib_test.sh
+      # Why: the workflows job runs on Ubuntu (HISS-21 stated skip for macOS and Windows); runners install no praetorctl, so the real-engine case skips with a stated reason.
+      - name: Pre-commit docstring range routes its planted cases through the stub engine
+        run: bash tools/docstrings-range_test.sh
       - name: Module discovery maps paths to go.mod directories
         run: bash tools/module-dirs_test.sh
       - name: Per-module golangci-lint dispatch matches changed modules
@@ -161,6 +166,8 @@ jobs:
 
   # The complexity limits hold for every Go file; the dated per-file test
   # exceptions in .golangci.yml expire, and this job fails once one has (#141).
+  # tools/go is linted here because the discover matrix holds only released modules.
+  # Linux only: no tools/go file has a GOOS or GOARCH build constraint or an OS file suffix, so one Linux run lints every file, as the module Lint jobs do.
   lint-exceptions:
     name: Dated lint exceptions
     runs-on: ubuntu-26.04
@@ -170,6 +177,12 @@ jobs:
       - uses: ./.github/actions/setup-tools-go
       - name: Check the exceptions and list the ones expiring within 14 days
         run: make lint-exceptions
+      - name: Lint tools/go
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: &golangci-lint-version v2.15.0
+          working-directory: tools/go
+          args: --config=../../.golangci.yml
 
   # gitleaks scans every commit, not only the tip; GitHub push protection is the
   # other barrier (#77). Pinned by version and sha256 in tools/tool-versions.env.
@@ -292,7 +305,7 @@ jobs:
       runs-on: ubuntu-26.04
       working-directory: ${{ matrix.module }}
       go-version-file: ${{ matrix.module }}/go.mod
-      golangci-version: v2.13.2
+      golangci-version: *golangci-lint-version
       test-timeout: 5m
       needs-docker: false
       coverage-threshold: ${{ matrix.threshold }}
@@ -326,10 +339,7 @@ jobs:
           set -euo pipefail
           MOD_PATH=${MODULE_DIR#./}
           TAG_PREFIX="${MOD_PATH}/v"
-          # The newest tag is the first line; no pipe into head, whose early exit
-          # would fail the pipeline under pipefail.
-          PREV_TAG=$(git tag --list --sort=-v:refname "${TAG_PREFIX}*")
-          PREV_TAG=${PREV_TAG%%$'\n'*}
+          PREV_TAG=$(bash tools/module-tag.sh latest "$MOD_PATH")
           if [ -z "$PREV_TAG" ]; then
             echo "No previous ${TAG_PREFIX}* tag — skipping (first release)."
             exit 0
