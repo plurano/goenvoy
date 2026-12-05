@@ -1,0 +1,42 @@
+name: PR body
+
+on:
+  pull_request:
+    # Why: praetor-main-protection ruleset targets main and lts-* branches.
+    branches: [main, 'lts-*']
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-body:
+    name: PR body (template)
+    # Why: unconditional, so the check reports on every pull request, drafts and bots included, and a ruleset can require it.
+    # Why: Ubuntu only; the checker reads text and has no OS-specific path (HISS-21 stated skip for macOS and Windows).
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check the PR body against the PR template
+        # Why: the body comes from the event file; Linux caps one environment string at 128 KiB, below a 65536-character UTF-8 body.
+        run: |
+          body_file="$RUNNER_TEMP/pr-body.md"
+          error_file="$RUNNER_TEMP/pr-body.err"
+          jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > "$body_file"
+          if ! bash tools/pr-body.sh "$body_file" 2>"$error_file"; then
+            while IFS= read -r line; do
+              case "$line" in
+                'FAIL pr-body: '*) printf '::error::%s\n' "${line#FAIL pr-body: }" ;;
+                *) printf '::error::%s\n' "$line" ;;
+              esac
+            done < "$error_file"
+            exit 1
+          fi
+          echo "OK: PR body follows .github/pull_request_template.md"
