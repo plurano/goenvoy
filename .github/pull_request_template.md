@@ -12,6 +12,7 @@ Brief description of the change.
 - [ ] `mediaserver/...`
 - [ ] `anime/...`
 - [ ] `stash/...`
+- [ ] Repository-wide (tools, CI, docs)
 
 ## Type of Change
 
@@ -20,6 +21,8 @@ Brief description of the change.
 - [ ] New service module
 - [ ] Documentation
 - [ ] Refactor
+- [ ] Dependency update
+- [ ] Release (version bumps and changelogs)
 
 ## Checklist
 

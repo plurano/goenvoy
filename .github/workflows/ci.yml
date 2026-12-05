@@ -102,6 +102,8 @@ jobs:
         run: bash tools/workflow-ready_test.sh
       - name: Release-please config matches its generator and the PR template
         run: bash tools/release-config_test.sh
+      - name: PR body check refuses its planted bodies
+        run: bash tools/pr-body_test.sh
       - name: Test fixtures stay apart from the calling repository
         run: bash tools/testlib_test.sh
       # Why: the workflows job runs on Ubuntu (HISS-21 stated skip for macOS and Windows); runners install no praetorctl, so the real-engine case skips with a stated reason.

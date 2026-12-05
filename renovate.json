@@ -10,6 +10,12 @@
     "dependencies"
   ],
   "prConcurrentLimit": 5,
+  "prBodyNotes": [
+    "## Type of Change\n\n- [x] Dependency update",
+    "## Checklist\n\n- [ ] Tests pass (`make test-all`)\n- [ ] Lint passes (`make lint-all`)\n- [ ] New functionality has tests\n- [ ] `example_test.go` updated if public API changed\n- [ ] `go.work` updated if new module added",
+    "## Module(s) Affected",
+    "- [x] `{{#if packageFileDir}}{{packageFileDir}}{{else}}(repository root){{/if}}`"
+  ],
   "postUpdateOptions": [
     "gomodTidy",
     "gomodUpdateImportPaths"
