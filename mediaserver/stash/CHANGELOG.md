@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.2](https://github.com/plurano/goenvoy/compare/mediaserver/stash/v2.1.1...mediaserver/stash/v2.1.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* keep base URLs and parse errors out of client errors ([1e52374](https://github.com/plurano/goenvoy/commit/1e5237465713552b9f081130c943c1c1025216e3))
+
 ## [2.1.1](https://github.com/golusoris/goenvoy/compare/mediaserver/stash/v2.1.0...mediaserver/stash/v2.1.1) (2026-11-12)
 
 

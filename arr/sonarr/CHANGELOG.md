@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.6.3](https://github.com/plurano/goenvoy/compare/arr/sonarr/v1.6.2...arr/sonarr/v1.6.3) (2026-12-05)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/golusoris/goenvoy/arr/v2 to v2.7.0 ([#421](https://github.com/plurano/goenvoy/issues/421)) ([247102e](https://github.com/plurano/goenvoy/commit/247102e1e9143eef206f70109c347a898929dd1a))
+
+
+### Code Refactoring
+
+* **arr:** fold the sonarr and whisparr manual import queries ([74bf280](https://github.com/plurano/goenvoy/commit/74bf2808f3449de09a9ee29b673b1a6a475441a9))
+
 ## [1.6.2](https://github.com/golusoris/goenvoy/compare/arr/sonarr/v1.6.1...arr/sonarr/v1.6.2) (2026-11-20)
 
 

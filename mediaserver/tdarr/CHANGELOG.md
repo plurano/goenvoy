@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.0.5](https://github.com/plurano/goenvoy/compare/mediaserver/tdarr/v3.0.4...mediaserver/tdarr/v3.0.5) (2026-12-05)
+
+
+### Bug Fixes
+
+* keep base URLs and parse errors out of client errors ([1e52374](https://github.com/plurano/goenvoy/commit/1e5237465713552b9f081130c943c1c1025216e3))
+* keep request URLs out of request-builder errors ([#433](https://github.com/plurano/goenvoy/issues/433)) ([bed3683](https://github.com/plurano/goenvoy/commit/bed36835eb0443536351acaaa4a0f9767aa946a6))
+
 ## [3.0.4](https://github.com/golusoris/goenvoy/compare/mediaserver/tdarr/v3.0.3...mediaserver/tdarr/v3.0.4) (2026-11-12)
 
 

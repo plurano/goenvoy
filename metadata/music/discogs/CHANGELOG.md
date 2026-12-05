@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.10](https://github.com/plurano/goenvoy/compare/metadata/music/discogs/v1.3.9...metadata/music/discogs/v1.3.10) (2026-12-05)
+
+
+### Bug Fixes
+
+* keep request URLs out of request-builder errors ([#433](https://github.com/plurano/goenvoy/issues/433)) ([bed3683](https://github.com/plurano/goenvoy/commit/bed36835eb0443536351acaaa4a0f9767aa946a6))
+
 ## [1.3.9](https://github.com/plurano/goenvoy/compare/metadata/music/discogs/v1.3.8...metadata/music/discogs/v1.3.9) (2026-11-28)
 
 

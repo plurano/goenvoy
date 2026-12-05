@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.6](https://github.com/plurano/goenvoy/compare/metadata/v1.4.5...metadata/v1.4.6) (2026-12-05)
+
+
+### Bug Fixes
+
+* keep request URLs out of request-builder errors ([#433](https://github.com/plurano/goenvoy/issues/433)) ([bed3683](https://github.com/plurano/goenvoy/commit/bed36835eb0443536351acaaa4a0f9767aa946a6))
+
 ## [1.4.5](https://github.com/golusoris/goenvoy/compare/metadata/v1.4.4...metadata/v1.4.5) (2026-11-20)
 
 

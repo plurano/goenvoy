@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.9](https://github.com/plurano/goenvoy/compare/arr/bazarr/v1.3.8...arr/bazarr/v1.3.9) (2026-12-05)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/golusoris/goenvoy/arr/v2 to v2.7.0 ([#421](https://github.com/plurano/goenvoy/issues/421)) ([247102e](https://github.com/plurano/goenvoy/commit/247102e1e9143eef206f70109c347a898929dd1a))
+
 ## [1.3.8](https://github.com/golusoris/goenvoy/compare/arr/bazarr/v1.3.7...arr/bazarr/v1.3.8) (2026-11-20)
 
 
