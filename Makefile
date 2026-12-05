@@ -159,6 +159,10 @@ osv-scan: ## OSV scan of every tracked go.mod, all severities (needs osv-scanner
 release-config-check: ## Release-please config matches its generator and carries the PR template headings: planted cases, then the repository
 	bash tools/release-config_test.sh
 
+.PHONY: pr-template-check
+pr-template-check: ## PR template module boxes match the top-level module directories: planted cases, then the repository
+	bash tools/pr-template-modules_test.sh
+
 .PHONY: release-scripts-check
 release-scripts-check: ## Release manifest, tagging, notes, publishing and release-PR CI scripts: planted cases, then the manifest
 	bash tools/module-tag_test.sh
@@ -206,6 +210,7 @@ verify-all:
 	@$(MAKE) --no-print-directory workflow-ready-check
 	@$(MAKE) --no-print-directory semgrep-local
 	@$(MAKE) --no-print-directory release-config-check
+	@$(MAKE) --no-print-directory pr-template-check
 	@$(MAKE) --no-print-directory release-scripts-check
 	@$(MAKE) --no-print-directory tools-tidy-check
 	@$(MAKE) --no-print-directory examples-check
