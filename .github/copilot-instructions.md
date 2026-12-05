@@ -130,10 +130,16 @@ Skills in `.claude/skills/`: `add-service-client`, `add-service-method`, `bump-m
 
 Hooks in `.claude/hooks/`: `guard-bash.sh` blocks hook-skip and unsigned-commit flags, force-push to main, `rm -rf .git` / `.workingdir*`; `guard-go-edit.sh` blocks non-stdlib imports, unjustified `InsecureSkipVerify` / `//nolint`, live-API URLs in tests; `format-go-write.sh` runs `gofumpt` + `gci`.
 
+## Questions
+
+- Single session (no orchestrator): decision with options, missing context, or hard-to-reverse step without blocking hook -> client structured question tool, recommended option first; never buried in prose. Orchestrated session -> orchestrator decision channel.
+- No re-ask of question answered this session. Plan approval -> client plan-mode flow, not question tool.
+
 ## Per-commit doc-sync
 
 - Module conventions changed -> `<module>/AGENTS.md`.
-- Upstream API moved -> `docs/upstream/<service>.md` (doc URL, target version, last-verified date; check it before new method).
+- New module, upstream version bump or client surface change -> same PR refreshes `docs/upstream/<service>.md` (doc URL, target version, last-verified date, version delta: changelog + OpenAPI entries, breaking changes) and `<module>/AGENTS.md` (auth, pagination, rate limits, quirks); check both before new method.
+- Endpoint variant, auth flow or pagination style picked among options -> options + reason in `<module>/AGENTS.md`.
 - No hand edit of `CHANGELOG.md`; release-please writes notes from Conventional Commit subject.
-- Significant audit finding fixed, confirmed or ruled out -> private `.workingdir/STATE.md`.
+- Bug or audit finding fixed, confirmed or ruled out -> private `.workingdir/STATE.md` line same turn (id, status, PR or commit), never batched to session end; read it before re-diagnosing.
 - Hardening pass ships full set: code fixes, agent/tooling drift, CI/local-gate parity, upstream-doc refresh, verification summary.
