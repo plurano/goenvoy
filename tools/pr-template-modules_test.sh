@@ -64,6 +64,19 @@ write_template "$WORK/outside.md" a b
 printf -- "- [ ] \`tools/...\`\n" >>"$WORK/outside.md"
 expect_status 'box outside the section does not count' 1 'top-level module directory tools has no box' check_fixture "$WORK/outside.md"
 
+printf "# Pull Request\n\n## Module(s) Affected\n\n- [ ] \`a/...\`\n- [ ] \`b/...\`\n- [ ] \`tools/...\`\n\n# Other\n\n- [ ] \`stash/...\`\n" >"$WORK/level1.md"
+expect_output 'box after a level-one heading does not count' '' check_fixture "$WORK/level1.md"
+
+# Why: a level-three subheading stays inside the section, so a box below it still counts.
+printf "# Pull Request\n\n## Module(s) Affected\n\n- [ ] \`a/...\`\n- [ ] \`b/...\`\n\n### More modules\n\n- [ ] \`tools/...\`\n" >"$WORK/level3.md"
+expect_output 'box under a level-three subheading counts' '' check_fixture "$WORK/level3.md"
+
+printf "# Pull Request\n\n## Module(s) Affected\n\n- [ ] \`a/...\`\n- [ ] \`b/...\`\n- [ ] \`tools/...\`\n- [x] \`stash/...\`\n" >"$WORK/ticked-extra.md"
+expect_status 'ticked extra box stash' 1 'box stash/... names no top-level module directory' check_fixture "$WORK/ticked-extra.md"
+
+printf "# Pull Request\n\n## Module(s) Affected\n\n- [ ] \`a/...\`\n- [ ] \`b/...\`\n- [X] \`tools/...\`\n" >"$WORK/ticked-valid.md"
+expect_output 'ticked box tools counts' '' check_fixture "$WORK/ticked-valid.md"
+
 # check_repository: runs the checker on the real template against the real tree.
 check_repository() {
   (cd "$HERE/.." && bash tools/pr-template-modules.sh)
