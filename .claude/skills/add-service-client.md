@@ -9,7 +9,7 @@ Scaffold a new service-client module from a one-line prompt.
 
 ## When to use
 
-The user says "add a client for <service>" and you need to create an entire new module (directory, `go.mod`, doc/types/impl/test/example files, `AGENTS.md`, `docs/upstream/<service>.md`).
+The user says "add a client for <service>" and you need to create an entire new module (directory, `go.mod`, doc/types/impl/test/example files, `AGENTS.md`, `docs/upstream/<category>-<service>.md`).
 
 ## Expected arguments
 

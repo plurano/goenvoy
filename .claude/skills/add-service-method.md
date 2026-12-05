@@ -31,7 +31,7 @@ The user says "add a <verb>X method to <service>" and the client already exists.
 4. Extend the existing table-driven test in `<service>_test.go`:
    - Add a case to the `tests` slice with `name`, `mockStatus`, `mockBody`, `wantErr`, `want`.
    - The test MUST use `httptest.NewServer`. No live-API URLs. (The `guard-go-edit.sh` hook will block live hosts.)
-   - Take `mockBody` from the upstream doc or OpenAPI example for this endpoint, or from a recorded response with secrets scrubbed; never invent the shape.
+   - Take `mockBody` from the upstream doc or OpenAPI example for this endpoint, or from a recorded response with secrets scrubbed; never invent the shape. A negative case that checks error handling may use a deliberately truncated or malformed body.
 5. If the new method exposes a new public surface that needs illustration, add a `func Example<Method>()` in `example_test.go`.
 6. Update `<module>/AGENTS.md` if the endpoint changes a documented convention (pagination, auth, pagination cursor).
 7. No CHANGELOG edit; the commit subject in step 9 becomes the release note.
