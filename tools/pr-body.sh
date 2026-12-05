@@ -67,14 +67,15 @@ visible_lines() {
       line=${line#*-->}
       in_comment=0
     fi
+    # Why: a backtick fence's info string holds no backtick (CommonMark 0.31.2 section 4.5); "```x``` y" is an inline code span.
+    # Why: the opener is read before comment markers, so a "<!--" in its info string stays code-block metadata.
+    if [[ $line =~ ^\ {0,3}(\`{3,})[^\`]*$ || $line =~ ^\ {0,3}(~{3,}) ]]; then fence=${BASH_REMATCH[1]}; continue; fi
     for ((guard = ${#line}; guard > 0; guard--)); do
       [[ $line == *'<!--'*'-->'* ]] || break
       marker=${line#*<!--}
       line=${line%%<!--*}${marker#*-->}
     done
     if [[ $line == *'<!--'* ]]; then line=${line%%<!--*}; in_comment=1; fi
-    # Why: a backtick fence's info string holds no backtick (CommonMark 0.31.2 section 4.5); "```x``` y" is an inline code span.
-    if [[ $line =~ ^\ {0,3}(\`{3,})[^\`]*$ || $line =~ ^\ {0,3}(~{3,}) ]]; then fence=${BASH_REMATCH[1]}; continue; fi
     printf '%s\n' "$line"
   done
 }
@@ -121,7 +122,8 @@ done
 ((has_description)) || fail 'Description is empty'
 mapfile -t modules < <(section 'Module(s) Affected' VISIBLE)
 has_module=0
-for line in "${modules[@]}"; do [[ $line =~ ^-\ \[[xX]\]\ .+ ]] && has_module=1; done
+# Why: a ticked entry names a module only when a non-space character follows the box.
+for line in "${modules[@]}"; do [[ $line =~ ^-\ \[[xX]\]\ .*[^[:space:]] ]] && has_module=1; done
 ((has_module)) || fail 'no module ticked'
 mapfile -t change_types < <(labels 'Type of Change')
 mapfile -t type_section < <(section 'Type of Change' VISIBLE)

@@ -57,6 +57,13 @@ expect_status 'non-template change type rejected' 1 'no template change type tic
 # shellcheck disable=SC2016
 sed 's/- \[x\] `arr\/\.\.\.`/- [ ] `arr\/...`/' "$BODY" > "$WORK/no-module.md"
 expect_status 'unticked module rejected' 1 'no module ticked' bash "$CHECK" "$WORK/no-module.md"
+# Why: a ticked box followed only by whitespace names no module.
+# shellcheck disable=SC2016
+awk '$0 == "- [x] `arr/...`" { $0 = "- [x]  " } { print }' "$BODY" > "$WORK/blank-module.md"
+expect_status 'whitespace-only module rejected' 1 'no module ticked' bash "$CHECK" "$WORK/blank-module.md"
+# shellcheck disable=SC2016
+awk '$0 == "- [x] `arr/...`" { $0 = "- [x] \t" } { print }' "$BODY" > "$WORK/tab-module.md"
+expect_status 'tab-only module rejected' 1 'no module ticked' bash "$CHECK" "$WORK/tab-module.md"
 
 # Why: check required headings, checklist content, and empty descriptions.
 sed '/^## Checklist$/,$d' "$BODY" > "$WORK/no-checklist.md"
@@ -288,6 +295,12 @@ expect_pass 'visible text around inline comments accepted' bash "$CHECK" "$WORK/
 # Why: a comment left open hides every later line, so the check fails closed.
 sed 's/^Adds a client method\.$/Adds a client method. <!-- open/' "$BODY" > "$WORK/open-comment.md"
 expect_status 'unclosed comment rejected' 1 'missing heading ## Module(s) Affected' bash "$CHECK" "$WORK/open-comment.md"
+# Why: a fence info string is code-block metadata, so a comment opener there must not hide the lines after the fence.
+# shellcheck disable=SC2016
+sed 's/^Adds a client method\.$/Adds a client method.\n```text <!--\nexample\n```/' "$BODY" > "$WORK/fence-info-comment.md"
+expect_pass 'comment opener in a backtick fence info string accepted' bash "$CHECK" "$WORK/fence-info-comment.md"
+sed 's/^Adds a client method\.$/Adds a client method.\n~~~text <!--\nexample\n~~~/' "$BODY" > "$WORK/tilde-info-comment.md"
+expect_pass 'comment opener in a tilde fence info string accepted' bash "$CHECK" "$WORK/tilde-info-comment.md"
 
 # Why: a ticked entry must be a whole template label, optionally followed by punctuation or a note.
 sed 's/- \[x\] Bug fix$/- [x] Bug fixer/' "$BODY" > "$WORK/bug-fixer.md"
