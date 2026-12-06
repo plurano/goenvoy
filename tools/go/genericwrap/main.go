@@ -33,11 +33,13 @@ import (
 	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
 )
 
-// gitTimeout bounds each git call; maxDiffLines and maxFiles bound the diff lines and changed Go files a run reads.
+// gitTimeout bounds each git call; maxDiffLines, maxFiles and maxSourceBytes bound what a run reads.
 const (
 	gitTimeout   = 60 * time.Second
 	maxDiffLines = 1_000_000
 	maxFiles     = 10_000
+	// maxSourceBytes bounds the bytes read from one Go source file.
+	maxSourceBytes = 4 << 20
 )
 
 // errFindings marks a run that completed and reported at least one return.
@@ -73,8 +75,9 @@ type span struct {
 }
 
 // finding is one return statement that passes on a generic call's error unwrapped; spans holds
-// the lines of the return, of the assignment that stored the error and of each copy that passed it
-// on, and a change to any of them makes the finding a changed one.
+// the lines of the return, of the assignment that stored the error, of each copy that passed it on
+// and of each guard header that governs it, and a change to any of them makes the finding a
+// changed one.
 type finding struct {
 	path  string
 	line  int
@@ -118,11 +121,18 @@ type deferral struct {
 	nested bool
 }
 
+// guard is the header of a control statement or switch or select clause and the AST subtree it governs.
+type guard struct {
+	from, to token.Pos
+	node     ast.Node
+}
+
 // flow holds what one function body needs to follow a generic call's error to its returns: the
 // body, the conditions and nil tagged-switch cases its control-flow graph tests, the select
-// receives its case bodies run, the zero-argument function literals its defer statements register,
-// the end of each assignment and variable declaration by its position, the statement counts that
-// bound the fixed-point iteration, and the declaration of the named error result.
+// receives its case bodies run, the control headers that guard its paths, the zero-argument
+// function literals its defer statements register, the end of each assignment and variable
+// declaration by its position, the statement counts that bound the fixed-point iteration, and the
+// declaration of the named error result.
 type flow struct {
 	info    *types.Info
 	imports map[string]bool
@@ -131,6 +141,7 @@ type flow struct {
 	tagNil  map[ast.Expr]types.Object
 	comms   map[ast.Stmt]bool
 	ends    map[token.Pos]token.Pos
+	guards  []guard
 	defers  []deferral
 	deferAt map[*ast.DeferStmt]int
 	names   int
@@ -359,10 +370,10 @@ func checkedNames(changed map[string]*lineSet) []string {
 	return names
 }
 
-// changedFindings reads and parses one file below root and keeps each finding that has a line of
-// its spans that set marks as changed.
+// changedFindings reads and parses one regular file below root and keeps each finding that has a
+// line of its spans that set marks as changed.
 func changedFindings(root, name string, set *lineSet) ([]finding, error) {
-	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name))) // #nosec G304 -- name comes from git diff of the repository at root
+	src, err := readBounded(filepath.Join(root, filepath.FromSlash(name)), maxSourceBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", name, err)
 	}
@@ -377,6 +388,36 @@ func changedFindings(root, name string, set *lineSet) ([]finding, error) {
 		}
 	}
 	return found, nil
+}
+
+// readBounded reads the regular file at name when its size is at most limit bytes.
+func readBounded(name string, limit int64) ([]byte, error) {
+	fi, err := os.Lstat(name)
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", name, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: mode %s is not a regular file", name, fi.Mode())
+	}
+	if fi.Size() > limit {
+		return nil, fmt.Errorf("%s: size %d exceeds %d bytes", name, fi.Size(), limit)
+	}
+	f, err := os.Open(name) // #nosec G304 -- name comes from git diff of the repository at root
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", name, err)
+	}
+	src, readErr := io.ReadAll(io.LimitReader(f, limit+1))
+	closeErr := f.Close()
+	if readErr != nil {
+		return nil, fmt.Errorf("read %s: %w", name, readErr)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("close %s: %w", name, closeErr)
+	}
+	if int64(len(src)) > limit {
+		return nil, fmt.Errorf("%s: size exceeds %d bytes", name, limit)
+	}
+	return src, nil
 }
 
 // checked reports whether name is a Go source file the check covers: tests and testdata stay out.
@@ -398,7 +439,7 @@ func fileFindings(name string, src []byte) ([]finding, error) {
 	imports := importNames(file)
 	info := declarations(fset, file)
 	var found []finding
-	for _, fn := range errorFuncs(file) {
+	for _, fn := range errorFuncs(file, info) {
 		more, err := collect(fn.body, imports, info, fn.named).findings(fset)
 		if err != nil {
 			return nil, fmt.Errorf("check %s: %w", name, err)
@@ -408,12 +449,16 @@ func fileFindings(name string, src []byte) ([]finding, error) {
 	return found, nil
 }
 
-// declarations type-checks file on its own and returns which declaration each identifier names.
+// declarations type-checks file on its own and returns identifier declarations and expression types.
 func declarations(fset *token.FileSet, file *ast.File) *types.Info {
-	info := &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}}
+	info := &types.Info{
+		Types: map[ast.Expr]types.TypeAndValue{},
+		Defs:  map[*ast.Ident]types.Object{},
+		Uses:  map[*ast.Ident]types.Object{},
+	}
 	conf := types.Config{Importer: stubImporter{}, Error: func(error) {}}
 	_, typeErr := conf.Check(file.Name.Name, fset, []*ast.File{file}, info)
-	_ = typeErr // Why: imports are empty stubs and the package's other files are absent, so type errors are expected; only Defs and Uses are read.
+	_ = typeErr // Why: imports are empty stubs and the package's other files are absent, so type errors are expected; only Types, Defs and Uses are read.
 	return info
 }
 
@@ -444,18 +489,18 @@ func packageName(importPath string) string {
 	return name
 }
 
-// errorFuncs returns every function declaration and literal whose last result is error, with the
-// name of that result when it has one.
-func errorFuncs(file *ast.File) []errorFunc {
+// errorFuncs returns every function declaration and literal whose last result may hold an error
+// interface value, with the name of that result when it has one.
+func errorFuncs(file *ast.File, info *types.Info) []errorFunc {
 	var funcs []errorFunc
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch fn := n.(type) {
 		case *ast.FuncDecl:
-			if fn.Body != nil && returnsError(fn.Type) {
+			if fn.Body != nil && returnsError(fn.Type, info) {
 				funcs = append(funcs, errorFunc{body: fn.Body, named: namedResult(fn.Type)})
 			}
 		case *ast.FuncLit:
-			if returnsError(fn.Type) {
+			if returnsError(fn.Type, info) {
 				funcs = append(funcs, errorFunc{body: fn.Body, named: namedResult(fn.Type)})
 			}
 		}
@@ -464,13 +509,19 @@ func errorFuncs(file *ast.File) []errorFunc {
 	return funcs
 }
 
-// returnsError reports whether the last result of fn is the predeclared error type.
-func returnsError(fn *ast.FuncType) bool {
+// returnsError reports whether the last result of fn is an interface that implements error, or an
+// unresolved type that could be one.
+func returnsError(fn *ast.FuncType, info *types.Info) bool {
 	if fn.Results == nil || len(fn.Results.List) == 0 {
 		return false
 	}
-	id, ok := fn.Results.List[len(fn.Results.List)-1].Type.(*ast.Ident)
-	return ok && id.Name == "error"
+	t := info.TypeOf(fn.Results.List[len(fn.Results.List)-1].Type)
+	// Why: fail closed, the stub hides imported types.
+	if t == nil || t.Underlying() == types.Typ[types.Invalid] {
+		return true
+	}
+	errIface, ok := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
+	return ok && types.IsInterface(t) && types.Implements(t, errIface)
 }
 
 // namedResult returns the name of the last result of fn, or nil when that result is unnamed or _.
@@ -484,8 +535,9 @@ func namedResult(fn *ast.FuncType) *ast.Ident {
 
 // collect walks one function body, outside nested function literals (checked on their own), for
 // the conditions of its if, for and tagless switch statements, the nil cases of its tagged
-// switches, the receives of its select cases, its deferred literals and the end of each
-// assignment, and counts its statements to bound the iteration; named is the error result, or nil.
+// switches, the receives of its select cases, its control headers, its deferred literals and the
+// end of each assignment, and counts its statements to bound the iteration; named is the error
+// result, or nil.
 func collect(body *ast.BlockStmt, imports map[string]bool, info *types.Info, named *ast.Ident) *flow {
 	fl := &flow{
 		info: info, imports: imports, body: body,
@@ -505,10 +557,12 @@ func collect(body *ast.BlockStmt, imports map[string]bool, info *types.Info, nam
 // inspectNode records one AST node of the function body for collect and stops at nested function
 // literals.
 func (fl *flow) inspectNode(n ast.Node) bool {
+	if _, ok := n.(*ast.FuncLit); ok {
+		return false
+	}
+	fl.noteGuard(n)
 	// Why: a for statement without a condition and a default select case store a nil key, which no graph node matches.
 	switch s := n.(type) {
-	case *ast.FuncLit:
-		return false
 	case *ast.IfStmt:
 		fl.conds[s.Cond] = true
 	case *ast.ForStmt:
@@ -527,6 +581,26 @@ func (fl *flow) inspectNode(n ast.Node) bool {
 		fl.ends[s.Pos()] = s.End()
 	}
 	return true
+}
+
+// noteGuard records n in fl.guards when n is a control statement or a switch or select clause.
+func (fl *flow) noteGuard(n ast.Node) {
+	switch s := n.(type) {
+	case *ast.IfStmt:
+		fl.guards = append(fl.guards, guard{from: s.Pos(), to: s.Body.Lbrace, node: s})
+	case *ast.ForStmt:
+		fl.guards = append(fl.guards, guard{from: s.Pos(), to: s.Body.Lbrace, node: s})
+	case *ast.RangeStmt:
+		fl.guards = append(fl.guards, guard{from: s.Pos(), to: s.Body.Lbrace, node: s})
+	case *ast.SwitchStmt:
+		fl.guards = append(fl.guards, guard{from: s.Pos(), to: s.Body.Lbrace, node: s})
+	case *ast.TypeSwitchStmt:
+		fl.guards = append(fl.guards, guard{from: s.Pos(), to: s.Body.Lbrace, node: s})
+	case *ast.CaseClause:
+		fl.guards = append(fl.guards, guard{from: s.Case, to: s.Colon, node: s})
+	case *ast.CommClause:
+		fl.guards = append(fl.guards, guard{from: s.Case, to: s.Colon, node: s})
+	}
 }
 
 // noteCases records the case expressions of s when it has no tag, or the nil case expressions of a
@@ -946,7 +1020,8 @@ func (fl *flow) deferred(lit *ast.FuncLit, state sources) (sources, error) {
 }
 
 // returnFindings reports r once per origin in held: via 0 when the origin is r itself, else via
-// the assignment line and with the lines of that assignment and of any copies between them.
+// the assignment line and with the lines of that assignment, of any copies between them and of
+// each guard header that governs whether the error reaches r.
 func (fl *flow) returnFindings(fset *token.FileSet, r *ast.ReturnStmt, held map[site]string) []finding {
 	if len(held) == 0 {
 		return nil
@@ -967,6 +1042,7 @@ func (fl *flow) returnFindings(fset *token.FileSet, r *ast.ReturnStmt, held map[
 				f.via = fset.Position(s.stored).Line
 				f.spans = append(f.spans, fl.statement(fset, s.stored))
 			}
+			f.spans = append(f.spans, fl.guardSpans(fset, s.stored, r)...)
 			byOrigin[key] = f
 		}
 		if s.copied.IsValid() {
@@ -978,6 +1054,19 @@ func (fl *flow) returnFindings(fset *token.FileSet, r *ast.ReturnStmt, held map[
 		found = append(found, *f)
 	}
 	return found
+}
+
+// guardSpans returns the header line spans of guards in fl between stored and r or enclosing r.
+func (fl *flow) guardSpans(fset *token.FileSet, stored token.Pos, r *ast.ReturnStmt) []span {
+	var spans []span
+	for _, g := range fl.guards {
+		between := g.from >= stored && g.from < r.Pos()
+		enclosing := g.node.Pos() <= r.Pos() && r.End() <= g.node.End()
+		if between || enclosing {
+			spans = append(spans, lines(fset, g.from, g.to))
+		}
+	}
+	return spans
 }
 
 // statement returns the lines of the assignment or variable declaration at pos.

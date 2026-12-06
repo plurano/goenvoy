@@ -4,6 +4,7 @@
 # Two checks run: wrapcheck without the goenvoy package exemption of .golangci.yml, on every module
 # with a changed Go file, tools/go included, and tools/go/genericwrap for calls with explicit type
 # arguments (arr.GetOne[T]), which wrapcheck skips.
+# Only added or changed lines count, so a change that only deletes lines (such as a removed guard) is not seen.
 set -euo pipefail
 
 readonly MAX_MODULES=400
@@ -37,6 +38,7 @@ module_patch() {
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 base="${1:-origin/main}"
+case "$base" in -*) printf 'wrapcheck-new: base %q: want a revision, not an option\n' "$base" >&2; exit 2 ;; esac
 if ! merge_base=$(git merge-base "$base" HEAD); then
   echo "wrapcheck-new: no merge base between $base and HEAD" >&2
   exit 2

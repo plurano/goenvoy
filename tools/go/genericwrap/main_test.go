@@ -31,7 +31,13 @@ type findingCase struct {
 // TestFileFindings checks which returns pass a generic call's error on unwrapped.
 func TestFileFindings(t *testing.T) {
 	t.Parallel()
-	checkFindings(t, []findingCase{
+	checkFindings(t, basicFindingCases())
+	checkFindings(t, deferAndResultCases())
+}
+
+// basicFindingCases returns the direct, assignment, switch and branch cases for TestFileFindings.
+func basicFindingCases() []findingCase {
+	return []findingCase{
 		{"direct generic return", "func F() (*int, error) {\n\treturn arr.GetOne[int]()\n}\n", []string{"13:2 arr.GetOne via 0"}},
 		{"two type arguments", "func F() (*int, error) {\n\treturn arr.Pair[int, string]()\n}\n", []string{"13:2 arr.Pair via 0"}},
 		{"renamed import", "func F() error {\n\treturn h.Do[int]()\n}\n", []string{"13:2 h.Do via 0"}},
@@ -71,6 +77,12 @@ func TestFileFindings(t *testing.T) {
 		{"non-nil case of a tagged switch", "func F() error {\n\terr := h.Do[int]()\n\tswitch err {\n\tcase nil:\n\t\treturn nil\n\tdefault:\n\t\treturn err\n\t}\n}\n", []string{"18:3 h.Do via 13"}},
 		{"nil among several case values", "func F(e error) error {\n\terr := h.Do[int]()\n\tswitch err {\n\tcase nil, e:\n\t\treturn err\n\t}\n\treturn nil\n}\n", []string{"16:3 h.Do via 13"}},
 		{"nil case of a switch on another variable", "func F(e error) error {\n\terr := h.Do[int]()\n\tswitch e {\n\tcase nil:\n\t\treturn err\n\t}\n\treturn nil\n}\n", []string{"16:3 h.Do via 13"}},
+	}
+}
+
+// deferAndResultCases returns the defer and result-type cases for TestFileFindings.
+func deferAndResultCases() []findingCase {
+	return []findingCase{
 		{"deferred wrap of the named result", "func F() (err error) {\n\tdefer func() {\n\t\tif err != nil {\n\t\t\terr = fmt.Errorf(\"p: F: %w\", err)\n\t\t}\n\t}()\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", nil},
 		{"deferred wrap on one path", "func F(c bool) (err error) {\n\tdefer func() {\n\t\tif c {\n\t\t\terr = fmt.Errorf(\"p: F: %w\", err)\n\t\t}\n\t}()\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", []string{"19:2 arr.GetOne via 18"}},
 		{"deferred literal that returns early", "func F(c bool) (err error) {\n\tdefer func() {\n\t\tif c {\n\t\t\treturn\n\t\t}\n\t\terr = fmt.Errorf(\"p: F: %w\", err)\n\t}()\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", []string{"20:2 arr.GetOne via 19"}},
@@ -87,7 +99,13 @@ func TestFileFindings(t *testing.T) {
 		{"restore registered after an early return", "func F(c bool) (err error) {\n\tsaved := h.Do[int]()\n\tif c {\n\t\treturn nil\n\t}\n\tdefer func() {\n\t\terr = saved\n\t}()\n\treturn fmt.Errorf(\"p: %w\", saved)\n}\n", []string{"20:2 h.Do via 13"}},
 		{"nested defer that restores the result", "func F() (err error) {\n\t_, saved := arr.GetOne[int]()\n\tdefer func() {\n\t\tdefer func() {\n\t\t\terr = saved\n\t\t}()\n\t\terr = fmt.Errorf(\"p: %w\", err)\n\t}()\n\treturn saved\n}\n", []string{"20:2 arr.GetOne via 13"}},
 		{"deferred wrap beside a nested defer", "func F() (err error) {\n\tdefer func() {\n\t\tdefer h.Note(err)\n\t\terr = fmt.Errorf(\"p: %w\", err)\n\t}()\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", []string{"18:2 arr.GetOne via 17"}},
-	})
+		{"alias error result", "type E = error\nfunc F() E {\n\treturn h.Do[int]()\n}\n", []string{"14:2 h.Do via 0"}},
+		{"named error interface result", "type E interface{ error }\nfunc F() E {\n\treturn h.Do[int]()\n}\n", []string{"14:2 h.Do via 0"}},
+		{"imported error type result", "func F() h.Error {\n\treturn h.Do[int]()\n}\n", []string{"13:2 h.Do via 0"}},
+		{"concrete error type result", "type T struct{}\nfunc (T) Error() string {\n\treturn \"\"\n}\nfunc F() *T {\n\treturn h.Do[int]()\n}\n", nil},
+		{"non-error last result", "func F() (int, string) {\n\treturn 0, h.Name[int]()\n}\n", nil},
+		{"wraps registered on exclusive branches", "func F(c bool) (err error) {\n\tif c {\n\t\tdefer func() {\n\t\t\terr = fmt.Errorf(\"p: a: %w\", err)\n\t\t}()\n\t} else {\n\t\tdefer func() {\n\t\t\terr = fmt.Errorf(\"p: b: %w\", err)\n\t\t}()\n\t}\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", []string{"23:2 arr.GetOne via 22"}},
+	}
 }
 
 // TestFileFindingsFollowsPaths checks that a return reports each generic call's error that reaches
@@ -161,32 +179,26 @@ func describe(found []finding) []string {
 	return got
 }
 
+// changedCase is a function body, a set of changed line numbers and the findings changedFindings
+// returns for them.
+type changedCase struct {
+	name, body string
+	lines      []int
+	want       []string
+}
+
 // TestChangedFindingsMatchStatementLines checks that a finding counts as changed when a line of
-// its return, of the assignment that stored the error or of any copy of it changed, and not when
-// only another line of the function did.
+// its return, of its store, of a copy or of a governing guard header changed, and not when only
+// another line of the function did.
 func TestChangedFindingsMatchStatementLines(t *testing.T) {
 	t.Parallel()
-	stored := "func F() (*int, error) {\n" +
-		"\tv, cause :=\n" +
-		"\t\tarr.GetOne[int]()\n" +
-		"\terr := cause\n" +
-		"\te := err\n" +
-		"\th.Note(nil)\n" +
-		"\treturn v,\n" +
-		"\t\te\n" +
-		"}\n"
-	declared := "func F() (*int, error) {\n" +
-		"\tvar v, cause =\n" +
-		"\t\tarr.GetOne[int]()\n" +
-		"\th.Note(nil)\n" +
-		"\treturn v, cause\n" +
-		"}\n"
+	stored := "func F() (*int, error) {\n\tv, cause :=\n\t\tarr.GetOne[int]()\n\terr := cause\n\te := err\n\th.Note(nil)\n\treturn v,\n\t\te\n}\n"
+	declared := "func F() (*int, error) {\n\tvar v, cause =\n\t\tarr.GetOne[int]()\n\th.Note(nil)\n\treturn v, cause\n}\n"
 	direct := "func F() error {\n\th.Note(nil)\n\treturn h.Do[int](\n\t\t1,\n\t)\n}\n"
-	for _, tc := range []struct {
-		name, body string
-		lines      []int
-		want       []string
-	}{
+	guarded := "func F() (*int, error) {\n\tv, err := arr.GetOne[int]()\n\tif err != nil && v == nil {\n\t\treturn nil, fmt.Errorf(\"p: %w\", err)\n\t}\n\th.Note(nil)\n\treturn v, err\n}\n"
+	enclosing := "func F(c bool) (*int, error) {\n\tif c {\n\t\tv, err := arr.GetOne[int]()\n\t\treturn v, err\n\t}\n\treturn nil, nil\n}\n"
+	clause := "func F(k int) (*int, error) {\n\tv, err := arr.GetOne[int]()\n\tswitch k {\n\tcase 1:\n\t\treturn v, err\n\t}\n\treturn v, nil\n}\n"
+	checkChangedFindings(t, []changedCase{
 		{"first line of the store", stored, []int{13}, []string{"18:2 arr.GetOne via 13"}},
 		{"continuation line of the store", stored, []int{14}, []string{"18:2 arr.GetOne via 13"}},
 		{"first copy", stored, []int{15}, []string{"18:2 arr.GetOne via 13"}},
@@ -201,7 +213,19 @@ func TestChangedFindingsMatchStatementLines(t *testing.T) {
 		{"first line of a variable declaration", declared, []int{13}, []string{"16:2 arr.GetOne via 13"}},
 		{"continuation line of a variable declaration", declared, []int{14}, []string{"16:2 arr.GetOne via 13"}},
 		{"line after a variable declaration", declared, []int{15}, nil},
-	} {
+		{"changed guard between the store and the return", guarded, []int{14}, []string{"18:2 arr.GetOne via 13"}},
+		{"changed line inside a guard's body", guarded, []int{15}, nil},
+		{"changed line after the guard", guarded, []int{17}, nil},
+		{"changed guard that encloses the return", enclosing, []int{13}, []string{"15:3 arr.GetOne via 14"}},
+		{"changed case clause that encloses the return", clause, []int{15}, []string{"16:3 arr.GetOne via 13"}},
+	})
+}
+
+// checkChangedFindings runs changedFindings on each case in a parallel subtest and compares its
+// findings with want.
+func checkChangedFindings(t *testing.T, cases []changedCase) {
+	t.Helper()
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -263,11 +287,12 @@ func findingsInTwoPasses(t *testing.T, body string) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fns := errorFuncs(file)
+	info := declarations(fset, file)
+	fns := errorFuncs(file, info)
 	if len(fns) != 1 {
 		t.Fatalf("got %d functions with an error result, want 1", len(fns))
 	}
-	fl := collect(fns[0].body, importNames(file), declarations(fset, file), fns[0].named)
+	fl := collect(fns[0].body, importNames(file), info, fns[0].named)
 	// Why: zero facts leaves a bound of two passes, so the cases measure the bound itself.
 	fl.facts = 0
 	_, err = fl.findings(fset)
@@ -499,6 +524,60 @@ func git(t *testing.T, dir string, args ...string) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
+}
+
+// TestReadBounded checks regular files up to the byte limit and refuses larger, non-regular and
+// missing paths.
+func TestReadBounded(t *testing.T) {
+	t.Parallel()
+	const limit = 8
+	dir := t.TempDir()
+	write(t, dir, "under", "hello")
+	write(t, dir, "exact", "12345678")
+	write(t, dir, "over", "123456789")
+	write(t, dir, "sub/file", "x")
+	link := filepath.Join(dir, "link")
+	symlinkErr := os.Symlink("under", link)
+	for _, tc := range []struct {
+		name, path, want string
+		wantErr          bool
+	}{
+		{"under limit", filepath.Join(dir, "under"), "hello", false},
+		{"exact limit", filepath.Join(dir, "exact"), "12345678", false},
+		{"limit+1", filepath.Join(dir, "over"), "", true},
+		{"symlink", link, "", true},
+		{"directory", filepath.Join(dir, "sub"), "", true},
+		{"missing", filepath.Join(dir, "missing"), "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if tc.path == link && symlinkErr != nil {
+				skipWindowsSymlink(t, symlinkErr)
+			}
+			checkReadBounded(t, tc.path, tc.want, limit, tc.wantErr)
+		})
+	}
+}
+
+// checkReadBounded runs readBounded on path with limit and checks the returned bytes or error.
+func checkReadBounded(t *testing.T, path, want string, limit int64, wantErr bool) {
+	t.Helper()
+	got, err := readBounded(path, limit)
+	if (err != nil) != wantErr {
+		t.Fatalf("readBounded(%q): err = %v, wantErr %v", path, err, wantErr)
+	}
+	if !wantErr && string(got) != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// skipWindowsSymlink skips t when os.Symlink fails on Windows and fails t on any other platform.
+func skipWindowsSymlink(t *testing.T, err error) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skipf("symlink unavailable on Windows: %v", err)
+	}
+	t.Fatal(err)
 }
 
 // write creates name below root with content.

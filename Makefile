@@ -197,7 +197,7 @@ module-scripts-check: ## Module discovery, per-module lint scripts, and test-com
 wrapcheck-new: ## Errors returned unwrapped on Go lines changed since BASE: planted cases, then the branch
 	cd tools/go && go vet ./genericwrap/ ./internal/gitout/ && go test -count=1 ./genericwrap/ ./internal/gitout/
 	bash tools/wrapcheck-new_test.sh
-	bash tools/wrapcheck-new.sh $(or $(BASE),origin/main)
+	bash tools/wrapcheck-new.sh "$${BASE:-origin/main}"
 
 doc: ## Local godoc server at :6060
 	@echo "Starting godoc server at http://localhost:6060"

@@ -200,4 +200,5 @@ write_spans "$split_base" "$copy_base" "$spread_base" '_ = len(name)'
 expect_pass "another line changed in a function whose unwrapped return predates the base" run_check base
 fixture_git checkout -q -- planted/planted.go
 
+expect_status "base that looks like an option" 2 "want a revision, not an option" run_check --output=x
 expect_refusal "unknown base" "no merge base" run_check no-such-ref
