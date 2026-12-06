@@ -14,7 +14,10 @@ tool (
 	mvdan.cc/gofumpt
 )
 
-require go.yaml.in/yaml/v4 v4.0.0
+require (
+	go.yaml.in/yaml/v4 v4.0.0
+	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490
+)
 
 require (
 	cloud.google.com/go v0.123.0 // indirect
@@ -84,7 +87,6 @@ require (
 	golang.org/x/telemetry v0.0.0-20261116191925-e77a43154acb // indirect
 	golang.org/x/term v0.48.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490 // indirect
 	golang.org/x/vuln v1.10.0 // indirect
 	google.golang.org/api v0.304.0 // indirect
 	google.golang.org/genai v1.75.0 // indirect

@@ -150,8 +150,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - &checkout-no-credentials
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-tools-go
@@ -170,12 +169,20 @@ jobs:
   # exceptions in .golangci.yml expire, and this job fails once one has (#141).
   # tools/go is linted here because the discover matrix holds only released modules.
   # Linux only: no tools/go file has a GOOS or GOARCH build constraint or an OS file suffix, so one Linux run lints every file, as the module Lint jobs do.
+  # It also refuses an unwrapped error return whose return, assignment, copy or
+  # guard the pull request changes (tools/wrapcheck-new.sh): wrapcheck without
+  # the goenvoy package exemption, filtered by tools/go/genericwrap, plus
+  # genericwrap's generic-call check. The job keeps its required-check name.
   lint-exceptions:
     name: Dated lint exceptions
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
-      - *checkout-no-credentials
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # Why: the changed-line check needs the merge base.
+          fetch-depth: 0
       - uses: ./.github/actions/setup-tools-go
       - name: Check the exceptions and list the ones expiring within 14 days
         run: make lint-exceptions
@@ -185,6 +192,12 @@ jobs:
           version: &golangci-lint-version v2.15.0
           working-directory: tools/go
           args: --config=../../.golangci.yml
+      - name: Install golangci-lint
+        run: make golangci-lint-install
+      - name: Refuse errors returned unwrapped on changed lines
+        env:
+          BASE: origin/${{ github.base_ref || 'main' }}
+        run: make wrapcheck-new
 
   # gitleaks scans every commit, not only the tip; GitHub push protection is the
   # other barrier (#77). Pinned by version and sha256 in tools/tool-versions.env.
