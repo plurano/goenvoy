@@ -42,7 +42,7 @@ Every fix lands in the module named by the `Module` field and must ship the full
 - **≥1 table-driven test case** reproducing the bug, driven by `httptest`.
 - **A runnable godoc `Example`** for the touched method.
 - **`CHANGELOG.md`** — no hand edit of any `CHANGELOG.md`; release-please writes notes from the Conventional Commit subject, so the subject must describe the change.
-- **`docs/upstream/<category>-<service>.md`** — update only if the upstream API surface or the target upstream version moved.
+- **`docs/upstream/<category>-<service>.md`** — update only if the upstream API changes or the target upstream version moves.
 - Update the module's `AGENTS.md` if a convention, auth rule, rate limit or quirk changed.
 
 Preserve the pure-stdlib invariant (ADR-0001): `net/http`, `encoding/json`, `encoding/xml`, `crypto/*`, `context`, `net/url`, `net/http/httptest` only. `//nolint` needs a same-line justification.
