@@ -9,18 +9,17 @@ import (
 	"io"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
 	"github.com/golusoris/goenvoy/tools/go/lintexceptions"
 )
 
 const (
-	gitTimeout  = 30 * time.Second
-	maxFiles    = 100000
-	maxGitError = 512
+	gitTimeout = 30 * time.Second
+	maxFiles   = 100000
 )
 
 func main() {
@@ -54,21 +53,11 @@ func execute(ctx context.Context, args []string, today time.Time, stdout io.Writ
 
 // trackedFiles lists indexed paths without consulting a remote.
 func trackedFiles(ctx context.Context, root string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "ls-files", "-z")
-	cmd.Dir = root
-	body, err := cmd.Output()
+	body, err := gitout.Output(ctx, root, gitTimeout, "ls-files", "-z")
 	if err != nil {
-		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-			stderr := strings.TrimSpace(string(exitErr.Stderr))
-			if stderr != "" {
-				return nil, fmt.Errorf("%s: git ls-files: %s: %w", root, stderr[:min(len(stderr), maxGitError)], err)
-			}
-		}
-		return nil, fmt.Errorf("%s: git ls-files: %w", root, err)
+		return nil, fmt.Errorf("%s: %w", root, err)
 	}
-	paths := strings.TrimSuffix(string(body), "\x00")
+	paths := strings.TrimSuffix(body, "\x00")
 	if paths == "" {
 		return nil, nil
 	}
