@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.10](https://github.com/plurano/goenvoy/compare/arr/prowlarr/v2.1.9...arr/prowlarr/v2.1.10) (2026-12-06)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/golusoris/goenvoy/arr/v2 to v2.7.0 ([#421](https://github.com/plurano/goenvoy/issues/421)) ([247102e](https://github.com/plurano/goenvoy/commit/247102e1e9143eef206f70109c347a898929dd1a))
+
 ## [2.1.9](https://github.com/golusoris/goenvoy/compare/arr/prowlarr/v2.1.8...arr/prowlarr/v2.1.9) (2026-11-20)
 
 

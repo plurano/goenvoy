@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.11](https://github.com/plurano/goenvoy/compare/metadata/tracking/simkl/v1.3.10...metadata/tracking/simkl/v1.3.11) (2026-12-06)
+
+
+### Bug Fixes
+
+* keep base URLs and parse errors out of client errors ([1e52374](https://github.com/plurano/goenvoy/commit/1e5237465713552b9f081130c943c1c1025216e3))
+* keep request URLs out of request-builder errors ([#433](https://github.com/plurano/goenvoy/issues/433)) ([bed3683](https://github.com/plurano/goenvoy/commit/bed36835eb0443536351acaaa4a0f9767aa946a6))
+
 ## [1.3.10](https://github.com/plurano/goenvoy/compare/metadata/tracking/simkl/v1.3.9...metadata/tracking/simkl/v1.3.10) (2026-11-28)
 
 
