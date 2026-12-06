@@ -31,7 +31,7 @@ type findingCase struct {
 // TestFileFindings checks which returns pass a generic call's error on unwrapped.
 func TestFileFindings(t *testing.T) {
 	t.Parallel()
-	cases := []findingCase{
+	checkFindings(t, []findingCase{
 		{"direct generic return", "func F() (*int, error) {\n\treturn arr.GetOne[int]()\n}\n", []string{"13:2 arr.GetOne via 0"}},
 		{"two type arguments", "func F() (*int, error) {\n\treturn arr.Pair[int, string]()\n}\n", []string{"13:2 arr.Pair via 0"}},
 		{"renamed import", "func F() error {\n\treturn h.Do[int]()\n}\n", []string{"13:2 h.Do via 0"}},
@@ -83,8 +83,11 @@ func TestFileFindings(t *testing.T) {
 		{"defer that copies a stored error into the result", "func F() (err error) {\n\t_, saved := arr.GetOne[int]()\n\tdefer func() {\n\t\terr = saved\n\t}()\n\treturn nil\n}\n", []string{"17:2 arr.GetOne via 13"}},
 		{"deferred literal with arguments", "func F() (err error) {\n\tdefer func(p string) {\n\t\terr = fmt.Errorf(p+\": %w\", err)\n\t}(\"p\")\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", []string{"17:2 arr.GetOne via 16"}},
 		{"defer without a named result", "func F() error {\n\tvar err error\n\tdefer func() {\n\t\terr = fmt.Errorf(\"p: %w\", err)\n\t}()\n\t_, err = arr.GetOne[int]()\n\treturn err\n}\n", []string{"18:2 arr.GetOne via 17"}},
-	}
-	checkFindings(t, cases)
+		{"restore on one path after a wrap on every path", "func F(c bool) (err error) {\n\tsaved := h.Do[int]()\n\tif c {\n\t\tdefer func() {\n\t\t\terr = saved\n\t\t}()\n\t}\n\tdefer func() {\n\t\terr = fmt.Errorf(\"p: %w\", err)\n\t}()\n\treturn saved\n}\n", []string{"22:2 h.Do via 13"}},
+		{"restore registered after an early return", "func F(c bool) (err error) {\n\tsaved := h.Do[int]()\n\tif c {\n\t\treturn nil\n\t}\n\tdefer func() {\n\t\terr = saved\n\t}()\n\treturn fmt.Errorf(\"p: %w\", saved)\n}\n", []string{"20:2 h.Do via 13"}},
+		{"nested defer that restores the result", "func F() (err error) {\n\t_, saved := arr.GetOne[int]()\n\tdefer func() {\n\t\tdefer func() {\n\t\t\terr = saved\n\t\t}()\n\t\terr = fmt.Errorf(\"p: %w\", err)\n\t}()\n\treturn saved\n}\n", []string{"20:2 arr.GetOne via 13"}},
+		{"deferred wrap beside a nested defer", "func F() (err error) {\n\tdefer func() {\n\t\tdefer h.Note(err)\n\t\terr = fmt.Errorf(\"p: %w\", err)\n\t}()\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", []string{"18:2 arr.GetOne via 17"}},
+	})
 }
 
 // TestFileFindingsFollowsPaths checks that a return reports each generic call's error that reaches

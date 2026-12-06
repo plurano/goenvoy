@@ -109,10 +109,13 @@ type errorFunc struct {
 }
 
 // deferral is a zero-argument function literal that a defer statement in the function body runs
-// after returns it precedes, paired with the pseudo-variable reaching removes once the defer runs.
+// after returns it precedes, paired with the pseudo-variable reaching removes once the defer runs,
+// the pseudo-variable reaching sets when the defer runs, and whether the literal contains a defer.
 type deferral struct {
-	lit  *ast.FuncLit
-	mark types.Object
+	lit    *ast.FuncLit
+	mark   types.Object
+	reg    types.Object
+	nested bool
 }
 
 // flow holds what one function body needs to follow a generic call's error to its returns: the
@@ -552,7 +555,7 @@ func (fl *flow) noteClause(tag ast.Expr, exprs []ast.Expr) {
 }
 
 // noteDefer records s when the function has a named error result and s calls a zero-argument
-// function literal, counting its registration mark toward the iteration bound.
+// function literal, counting its two registration pseudo-variables toward the iteration bound.
 func (fl *flow) noteDefer(s *ast.DeferStmt) {
 	if fl.named == nil || len(s.Call.Args) != 0 {
 		return
@@ -562,10 +565,23 @@ func (fl *flow) noteDefer(s *ast.DeferStmt) {
 		return
 	}
 	mark := types.NewVar(s.Pos(), nil, "defer", nil)
+	reg := types.NewVar(s.Pos(), nil, "deferred", nil)
 	fl.deferAt[s] = len(fl.defers)
-	fl.defers = append(fl.defers, deferral{lit: lit, mark: mark})
-	fl.names++
+	fl.defers = append(fl.defers, deferral{lit: lit, mark: mark, reg: reg, nested: hasDefer(lit.Body)})
+	fl.names += 2
 	fl.stmts++
+}
+
+// hasDefer reports whether body contains a defer statement at any depth.
+func hasDefer(body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.DeferStmt); ok {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 // identExprs returns ids as expressions.
@@ -578,8 +594,9 @@ func identExprs(ids []*ast.Ident) []ast.Expr {
 }
 
 // findings returns the returns of the body that pass on a generic call's error unwrapped, one per
-// assignment of such an error that can reach the return and survive any registered defers, ordered
-// by position; it fails when the iteration in reaching does not settle.
+// assignment of such an error held after any registered defers run (joining before and after states
+// when a defer is registered on only some paths or contains a nested defer), ordered by position;
+// it fails when an iteration in reaching does not settle.
 func (fl *flow) findings(fset *token.FileSet) ([]finding, error) {
 	g := cfg.New(fl.body, fl.mayReturn)
 	in, err := fl.reaching(g, fl.unregistered())
@@ -696,7 +713,9 @@ func (fl *flow) step(cur sources, n ast.Node) {
 		fl.assign(cur, identExprs(s.Names), s.Values, s.Pos())
 	case *ast.DeferStmt:
 		if i, ok := fl.deferAt[s]; ok {
-			delete(cur, fl.defers[i].mark)
+			d := fl.defers[i]
+			delete(cur, d.mark)
+			cur[d.reg] = map[site]string{{stored: s.Pos()}: "defer"}
 		}
 	}
 }
@@ -850,10 +869,13 @@ func (fl *flow) held(r *ast.ReturnStmt, at sources) map[site]string {
 	return at[fl.named]
 }
 
-// afterDefers applies each deferral registered on every path in at, in reverse source order, to a
-// copy of at in which the named error result holds held, and returns what it holds afterward.
+// afterDefers applies each deferral registered on at least one path in at, in reverse source order,
+// to a copy of at in which the named error result holds held, joining the states before and after a
+// deferral registered on only some paths or containing a nested defer, and returns what the named
+// error result holds afterward, or held unchanged when there is no named error result or registered
+// deferral.
 func (fl *flow) afterDefers(at sources, held map[site]string) (map[site]string, error) {
-	if fl.named == nil || !fl.hasRegisteredDefer(at) {
+	if fl.named == nil || !fl.anyRegistered(at) {
 		return held, nil
 	}
 	state := maps.Clone(at)
@@ -863,12 +885,8 @@ func (fl *flow) afterDefers(at sources, held map[site]string) (map[site]string, 
 		delete(state, fl.named)
 	}
 	for i := len(fl.defers) - 1; i >= 0; i-- {
-		d := fl.defers[i]
-		if _, unreg := at[d.mark]; unreg {
-			continue
-		}
 		var err error
-		state, err = fl.deferred(d.lit, state)
+		state, err = fl.applyDefer(fl.defers[i], at, state)
 		if err != nil {
 			return nil, err
 		}
@@ -876,10 +894,28 @@ func (fl *flow) afterDefers(at sources, held map[site]string) (map[site]string, 
 	return state[fl.named], nil
 }
 
-// hasRegisteredDefer reports whether any deferral in fl has its mark absent from at.
-func (fl *flow) hasRegisteredDefer(at sources) bool {
+// applyDefer applies d to state at a return reached in at: it skips d when no path registered it,
+// replaces state when every path registered it without a nested defer, and joins the result of d
+// with state when only some paths registered it or d contains a nested defer.
+func (fl *flow) applyDefer(d deferral, at, state sources) (sources, error) {
+	if _, ok := at[d.reg]; !ok {
+		return state, nil
+	}
+	after, err := fl.deferred(d.lit, state)
+	if err != nil {
+		return nil, err
+	}
+	_, partial := at[d.mark]
+	if partial || d.nested {
+		merge(after, state)
+	}
+	return after, nil
+}
+
+// anyRegistered reports whether any deferral in fl is registered on at least one path in at.
+func (fl *flow) anyRegistered(at sources) bool {
 	for _, d := range fl.defers {
-		if _, unreg := at[d.mark]; !unreg {
+		if _, ok := at[d.reg]; ok {
 			return true
 		}
 	}
