@@ -188,8 +188,9 @@ type changedCase struct {
 }
 
 // TestChangedFindingsMatchStatementLines checks that a finding counts as changed when a line of
-// its return, of its store, of a copy or of a governing guard header changed, and not when only
-// another line of the function did.
+// its return, of its store, of a copy, of a governing guard header or of a registered deferred
+// literal that uses the named error result changed, and not when only another line of the function
+// did.
 func TestChangedFindingsMatchStatementLines(t *testing.T) {
 	t.Parallel()
 	stored := "func F() (*int, error) {\n\tv, cause :=\n\t\tarr.GetOne[int]()\n\terr := cause\n\te := err\n\th.Note(nil)\n\treturn v,\n\t\te\n}\n"
@@ -198,6 +199,10 @@ func TestChangedFindingsMatchStatementLines(t *testing.T) {
 	guarded := "func F() (*int, error) {\n\tv, err := arr.GetOne[int]()\n\tif err != nil && v == nil {\n\t\treturn nil, fmt.Errorf(\"p: %w\", err)\n\t}\n\th.Note(nil)\n\treturn v, err\n}\n"
 	enclosing := "func F(c bool) (*int, error) {\n\tif c {\n\t\tv, err := arr.GetOne[int]()\n\t\treturn v, err\n\t}\n\treturn nil, nil\n}\n"
 	clause := "func F(k int) (*int, error) {\n\tv, err := arr.GetOne[int]()\n\tswitch k {\n\tcase 1:\n\t\treturn v, err\n\t}\n\treturn v, nil\n}\n"
+	deferGuard := "func F(c bool) (err error) {\n\tdefer func() {\n\t\tif err != nil && c {\n\t\t\terr = fmt.Errorf(\"p: F: %w\", err)\n\t\t}\n\t}()\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n"
+	deferWrapAll := "func F(c bool) (err error) {\n\tdefer func() {\n\t\tif err != nil {\n\t\t\terr = fmt.Errorf(\"p: F: %w\", err)\n\t\t}\n\t}()\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n"
+	deferUnrelated := "func F() (err error) {\n\tdefer func() {\n\t\th.Note(nil)\n\t}()\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n"
+	deferLate := "func F(c bool) (err error) {\n\t_, err = arr.GetOne[int]()\n\tif c {\n\t\treturn\n\t}\n\tdefer func() {\n\t\th.Note(err)\n\t}()\n\treturn\n}\n"
 	checkChangedFindings(t, []changedCase{
 		{"first line of the store", stored, []int{13}, []string{"18:2 arr.GetOne via 13"}},
 		{"continuation line of the store", stored, []int{14}, []string{"18:2 arr.GetOne via 13"}},
@@ -218,7 +223,57 @@ func TestChangedFindingsMatchStatementLines(t *testing.T) {
 		{"changed line after the guard", guarded, []int{17}, nil},
 		{"changed guard that encloses the return", enclosing, []int{13}, []string{"15:3 arr.GetOne via 14"}},
 		{"changed case clause that encloses the return", clause, []int{15}, []string{"16:3 arr.GetOne via 13"}},
+		{"changed guard inside a registered deferred literal", deferGuard, []int{14}, []string{"19:2 arr.GetOne via 18"}},
+		{"changed wrap inside a registered deferred literal", deferGuard, []int{15}, []string{"19:2 arr.GetOne via 18"}},
+		{"changed defer line", deferGuard, []int{13}, []string{"19:2 arr.GetOne via 18"}},
+		{"deferred wrap of every non-nil result", deferWrapAll, []int{13, 14, 15, 16, 17, 18, 19}, nil},
+		{"changed deferred literal that does not use the result", deferUnrelated, []int{14}, nil},
+		{"changed deferred literal registered after an early return", deferLate, []int{18}, []string{"20:2 arr.GetOne via 13"}},
 	})
+}
+
+// TestUsesObject checks that usesObject matches reads and writes of the target object and ignores
+// unrelated identifiers and inner declarations that shadow its name.
+func TestUsesObject(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, lit string
+		want      bool
+	}{
+		{"assigns object", "err = nil", true},
+		{"reads object in call argument", "h.Note(err)", true},
+		{"does not name object", "h.Note(nil)", false},
+		{"shadows object name in inner scope", "err := fmt.Errorf(\"x\")\n\t\t_ = err", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := deferUsesResult(t, tc.lit); got != tc.want {
+				t.Errorf("usesObject(%q) = %v, want %v", tc.lit, got, tc.want)
+			}
+		})
+	}
+}
+
+// deferUsesResult parses a function whose deferred literal has lit as its body and reports whether
+// usesObject finds a reference to the function's named error result in that literal.
+func deferUsesResult(t *testing.T, lit string) bool {
+	t.Helper()
+	src := header + "func F() (err error) {\n\tdefer func() {\n\t\t" + lit + "\n\t}()\n\treturn nil\n}\n"
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := declarations(fset, file)
+	fns := errorFuncs(file, info)
+	if len(fns) != 1 {
+		t.Fatalf("got %d functions with an error result, want 1", len(fns))
+	}
+	fl := collect(fns[0].body, anyCall, info, fns[0].named)
+	if len(fl.defers) != 1 {
+		t.Fatalf("got %d defers, want 1", len(fl.defers))
+	}
+	return usesObject(fl.defers[0].lit.Body, info, fl.named)
 }
 
 // checkChangedFindings runs changedFindings on each case in a parallel subtest and compares its

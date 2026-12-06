@@ -87,9 +87,9 @@ func (sp span) contains(line int) bool {
 }
 
 // finding is one return statement that passes on a generic call's error unwrapped; spans holds
-// the lines of the return, of the assignment that stored the error, of each copy that passed it on
-// and of each guard header that governs it, and a change to any of them makes the finding a
-// changed one.
+// the lines of the return, of the assignment that stored the error, of each copy that passed it on,
+// of each guard header that governs it and of each deferred function literal registered before it
+// that uses the named error result, and a change to any of them makes the finding a changed one.
 type finding struct {
 	path  string
 	line  int
@@ -125,12 +125,14 @@ type errorFunc struct {
 
 // deferral is a zero-argument function literal that a defer statement in the function body runs
 // after returns it precedes, paired with the pseudo-variable reaching removes once the defer runs,
-// the pseudo-variable reaching sets when the defer runs, and whether the literal contains a defer.
+// the pseudo-variable reaching sets when the defer runs, whether the literal contains a defer, and
+// whether the literal reads or writes the named error result.
 type deferral struct {
 	lit    *ast.FuncLit
 	mark   types.Object
 	reg    types.Object
 	nested bool
+	uses   bool
 }
 
 // guard is the header of a control statement or switch or select clause and the AST subtree it governs.
@@ -921,7 +923,13 @@ func (fl *flow) noteDefer(s *ast.DeferStmt) {
 	mark := types.NewVar(s.Pos(), nil, "defer", nil)
 	reg := types.NewVar(s.Pos(), nil, "deferred", nil)
 	fl.deferAt[s] = len(fl.defers)
-	fl.defers = append(fl.defers, deferral{lit: lit, mark: mark, reg: reg, nested: hasDefer(lit.Body)})
+	fl.defers = append(fl.defers, deferral{
+		lit:    lit,
+		mark:   mark,
+		reg:    reg,
+		nested: hasDefer(lit.Body),
+		uses:   usesObject(lit.Body, fl.info, fl.named),
+	})
 	fl.names += 2
 	fl.stmts++
 }
@@ -931,6 +939,18 @@ func hasDefer(body *ast.BlockStmt) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		if _, ok := n.(*ast.DeferStmt); ok {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// usesObject reports whether an identifier in body refers to obj at any depth.
+func usesObject(body *ast.BlockStmt, info *types.Info, obj types.Object) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && obj != nil && info.Uses[id] == obj {
 			found = true
 		}
 		return !found
@@ -949,8 +969,9 @@ func identExprs(ids []*ast.Ident) []ast.Expr {
 
 // findings returns the returns of the body that pass on a generic call's error unwrapped, one per
 // assignment of such an error held after any registered defers run (joining before and after states
-// when a defer is registered on only some paths or contains a nested defer), ordered by position;
-// it fails when an iteration in reaching does not settle.
+// when a defer is registered on only some paths or contains a nested defer), with any registered
+// deferred literals that use the named error result added to each finding's spans, ordered by
+// position; it fails when an iteration in reaching does not settle.
 func (fl *flow) findings(fset *token.FileSet) ([]finding, error) {
 	g := cfg.New(fl.body, fl.mayReturn)
 	in, err := fl.reaching(g, fl.unregistered())
@@ -972,7 +993,7 @@ func (fl *flow) findings(fset *token.FileSet) ([]finding, error) {
 		if err != nil {
 			return nil, fmt.Errorf("after defers: %w", err)
 		}
-		found = append(found, fl.returnFindings(fset, r, held)...)
+		found = append(found, withSpans(fl.returnFindings(fset, r, held), fl.deferSpans(fset, at))...)
 	}
 	slices.SortFunc(found, compareFindings)
 	return found, nil
@@ -1347,6 +1368,26 @@ func (fl *flow) guardSpans(fset *token.FileSet, stored token.Pos, r *ast.ReturnS
 		}
 	}
 	return spans
+}
+
+// deferSpans returns the line spans of deferred literals in fl that use the named error result and
+// are registered on at least one path in at.
+func (fl *flow) deferSpans(fset *token.FileSet, at sources) []span {
+	var spans []span
+	for _, d := range fl.defers {
+		if _, ok := at[d.reg]; ok && d.uses {
+			spans = append(spans, lines(fset, d.lit.Pos(), d.lit.End()))
+		}
+	}
+	return spans
+}
+
+// withSpans appends extra to the spans of each finding in found and returns found.
+func withSpans(found []finding, extra []span) []finding {
+	for i := range found {
+		found[i].spans = append(found[i].spans, extra...)
+	}
+	return found
 }
 
 // statement returns the lines of the assignment or variable declaration at pos.

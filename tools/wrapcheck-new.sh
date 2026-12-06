@@ -3,7 +3,7 @@
 # Usage: tools/wrapcheck-new.sh [BASE]   (BASE defaults to origin/main)
 # wrapcheck runs without the goenvoy package exemption of .golangci.yml on every module with a
 # changed Go file, tools/go included, and tools/go/genericwrap filters each module's JSON report to
-# issues whose return, assignment, copy or guard changed and adds its own generic-call findings.
+# issues whose return, assignment, copy, guard or deferred function changed and adds its own generic-call findings.
 # Only added or changed lines count, so a change that only deletes lines (such as a removed guard) is not seen.
 set -euo pipefail
 
