@@ -3,6 +3,7 @@ package sonarr
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/golusoris/goenvoy/arr/v2"
 )
@@ -119,11 +120,19 @@ func (m *ManualImportCandidate) ImportFile() (ManualImportFile, bool) {
 // GetManualImportCandidates lists the files Sonarr offers for manual import,
 // each with its series and episode mapping and its rejections.
 func (c *Client) GetManualImportCandidates(ctx context.Context, opts ManualImportOptions) ([]ManualImportCandidate, error) {
-	return arr.GetManualImportCandidates[ManualImportCandidate](ctx, c.base, "/api/v3/manualimport", arr.ManualImportQuery(opts))
+	candidates, err := arr.GetManualImportCandidates[ManualImportCandidate](ctx, c.base, "/api/v3/manualimport", arr.ManualImportQuery(opts))
+	if err != nil {
+		return nil, fmt.Errorf("sonarr: get manual import candidates: %w", err)
+	}
+	return candidates, nil
 }
 
 // SendManualImport queues the ManualImport command, which imports the given files.
 // The command runs asynchronously: the reply only proves it was queued.
 func (c *Client) SendManualImport(ctx context.Context, mode ImportMode, files []ManualImportFile) (*arr.CommandResponse, error) {
-	return arr.SendManualImport(ctx, c.base, "/api/v3/command", mode, files, ErrNoImportFiles, ErrInvalidImportMode)
+	resp, err := arr.SendManualImport(ctx, c.base, "/api/v3/command", mode, files, ErrNoImportFiles, ErrInvalidImportMode)
+	if err != nil {
+		return nil, fmt.Errorf("sonarr: send manual import: %w", err)
+	}
+	return resp, nil
 }

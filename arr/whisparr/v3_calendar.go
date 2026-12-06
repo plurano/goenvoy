@@ -12,16 +12,28 @@ import (
 func (c *ClientV3) GetCalendar(ctx context.Context, start, end string, unmonitored bool) ([]Movie, error) {
 	path := fmt.Sprintf("/api/v3/calendar?start=%s&end=%s&unmonitored=%t",
 		url.QueryEscape(start), url.QueryEscape(end), unmonitored)
-	return arr.GetList[Movie](ctx, c.base, path)
+	movies, err := arr.GetList[Movie](ctx, c.base, path)
+	if err != nil {
+		return nil, fmt.Errorf("whisparr: get calendar: %w", err)
+	}
+	return movies, nil
 }
 
 // Parse parses a title string and returns matched movie info.
 func (c *ClientV3) Parse(ctx context.Context, title string) (*ParseResultV3, error) {
 	path := "/api/v3/parse?title=" + url.QueryEscape(title)
-	return arr.GetOne[ParseResultV3](ctx, c.base, path)
+	resp, err := arr.GetOne[ParseResultV3](ctx, c.base, path)
+	if err != nil {
+		return nil, fmt.Errorf("whisparr: parse: %w", err)
+	}
+	return resp, nil
 }
 
 // GetCalendarByID returns a single calendar entry by ID.
 func (c *ClientV3) GetCalendarByID(ctx context.Context, id int) (*Movie, error) {
-	return arr.GetOne[Movie](ctx, c.base, fmt.Sprintf("/api/v3/calendar/%d", id))
+	movie, err := arr.GetOne[Movie](ctx, c.base, fmt.Sprintf("/api/v3/calendar/%d", id))
+	if err != nil {
+		return nil, fmt.Errorf("whisparr: get calendar by id: %w", err)
+	}
+	return movie, nil
 }

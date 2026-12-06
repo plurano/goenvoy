@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Check that the Go lines changed since BASE wrap every error they return from another package.
 # Usage: tools/wrapcheck-new.sh [BASE]   (BASE defaults to origin/main)
-# wrapcheck runs without the goenvoy package exemption of .golangci.yml on every module with a
-# changed Go file, tools/go included, and tools/go/genericwrap filters each module's JSON report to
-# issues whose return, assignment, copy, guard or deferred function changed and adds its own generic-call findings.
+# .golangci.yml runs wrapcheck on every line; on modules with a changed Go file (tools/go included),
+# tools/go/genericwrap filters wrapcheck's JSON report to changed error flows and adds generic-call checks.
 # Only added or changed lines count, so a change that only deletes lines (such as a removed guard) is not seen.
 set -euo pipefail
 

@@ -10,5 +10,9 @@ import (
 // GetBlocklistMovie returns blocklist entries for a specific movie.
 func (c *ClientV3) GetBlocklistMovie(ctx context.Context, movieID int) ([]arr.BlocklistResource, error) {
 	path := fmt.Sprintf("/api/v3/blocklist/movie?movieId=%d", movieID)
-	return arr.GetList[arr.BlocklistResource](ctx, c.base, path)
+	blocklists, err := arr.GetList[arr.BlocklistResource](ctx, c.base, path)
+	if err != nil {
+		return nil, fmt.Errorf("whisparr: get blocklist movie: %w", err)
+	}
+	return blocklists, nil
 }

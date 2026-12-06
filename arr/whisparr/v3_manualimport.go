@@ -2,6 +2,7 @@ package whisparr
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"strconv"
 
@@ -89,11 +90,19 @@ func (c *ClientV3) GetManualImportCandidates(ctx context.Context, opts ManualImp
 	}
 	q.Set("filterExistingFiles", strconv.FormatBool(opts.FilterExistingFiles))
 
-	return arr.GetList[ManualImportCandidateV3](ctx, c.base, "/api/v3/manualimport?"+q.Encode())
+	candidates, err := arr.GetList[ManualImportCandidateV3](ctx, c.base, "/api/v3/manualimport?"+q.Encode())
+	if err != nil {
+		return nil, fmt.Errorf("whisparr: get manual import candidates: %w", err)
+	}
+	return candidates, nil
 }
 
 // SendManualImport queues the ManualImport command, which imports the given files.
 // The command runs asynchronously: the reply only proves it was queued.
 func (c *ClientV3) SendManualImport(ctx context.Context, mode ImportMode, files []ManualImportFileV3) (*arr.CommandResponse, error) {
-	return arr.SendManualImport(ctx, c.base, "/api/v3/command", mode, files, ErrNoImportFiles, ErrInvalidImportMode)
+	resp, err := arr.SendManualImport(ctx, c.base, "/api/v3/command", mode, files, ErrNoImportFiles, ErrInvalidImportMode)
+	if err != nil {
+		return nil, fmt.Errorf("whisparr: send manual import: %w", err)
+	}
+	return resp, nil
 }

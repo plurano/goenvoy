@@ -22,5 +22,9 @@ func (c *Client) GetMediaCover(ctx context.Context, seriesID int, filename strin
 		return nil, ErrEmptyFileName
 	}
 	path := fmt.Sprintf("/api/v3/mediacover/%d/%s", seriesID, url.PathEscape(filename))
-	return c.base.GetRaw(ctx, path)
+	data, err := c.base.GetRaw(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("sonarr: get media cover: %w", err)
+	}
+	return data, nil
 }

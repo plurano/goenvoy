@@ -10,5 +10,9 @@ import (
 // GetEditions returns all editions for the given book IDs.
 func (c *Client) GetEditions(ctx context.Context, bookID int) ([]Edition, error) {
 	path := fmt.Sprintf("/api/v1/edition?bookId=%d", bookID)
-	return arr.GetList[Edition](ctx, c.base, path)
+	editions, err := arr.GetList[Edition](ctx, c.base, path)
+	if err != nil {
+		return nil, fmt.Errorf("readarr: get editions: %w", err)
+	}
+	return editions, nil
 }

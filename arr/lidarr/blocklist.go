@@ -10,17 +10,27 @@ import (
 // GetBlocklist returns the blocklisted releases with pagination.
 func (c *Client) GetBlocklist(ctx context.Context, page, pageSize int) (*arr.PagingResource[arr.BlocklistResource], error) {
 	path := fmt.Sprintf("/api/v1/blocklist?page=%d&pageSize=%d", page, pageSize)
-	return arr.GetOne[arr.PagingResource[arr.BlocklistResource]](ctx, c.base, path)
+	out, err := arr.GetOne[arr.PagingResource[arr.BlocklistResource]](ctx, c.base, path)
+	if err != nil {
+		return nil, fmt.Errorf("lidarr: get blocklist: %w", err)
+	}
+	return out, nil
 }
 
 // DeleteBlocklistItem removes a single blocklist entry.
 func (c *Client) DeleteBlocklistItem(ctx context.Context, id int) error {
-	return c.base.Delete(ctx, fmt.Sprintf("/api/v1/blocklist/%d", id), nil, nil)
+	if err := c.base.Delete(ctx, fmt.Sprintf("/api/v1/blocklist/%d", id), nil, nil); err != nil {
+		return fmt.Errorf("lidarr: delete blocklist item: %w", err)
+	}
+	return nil
 }
 
 // DeleteBlocklistBulk removes multiple blocklist entries.
 func (c *Client) DeleteBlocklistBulk(ctx context.Context, ids []int) error {
-	return c.base.Delete(ctx, "/api/v1/blocklist/bulk", &arr.BlocklistBulkResource{IDs: ids}, nil)
+	if err := c.base.Delete(ctx, "/api/v1/blocklist/bulk", &arr.BlocklistBulkResource{IDs: ids}, nil); err != nil {
+		return fmt.Errorf("lidarr: delete blocklist bulk: %w", err)
+	}
+	return nil
 }
 
 // ---------- Queue Extended ----------.

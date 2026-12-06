@@ -9,5 +9,9 @@ import (
 
 // GetHealthByID returns a single health check by ID.
 func (c *ClientV3) GetHealthByID(ctx context.Context, id int) (*arr.HealthCheck, error) {
-	return arr.GetOne[arr.HealthCheck](ctx, c.base, fmt.Sprintf("/api/v3/health/%d", id))
+	check, err := arr.GetOne[arr.HealthCheck](ctx, c.base, fmt.Sprintf("/api/v3/health/%d", id))
+	if err != nil {
+		return nil, fmt.Errorf("whisparr: get health by id: %w", err)
+	}
+	return check, nil
 }

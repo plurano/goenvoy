@@ -46,7 +46,11 @@ type QueueDeleteOptions struct {
 // GetQueue returns the current download queue with pagination.
 func (c *Client) GetQueue(ctx context.Context, page, pageSize int) (*arr.PagingResource[arr.QueueRecord], error) {
 	path := fmt.Sprintf("/api/v1/queue?page=%d&pageSize=%d", page, pageSize)
-	return arr.GetOne[arr.PagingResource[arr.QueueRecord]](ctx, c.base, path)
+	out, err := arr.GetOne[arr.PagingResource[arr.QueueRecord]](ctx, c.base, path)
+	if err != nil {
+		return nil, fmt.Errorf("readarr: get queue: %w", err)
+	}
+	return out, nil
 }
 
 // GetQueueWithOptions returns the download queue using advanced filtering and inclusion options.
@@ -65,48 +69,75 @@ func (c *Client) GetQueueWithOptions(ctx context.Context, opts QueueOptions) (*a
 	}
 
 	path := "/api/v1/queue?" + q.Encode()
-	return arr.GetOne[arr.PagingResource[QueueRecord]](ctx, c.base, path)
+	page, err := arr.GetOne[arr.PagingResource[QueueRecord]](ctx, c.base, path)
+	if err != nil {
+		return nil, fmt.Errorf("readarr: get queue with options: %w", err)
+	}
+	return page, nil
 }
 
 // DeleteQueueItem removes an item from the download queue.
 func (c *Client) DeleteQueueItem(ctx context.Context, id int, removeFromClient, blocklist bool) error {
 	path := fmt.Sprintf("/api/v1/queue/%d?removeFromClient=%t&blocklist=%t", id, removeFromClient, blocklist)
-	return c.base.Delete(ctx, path, nil, nil)
+	if err := c.base.Delete(ctx, path, nil, nil); err != nil {
+		return fmt.Errorf("readarr: delete queue item: %w", err)
+	}
+	return nil
 }
 
 // DeleteQueueItemWithOptions removes an item from the download queue with extended options.
 func (c *Client) DeleteQueueItemWithOptions(ctx context.Context, id int, opts QueueDeleteOptions) error {
 	path := fmt.Sprintf("/api/v1/queue/%d?removeFromClient=%t&blocklist=%t&skipRedownload=%t&changeCategory=%t",
 		id, opts.RemoveFromClient, opts.Blocklist, opts.SkipRedownload, opts.ChangeCategory)
-	return c.base.Delete(ctx, path, nil, nil)
+	if err := c.base.Delete(ctx, path, nil, nil); err != nil {
+		return fmt.Errorf("readarr: delete queue item with options: %w", err)
+	}
+	return nil
 }
 
 // BulkDeleteQueue deletes multiple items from the download queue.
 func (c *Client) BulkDeleteQueue(ctx context.Context, bulk *arr.QueueBulkResource, removeFromClient, blocklist bool) error {
 	path := fmt.Sprintf("/api/v1/queue/bulk?removeFromClient=%t&blocklist=%t", removeFromClient, blocklist)
-	return c.base.Delete(ctx, path, bulk, nil)
+	if err := c.base.Delete(ctx, path, bulk, nil); err != nil {
+		return fmt.Errorf("readarr: bulk delete queue: %w", err)
+	}
+	return nil
 }
 
 // GrabQueueItem grabs a pending release from the queue by its ID.
 func (c *Client) GrabQueueItem(ctx context.Context, id int) error {
-	return c.base.Post(ctx, fmt.Sprintf("/api/v1/queue/grab/%d", id), nil, nil)
+	if err := c.base.Post(ctx, fmt.Sprintf("/api/v1/queue/grab/%d", id), nil, nil); err != nil {
+		return fmt.Errorf("readarr: grab queue item: %w", err)
+	}
+	return nil
 }
 
 // GrabQueueItemsBulk grabs multiple pending releases from the queue.
 func (c *Client) GrabQueueItemsBulk(ctx context.Context, ids []int) error {
-	return c.base.Post(ctx, "/api/v1/queue/grab/bulk", struct {
+	if err := c.base.Post(ctx, "/api/v1/queue/grab/bulk", struct {
 		IDs []int `json:"ids"`
-	}{IDs: ids}, nil)
+	}{IDs: ids}, nil); err != nil {
+		return fmt.Errorf("readarr: grab queue items bulk: %w", err)
+	}
+	return nil
 }
 
 // GetQueueDetails returns detailed information about all items in the queue.
 func (c *Client) GetQueueDetails(ctx context.Context) ([]arr.QueueRecord, error) {
-	return arr.GetList[arr.QueueRecord](ctx, c.base, "/api/v1/queue/details")
+	records, err := arr.GetList[arr.QueueRecord](ctx, c.base, "/api/v1/queue/details")
+	if err != nil {
+		return nil, fmt.Errorf("readarr: get queue details: %w", err)
+	}
+	return records, nil
 }
 
 // GetQueueStatus returns the overall status of the download queue.
 func (c *Client) GetQueueStatus(ctx context.Context) (*arr.QueueStatusResource, error) {
-	return arr.GetOne[arr.QueueStatusResource](ctx, c.base, "/api/v1/queue/status")
+	status, err := arr.GetOne[arr.QueueStatusResource](ctx, c.base, "/api/v1/queue/status")
+	if err != nil {
+		return nil, fmt.Errorf("readarr: get queue status: %w", err)
+	}
+	return status, nil
 }
 
 // ---------- History Extended ----------.

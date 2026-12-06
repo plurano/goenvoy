@@ -196,7 +196,7 @@ func (c *Client) doGetAs(ctx context.Context, token, path string, dst any) error
 func (c *Client) doGet(ctx context.Context, path string, dst any) error {
 	body, status, err := c.DoRaw(ctx, http.MethodGet, path, http.NoBody)
 	if err != nil {
-		return err
+		return fmt.Errorf("tvdb: do get: %w", err)
 	}
 
 	if status < 200 || status >= 300 {
@@ -923,7 +923,7 @@ func (c *Client) post(ctx context.Context, path string, body any) error {
 
 	respBody, status, err := c.DoRaw(ctx, http.MethodPost, path, bytes.NewReader(data))
 	if err != nil {
-		return err
+		return fmt.Errorf("tvdb: post: %w", err)
 	}
 
 	if status < 200 || status >= 300 {

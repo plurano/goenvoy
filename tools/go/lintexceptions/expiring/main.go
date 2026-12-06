@@ -72,7 +72,7 @@ func run(ctx context.Context, root string, files []string, today time.Time, stdo
 	}
 	list, err := lintexceptions.Expiring(entries, today, lintexceptions.LeadDays)
 	if err != nil {
-		return err
+		return fmt.Errorf("expiring: list expiring entries: %w", err)
 	}
 	report := lintexceptions.Markdown(list, len(entries), today, lintexceptions.LeadDays)
 	if _, err := io.WriteString(stdout, report); err != nil {

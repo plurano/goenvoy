@@ -507,9 +507,13 @@ func (c *Client) post(ctx context.Context, path string, body, dst any) error {
 // GetDeviceCode starts the Simkl PIN-based device code flow.
 // Display the returned UserCode and VerificationURL to the user.
 func (c *Client) GetDeviceCode(ctx context.Context) (*DeviceCode, error) {
-	return metadata.PostAs[DeviceCode](ctx, c.post, "/oauth/pin", map[string]string{
+	code, err := metadata.PostAs[DeviceCode](ctx, c.post, "/oauth/pin", map[string]string{
 		"client_id": c.clientID,
 	})
+	if err != nil {
+		return nil, fmt.Errorf("simkl: get device code: %w", err)
+	}
+	return code, nil
 }
 
 // pollInterval calculates the polling ticker duration with a 5-second minimum.
@@ -719,7 +723,11 @@ func (c *Client) GetWatchlistRatings(ctx context.Context, mediaType, status, fie
 
 // SearchRandom finds a random item based on filters.
 func (c *Client) SearchRandom(ctx context.Context, params *RandomSearchParams) (*RandomResult, error) {
-	return metadata.PostAs[RandomResult](ctx, c.post, "/search/random", params)
+	resp, err := metadata.PostAs[RandomResult](ctx, c.post, "/search/random", params)
+	if err != nil {
+		return nil, fmt.Errorf("simkl: search random: %w", err)
+	}
+	return resp, nil
 }
 
 // Movie Genres.
@@ -754,23 +762,39 @@ func (c *Client) BestMovies(ctx context.Context, filter string) ([]BestItem, err
 
 // ScrobbleStart starts a scrobble session for the given item.
 func (c *Client) ScrobbleStart(ctx context.Context, item *ScrobbleRequest) (*ScrobbleResponse, error) {
-	return metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/start", item)
+	resp, err := metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/start", item)
+	if err != nil {
+		return nil, fmt.Errorf("simkl: scrobble start: %w", err)
+	}
+	return resp, nil
 }
 
 // ScrobblePause pauses the current scrobble session.
 func (c *Client) ScrobblePause(ctx context.Context, item *ScrobbleRequest) (*ScrobbleResponse, error) {
-	return metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/pause", item)
+	resp, err := metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/pause", item)
+	if err != nil {
+		return nil, fmt.Errorf("simkl: scrobble pause: %w", err)
+	}
+	return resp, nil
 }
 
 // ScrobbleStop stops the current scrobble session.
 // If progress >= 80%, the item is marked as watched.
 func (c *Client) ScrobbleStop(ctx context.Context, item *ScrobbleRequest) (*ScrobbleResponse, error) {
-	return metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/stop", item)
+	resp, err := metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/stop", item)
+	if err != nil {
+		return nil, fmt.Errorf("simkl: scrobble stop: %w", err)
+	}
+	return resp, nil
 }
 
 // ScrobbleCheckin checks in to an item without real-time tracking.
 func (c *Client) ScrobbleCheckin(ctx context.Context, item *ScrobbleRequest) (*ScrobbleResponse, error) {
-	return metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/checkin", item)
+	resp, err := metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/checkin", item)
+	if err != nil {
+		return nil, fmt.Errorf("simkl: scrobble checkin: %w", err)
+	}
+	return resp, nil
 }
 
 // Sync.
@@ -812,12 +836,20 @@ func (c *Client) GetAllItems(ctx context.Context, mediaType, status, extended, d
 
 // AddToHistory adds items to the user's watched history.
 func (c *Client) AddToHistory(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/history", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/history", items)
+	if err != nil {
+		return nil, fmt.Errorf("simkl: add to history: %w", err)
+	}
+	return resp, nil
 }
 
 // RemoveFromHistory removes items from the user's watched history.
 func (c *Client) RemoveFromHistory(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/history/remove", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/history/remove", items)
+	if err != nil {
+		return nil, fmt.Errorf("simkl: remove from history: %w", err)
+	}
+	return resp, nil
 }
 
 // GetSyncRatings returns all user ratings, optionally filtered by type and rating.
@@ -844,17 +876,29 @@ func (c *Client) GetSyncRatings(ctx context.Context, mediaType, rating, dateFrom
 
 // AddRatings adds ratings for movies and/or shows.
 func (c *Client) AddRatings(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/ratings", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/ratings", items)
+	if err != nil {
+		return nil, fmt.Errorf("simkl: add ratings: %w", err)
+	}
+	return resp, nil
 }
 
 // RemoveRatings removes ratings for movies and/or shows.
 func (c *Client) RemoveRatings(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/ratings/remove", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/ratings/remove", items)
+	if err != nil {
+		return nil, fmt.Errorf("simkl: remove ratings: %w", err)
+	}
+	return resp, nil
 }
 
 // AddToList adds items to a specific Simkl watchlist (e.g., plantowatch, watching).
 func (c *Client) AddToList(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/add-to-list", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/add-to-list", items)
+	if err != nil {
+		return nil, fmt.Errorf("simkl: add to list: %w", err)
+	}
+	return resp, nil
 }
 
 // GetPlaybacks retrieves paused playback sessions.
