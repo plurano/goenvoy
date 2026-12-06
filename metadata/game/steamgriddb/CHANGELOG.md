@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.11](https://github.com/plurano/goenvoy/compare/metadata/game/steamgriddb/v1.0.10...metadata/game/steamgriddb/v1.0.11) (2026-12-06)
+
+
+### Bug Fixes
+
+* keep request URLs out of request-builder errors ([#433](https://github.com/plurano/goenvoy/issues/433)) ([bed3683](https://github.com/plurano/goenvoy/commit/bed36835eb0443536351acaaa4a0f9767aa946a6))
+
 ## [1.0.10](https://github.com/plurano/goenvoy/compare/metadata/game/steamgriddb/v1.0.9...metadata/game/steamgriddb/v1.0.10) (2026-11-28)
 
 

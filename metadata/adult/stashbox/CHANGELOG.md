@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.4](https://github.com/plurano/goenvoy/compare/metadata/adult/stashbox/v2.2.3...metadata/adult/stashbox/v2.2.4) (2026-12-06)
+
+
+### Bug Fixes
+
+* keep base URLs and parse errors out of client errors ([1e52374](https://github.com/plurano/goenvoy/commit/1e5237465713552b9f081130c943c1c1025216e3))
+
 ## [2.2.3](https://github.com/plurano/goenvoy/compare/metadata/adult/stashbox/v2.2.2...metadata/adult/stashbox/v2.2.3) (2026-11-28)
 
 
