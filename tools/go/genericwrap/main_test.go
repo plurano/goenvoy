@@ -159,7 +159,7 @@ func checkFindings(t *testing.T, cases []findingCase) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			found, err := fileFindings("p.go", []byte(header+tc.body))
+			found, err := fileFindings("p.go", []byte(header+tc.body), false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -248,7 +248,7 @@ func checkChangedFindings(t *testing.T, cases []changedCase) {
 // TestFileFindingsRejectsInvalidGo checks that a parse error fails the run.
 func TestFileFindingsRejectsInvalidGo(t *testing.T) {
 	t.Parallel()
-	if _, err := fileFindings("bad.go", []byte("package p\nfunc {")); err == nil {
+	if _, err := fileFindings("bad.go", []byte("package p\nfunc {"), false); err == nil {
 		t.Fatal("want a parse error")
 	}
 }
@@ -292,7 +292,7 @@ func findingsInTwoPasses(t *testing.T, body string) error {
 	if len(fns) != 1 {
 		t.Fatalf("got %d functions with an error result, want 1", len(fns))
 	}
-	fl := collect(fns[0].body, importNames(file), info, fns[0].named)
+	fl := collect(fns[0].body, genericSource(importNames(file)), info, fns[0].named)
 	// Why: zero facts leaves a bound of two passes, so the cases measure the bound itself.
 	fl.facts = 0
 	_, err = fl.findings(fset)
@@ -589,5 +589,196 @@ func write(t *testing.T, root, name, content string) {
 	}
 	if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestAnyCall checks that anyCall matches direct, parenthesised, selector and generic calls and
+// rejects non-call expressions.
+func TestAnyCall(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, expr, want string
+		wantOK           bool
+	}{
+		{"plain call", "f(x)", "f", true},
+		{"parenthesised call", "(f(x))", "f", true},
+		{"selector call", "h.Read(x)", "h.Read", true},
+		{"generic call", "arr.GetOne[int](x)", "arr.GetOne[int]", true},
+		{"identifier", "err", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			expr, err := parser.ParseExpr(tc.expr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, ok := anyCall(expr)
+			if ok != tc.wantOK || got != tc.want {
+				t.Errorf("anyCall(%s) = (%q, %v), want (%q, %v)", tc.expr, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}
+
+// wrapcheckCase is one report payload, changed-line map and expected result for TestWrapcheckIssues.
+type wrapcheckCase struct {
+	name    string
+	changed map[string]*lineSet
+	report  string
+	want    []string
+	wantErr string
+}
+
+// TestWrapcheckIssues checks JSON decoding, path resolution and changed-flow filtering for
+// wrapcheck reports.
+func TestWrapcheckIssues(t *testing.T) {
+	t.Parallel()
+	const body = header + "func F() error {\n\tv, err := h.Read()\n\t_ = v\n\treturn err\n}\n"
+	root, outside := t.TempDir(), t.TempDir()
+	write(t, root, "p/p.go", body)
+	write(t, root, "p/b.go", body)
+	write(t, root, "p/unchanged.go", body)
+	write(t, root, "p/p_test.go", body)
+	write(t, outside, "other.go", "package other\n")
+	for _, tc := range append(wrapcheckKeepCases(root), wrapcheckErrorCases(root, outside)...) {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			checkWrapcheckCase(t, root, tc)
+		})
+	}
+}
+
+// wrapcheckKeepCases returns the kept, dropped, empty and sorted cases for TestWrapcheckIssues.
+func wrapcheckKeepCases(root string) []wrapcheckCase {
+	const msg = "error returned from external package is unwrapped"
+	pFile := filepath.Join(root, "p", "p.go")
+	bFile := filepath.Join(root, "p", "b.go")
+	uFile := filepath.Join(root, "p", "unchanged.go")
+	tFile := filepath.Join(root, "p", "p_test.go")
+	wantLine := "p/p.go:15:9: " + msg + " (wrapcheck)"
+	return []wrapcheckCase{
+		{"kept because the issue line changed", map[string]*lineSet{"p/p.go": linesAt(15)}, reportJSON(issueJSON("wrapcheck", pFile, 15, 9, msg)), []string{wantLine}, ""},
+		{"kept because only the assignment line changed", map[string]*lineSet{"p/p.go": linesAt(13)}, reportJSON(issueJSON("wrapcheck", pFile, 15, 9, msg)), []string{wantLine}, ""},
+		{"dropped because nothing of its flow changed", map[string]*lineSet{"p/p.go": linesAt(14)}, reportJSON(issueJSON("wrapcheck", pFile, 15, 9, msg)), nil, ""},
+		{"dropped because its file is unchanged", map[string]*lineSet{"p/p.go": linesAt(15)}, reportJSON(issueJSON("wrapcheck", uFile, 15, 9, msg)), nil, ""},
+		{"dropped for a _test.go file", map[string]*lineSet{"p/p_test.go": {all: true}}, reportJSON(issueJSON("wrapcheck", tFile, 15, 9, msg)), nil, ""},
+		{"Issues null", map[string]*lineSet{"p/p.go": linesAt(15)}, `{"Issues":null,"Report":{"Linters":[{"Name":"wrapcheck"}]}}`, nil, ""},
+		{"Issues empty", map[string]*lineSet{"p/p.go": linesAt(15)}, `{"Issues":[],"Report":{"Linters":[{"Name":"wrapcheck"}]}}`, nil, ""},
+		{
+			"sorts numerically by path, line and column",
+			map[string]*lineSet{"p/b.go": {all: true}, "p/p.go": {all: true}},
+			reportJSON(
+				issueJSON("wrapcheck", pFile, 15, 10, msg),
+				issueJSON("wrapcheck", pFile, 15, 2, msg),
+				issueJSON("wrapcheck", pFile, 9, 1, msg),
+				issueJSON("wrapcheck", bFile, 15, 9, msg),
+			),
+			[]string{
+				"p/b.go:15:9: " + msg + " (wrapcheck)",
+				"p/p.go:9:1: " + msg + " (wrapcheck)",
+				"p/p.go:15:2: " + msg + " (wrapcheck)",
+				"p/p.go:15:10: " + msg + " (wrapcheck)",
+			},
+			"",
+		},
+	}
+}
+
+// wrapcheckErrorCases returns the malformed, out-of-root and wrong-linter cases for TestWrapcheckIssues.
+func wrapcheckErrorCases(root, outside string) []wrapcheckCase {
+	pFile := filepath.Join(root, "p", "p.go")
+	extFile := filepath.Join(outside, "other.go")
+	changed := map[string]*lineSet{"p/p.go": linesAt(15)}
+	return []wrapcheckCase{
+		{"Filename relative", changed, reportJSON(issueJSON("wrapcheck", "p/p.go", 15, 9, "unwrapped")), nil, "absolute"},
+		{"Filename outside root", changed, reportJSON(issueJSON("wrapcheck", extFile, 1, 1, "unwrapped")), nil, "outside the repository"},
+		{"FromLinter typecheck", changed, reportJSON(issueJSON("typecheck", pFile, 15, 9, "undefined: x")), nil, "typecheck"},
+		{"missing Issues key", changed, `{"Report":{}}`, nil, "Issues"},
+		{"missing Report key", changed, `{"Issues":[]}`, nil, "Report"},
+		{"Report.Error set", changed, `{"Issues":[],"Report":{"Error":"can't load package"}}`, nil, "can't load package"},
+		{"malformed JSON", changed, `{"Issues":`, nil, "decode"},
+		{"invalid Line", changed, reportJSON(issueJSON("wrapcheck", pFile, 0, 1, "unwrapped")), nil, "invalid position"},
+		{"invalid Column", changed, reportJSON(issueJSON("wrapcheck", pFile, 1, -1, "unwrapped")), nil, "invalid position"},
+	}
+}
+
+// checkWrapcheckCase writes tc.report to a temp file and checks wrapcheckIssues against tc.
+func checkWrapcheckCase(t *testing.T, root string, tc wrapcheckCase) {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, dir, "report.json", tc.report)
+	got, err := wrapcheckIssues(root, tc.changed, []string{filepath.Join(dir, "report.json")})
+	if tc.wantErr != "" {
+		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Fatalf("got err %v, want one containing %q", err, tc.wantErr)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.Join(got, "|") != strings.Join(tc.want, "|") {
+		t.Errorf("got %q, want %q", got, tc.want)
+	}
+}
+
+// issueJSON encodes one golangci-lint JSON issue object.
+func issueJSON(linter, file string, line, col int, text string) string {
+	return `{"FromLinter":` + strconv.Quote(linter) +
+		`,"Text":` + strconv.Quote(text) +
+		`,"Pos":{"Filename":` + strconv.Quote(file) +
+		`,"Line":` + strconv.Itoa(line) +
+		`,"Column":` + strconv.Itoa(col) + `}}`
+}
+
+// reportJSON wraps raw issue objects in a golangci-lint JSON report envelope.
+func reportJSON(issues ...string) string {
+	return `{"Issues":[` + strings.Join(issues, ",") + `],"Report":{"Linters":[{"Name":"wrapcheck"}]}}`
+}
+
+// linesAt returns a lineSet marking lines as changed.
+func linesAt(lines ...int) *lineSet {
+	set := &lineSet{lines: map[int]bool{}}
+	for _, line := range lines {
+		set.lines[line] = true
+	}
+	return set
+}
+
+// TestRunWrapcheck checks that run prints wrapcheck issues tied to changed assignments and refuses
+// more than maxWrapcheckFiles report flags.
+func TestRunWrapcheck(t *testing.T) {
+	t.Parallel()
+	root, reports := t.TempDir(), t.TempDir()
+	git(t, root, "init", "-q", "--template=")
+	baseBody := header + "func local() (int, error) { return 0, nil }\n\nfunc F() (int, error) {\n\tv, err := local()\n\treturn v, err\n}\n"
+	write(t, root, "p/p.go", baseBody)
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "base")
+	git(t, root, "branch", "-q", "base")
+
+	changedBody := header + "func local() (int, error) { return 0, nil }\n\nfunc F() (int, error) {\n\tv, err := h.Read()\n\treturn v, err\n}\n"
+	write(t, root, "p/p.go", changedBody)
+	text := "error returned from external package is unwrapped"
+	write(t, reports, "wrapcheck.json", reportJSON(issueJSON("wrapcheck", filepath.Join(root, "p", "p.go"), 16, 12, text)))
+	report := filepath.Join(reports, "wrapcheck.json")
+
+	var out strings.Builder
+	err := run(context.Background(), []string{"-C", root, "-base", "base", "-wrapcheck", report}, &out)
+	if !errors.Is(err, errFindings) {
+		t.Fatalf("got %v, want errFindings", err)
+	}
+	want := "p/p.go:16:12: " + text + " (wrapcheck)\n"
+	if out.String() != want {
+		t.Errorf("got %q, want %q", out.String(), want)
+	}
+
+	many := make([]string, 0, 4+2*(maxWrapcheckFiles+1))
+	many = append(many, "-C", root, "-base", "base")
+	for range maxWrapcheckFiles + 1 {
+		many = append(many, "-wrapcheck", report)
+	}
+	if err := run(context.Background(), many, &strings.Builder{}); err == nil || errors.Is(err, errFindings) {
+		t.Errorf("401 -wrapcheck flags: got %v, want a flag error", err)
 	}
 }

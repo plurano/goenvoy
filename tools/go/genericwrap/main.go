@@ -9,6 +9,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -40,6 +41,12 @@ const (
 	maxFiles     = 10_000
 	// maxSourceBytes bounds the bytes read from one Go source file.
 	maxSourceBytes = 4 << 20
+	// maxReportBytes bounds the bytes read from one golangci-lint JSON report.
+	maxReportBytes = 64 << 20
+	// maxWrapcheckFiles bounds the number of -wrapcheck flags accepted in one run.
+	maxWrapcheckFiles = 400
+	// maxWrapcheckIssues bounds the total wrapcheck issues read across all reports in one run.
+	maxWrapcheckIssues = 100_000
 )
 
 // errFindings marks a run that completed and reported at least one return.
@@ -72,6 +79,11 @@ func (s *lineSet) touches(sp span) bool {
 // span is the first and last line of a statement.
 type span struct {
 	first, last int
+}
+
+// contains reports whether line lies within sp.
+func (sp span) contains(line int) bool {
+	return sp.first <= line && line <= sp.last
 }
 
 // finding is one return statement that passes on a generic call's error unwrapped; spans holds
@@ -127,15 +139,15 @@ type guard struct {
 	node     ast.Node
 }
 
-// flow holds what one function body needs to follow a generic call's error to its returns: the
-// body, the conditions and nil tagged-switch cases its control-flow graph tests, the select
-// receives its case bodies run, the control headers that guard its paths, the zero-argument
-// function literals its defer statements register, the end of each assignment and variable
-// declaration by its position, the statement counts that bound the fixed-point iteration, and the
-// declaration of the named error result.
+// flow holds what one function body needs to follow a matched call's error to its returns: the
+// body, the call matcher, the conditions and nil tagged-switch cases its control-flow graph tests,
+// the select receives its case bodies run, the control headers that guard its paths, the
+// zero-argument function literals its defer statements register, the end of each assignment and
+// variable declaration by its position, the statement counts that bound the fixed-point iteration,
+// and the declaration of the named error result.
 type flow struct {
 	info    *types.Info
-	imports map[string]bool
+	source  func(ast.Expr) (string, bool)
 	body    *ast.BlockStmt
 	conds   map[ast.Expr]bool
 	tagNil  map[ast.Expr]types.Object
@@ -186,37 +198,301 @@ func main() {
 	}
 }
 
-// run checks the Go files changed since -base in the repository at -C and prints each finding.
+// options holds the parsed command-line flags for one genericwrap run.
+type options struct {
+	base    string
+	root    string
+	reports []string
+}
+
+// reportPos is the source position of one golangci-lint JSON issue.
+type reportPos struct {
+	Filename string `json:"Filename"`
+	Line     int    `json:"Line"`
+	Column   int    `json:"Column"`
+}
+
+// reportIssue is the subset of one golangci-lint JSON issue that genericwrap reads.
+type reportIssue struct {
+	FromLinter string    `json:"FromLinter"`
+	Text       string    `json:"Text"`
+	Pos        reportPos `json:"Pos"`
+}
+
+// reportMeta is the subset of the golangci-lint JSON Report object that genericwrap reads.
+type reportMeta struct {
+	Error string `json:"Error"`
+}
+
+// keptIssue is one wrapcheck issue whose return statement or reaching error flow changed.
+type keptIssue struct {
+	path string
+	line int
+	col  int
+	text string
+}
+
+// String formats the issue with its repository-relative path and wrapcheck suffix.
+func (k keptIssue) String() string {
+	return fmt.Sprintf("%s:%d:%d: %s (wrapcheck)", k.path, k.line, k.col, k.text)
+}
+
+// issueFilter filters golangci-lint wrapcheck JSON reports to issues on changed error flows.
+type issueFilter struct {
+	realRoot string
+	changed  map[string]*lineSet
+	flows    map[string][]finding
+	seen     int
+}
+
+// run checks the Go files changed since -base in the repository at -C, filters any -wrapcheck
+// reports to changed error flows, and prints each finding.
 func run(ctx context.Context, args []string, output io.Writer) error {
+	opts, err := parseOptions(args)
+	if err != nil {
+		return err
+	}
+	changed, err := changedLines(ctx, opts.root, opts.base)
+	if err != nil {
+		return err
+	}
+	found, err := checkFiles(opts.root, changed)
+	if err != nil {
+		return err
+	}
+	var issues []string
+	if len(opts.reports) > 0 {
+		issues, err = wrapcheckIssues(opts.root, changed, opts.reports)
+		if err != nil {
+			return err
+		}
+	}
+	if err := printFindings(output, found, issues); err != nil {
+		return err
+	}
+	if total := len(found) + len(issues); total > 0 {
+		return fmt.Errorf("%w: %d", errFindings, total)
+	}
+	return nil
+}
+
+// parseOptions parses args and validates flag bounds and revision syntax.
+func parseOptions(args []string) (options, error) {
+	var opts options
 	flags := flag.NewFlagSet("genericwrap", flag.ContinueOnError)
-	base := flags.String("base", "origin/main", "revision to compare the working tree against")
-	root := flags.String("C", ".", "repository root")
+	flags.StringVar(&opts.base, "base", "origin/main", "revision to compare the working tree against")
+	flags.StringVar(&opts.root, "C", ".", "repository root")
+	flags.Func("wrapcheck", "golangci-lint wrapcheck JSON report to filter (repeatable)", func(file string) error {
+		if len(opts.reports) >= maxWrapcheckFiles {
+			return fmt.Errorf("more than %d -wrapcheck files", maxWrapcheckFiles)
+		}
+		opts.reports = append(opts.reports, file)
+		return nil
+	})
 	if err := flags.Parse(args); err != nil {
-		return fmt.Errorf("genericwrap flags: %w", err)
+		return options{}, fmt.Errorf("genericwrap flags: %w", err)
 	}
 	if flags.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments %q", flags.Args())
+		return options{}, fmt.Errorf("unexpected arguments %q", flags.Args())
 	}
-	if strings.HasPrefix(*base, "-") {
-		return fmt.Errorf("-base %q: want a revision, not an option", *base)
+	if strings.HasPrefix(opts.base, "-") {
+		return options{}, fmt.Errorf("-base %q: want a revision, not an option", opts.base)
 	}
-	changed, err := changedLines(ctx, *root, *base)
-	if err != nil {
-		return err
-	}
-	found, err := checkFiles(*root, changed)
-	if err != nil {
-		return err
-	}
+	return opts, nil
+}
+
+// printFindings writes genericwrap findings followed by filtered wrapcheck issue lines to output.
+func printFindings(output io.Writer, found []finding, issues []string) error {
 	for _, f := range found {
 		if _, err := fmt.Fprintln(output, f); err != nil {
 			return fmt.Errorf("write finding: %w", err)
 		}
 	}
-	if len(found) > 0 {
-		return fmt.Errorf("%w: %d", errFindings, len(found))
+	for _, line := range issues {
+		if _, err := fmt.Fprintln(output, line); err != nil {
+			return fmt.Errorf("write finding: %w", err)
+		}
 	}
 	return nil
+}
+
+// wrapcheckIssues reads the golangci-lint JSON reports in files and returns the formatted wrapcheck
+// issues whose return statement or reaching error flow touches a changed line in changed.
+func wrapcheckIssues(root string, changed map[string]*lineSet, files []string) ([]string, error) {
+	if len(files) > maxWrapcheckFiles {
+		return nil, fmt.Errorf("more than %d -wrapcheck files", maxWrapcheckFiles)
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, fmt.Errorf("resolve root %s: %w", root, err)
+	}
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return nil, fmt.Errorf("resolve root %s: %w", root, err)
+	}
+	filter := &issueFilter{
+		realRoot: realRoot,
+		changed:  changed,
+		flows:    map[string][]finding{},
+	}
+	var kept []keptIssue
+	for _, file := range files {
+		more, err := filter.readFile(file)
+		if err != nil {
+			return nil, err
+		}
+		kept = append(kept, more...)
+	}
+	slices.SortFunc(kept, compareIssues)
+	lines := make([]string, len(kept))
+	for i, k := range kept {
+		lines[i] = k.String()
+	}
+	return lines, nil
+}
+
+// readFile parses one report file and keeps the validated wrapcheck issues on changed error flows.
+func (f *issueFilter) readFile(file string) ([]keptIssue, error) {
+	issues, err := parseReport(file)
+	if err != nil {
+		return nil, err
+	}
+	f.seen += len(issues)
+	if f.seen > maxWrapcheckIssues {
+		return nil, fmt.Errorf("wrapcheck issues exceed %d", maxWrapcheckIssues)
+	}
+	var kept []keptIssue
+	for _, issue := range issues {
+		item, keep, err := f.keepIssue(file, issue)
+		if err != nil {
+			return nil, err
+		}
+		if keep {
+			kept = append(kept, item)
+		}
+	}
+	return kept, nil
+}
+
+// parseReport reads and validates the top-level structure of one golangci-lint JSON report.
+func parseReport(file string) ([]reportIssue, error) {
+	data, err := readBounded(file, maxReportBytes)
+	if err != nil {
+		return nil, fmt.Errorf("wrapcheck report %s: %w", file, err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return nil, fmt.Errorf("decode wrapcheck report %s: %w", file, err)
+	}
+	rawIssues, hasIssues := top["Issues"]
+	rawReport, hasReport := top["Report"]
+	if !hasIssues || !hasReport {
+		return nil, fmt.Errorf("wrapcheck report %s: want Issues and Report keys", file)
+	}
+	var meta reportMeta
+	if err := json.Unmarshal(rawReport, &meta); err != nil {
+		return nil, fmt.Errorf("decode wrapcheck report %s Report: %w", file, err)
+	}
+	if meta.Error != "" {
+		return nil, fmt.Errorf("wrapcheck report %s: %s", file, meta.Error)
+	}
+	var issues []reportIssue
+	if err := json.Unmarshal(rawIssues, &issues); err != nil {
+		return nil, fmt.Errorf("decode wrapcheck report %s Issues: %w", file, err)
+	}
+	return issues, nil
+}
+
+// keepIssue validates issue from report and reports whether its return or reaching flow changed.
+func (f *issueFilter) keepIssue(report string, issue reportIssue) (keptIssue, bool, error) {
+	if issue.FromLinter != "wrapcheck" {
+		return keptIssue{}, false, fmt.Errorf("wrapcheck report %s: unexpected linter %q: %s", report, issue.FromLinter, issue.Text)
+	}
+	if issue.Pos.Line < 1 || issue.Pos.Column < 0 {
+		return keptIssue{}, false, fmt.Errorf("wrapcheck report %s: invalid position %d:%d", report, issue.Pos.Line, issue.Pos.Column)
+	}
+	name, err := repoPath(f.realRoot, issue.Pos.Filename)
+	if err != nil {
+		return keptIssue{}, false, fmt.Errorf("wrapcheck report %s: %w", report, err)
+	}
+	set, ok := f.changed[name]
+	if !ok || !checked(name) {
+		return keptIssue{}, false, nil
+	}
+	keep, err := f.touchesFlow(name, set, issue.Pos.Line)
+	if err != nil {
+		return keptIssue{}, false, err
+	}
+	if !keep {
+		return keptIssue{}, false, nil
+	}
+	return keptIssue{path: name, line: issue.Pos.Line, col: issue.Pos.Column, text: issue.Text}, true, nil
+}
+
+// repoPath resolves filename against realRoot and returns its slash-separated repository-relative path.
+func repoPath(realRoot, filename string) (string, error) {
+	if !filepath.IsAbs(filename) {
+		return "", fmt.Errorf("issue path %q: want an absolute path", filename)
+	}
+	resolved, err := filepath.EvalSymlinks(filename)
+	if err != nil {
+		return "", fmt.Errorf("resolve issue path %s: %w", filename, err)
+	}
+	rel, err := filepath.Rel(realRoot, resolved)
+	if err != nil {
+		return "", fmt.Errorf("issue path %s outside the repository: %w", filename, err)
+	}
+	slash := filepath.ToSlash(rel)
+	if slash == ".." || strings.HasPrefix(slash, "../") || filepath.IsAbs(rel) || strings.HasPrefix(slash, "/") {
+		return "", fmt.Errorf("issue path %s is outside the repository", filename)
+	}
+	return slash, nil
+}
+
+// touchesFlow reports whether line in name changed directly or lies on a return whose error flow
+// touches a changed line in set.
+func (f *issueFilter) touchesFlow(name string, set *lineSet, line int) (bool, error) {
+	if set.has(line) {
+		return true, nil
+	}
+	inFile, err := f.fileFlows(name)
+	if err != nil {
+		return false, err
+	}
+	// Why: wrapcheck mode counts every call as an origin, so an issue may be kept for a changed line of another origin on the same return, which keeps more issues, never fewer.
+	for _, fl := range inFile {
+		if fl.spans[0].contains(line) && slices.ContainsFunc(fl.spans, set.touches) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// fileFlows returns the cached wrapcheck-mode findings for name, reading and parsing it once.
+func (f *issueFilter) fileFlows(name string) ([]finding, error) {
+	if cached, ok := f.flows[name]; ok {
+		return cached, nil
+	}
+	src, err := readBounded(filepath.Join(f.realRoot, filepath.FromSlash(name)), maxSourceBytes)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
+	found, err := fileFindings(name, src, true)
+	if err != nil {
+		return nil, err
+	}
+	f.flows[name] = found
+	return found, nil
+}
+
+// compareIssues orders kept wrapcheck issues by path, line, column and message text.
+func compareIssues(a, b keptIssue) int {
+	return cmp.Or(
+		strings.Compare(a.path, b.path),
+		cmp.Compare(a.line, b.line),
+		cmp.Compare(a.col, b.col),
+		strings.Compare(a.text, b.text),
+	)
 }
 
 // changedLines returns the lines added since the merge base of base and HEAD, per Go file,
@@ -377,7 +653,7 @@ func changedFindings(root, name string, set *lineSet) ([]finding, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", name, err)
 	}
-	inFile, err := fileFindings(name, src)
+	inFile, err := fileFindings(name, src, false)
 	if err != nil {
 		return nil, err
 	}
@@ -428,19 +704,23 @@ func checked(name string) bool {
 	return !slices.Contains(strings.Split(path.Dir(name), "/"), "testdata")
 }
 
-// fileFindings returns every return in src that passes on a generic call's error unwrapped; it
-// fails when src does not parse or when the iteration for one of its functions does not settle.
-func fileFindings(name string, src []byte) ([]finding, error) {
+// fileFindings returns every return in src that passes on a matched call's error unwrapped: any
+// call when wrapcheck is true, else a generic call to an imported package; it fails when src does
+// not parse or when the iteration for one of its functions does not settle.
+func fileFindings(name string, src []byte, wrapcheck bool) ([]finding, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", name, err)
 	}
-	imports := importNames(file)
+	source := anyCall
+	if !wrapcheck {
+		source = genericSource(importNames(file))
+	}
 	info := declarations(fset, file)
 	var found []finding
 	for _, fn := range errorFuncs(file, info) {
-		more, err := collect(fn.body, imports, info, fn.named).findings(fset)
+		more, err := collect(fn.body, source, info, fn.named).findings(fset)
 		if err != nil {
 			return nil, fmt.Errorf("check %s: %w", name, err)
 		}
@@ -536,11 +816,11 @@ func namedResult(fn *ast.FuncType) *ast.Ident {
 // collect walks one function body, outside nested function literals (checked on their own), for
 // the conditions of its if, for and tagless switch statements, the nil cases of its tagged
 // switches, the receives of its select cases, its control headers, its deferred literals and the
-// end of each assignment, and counts its statements to bound the iteration; named is the error
-// result, or nil.
-func collect(body *ast.BlockStmt, imports map[string]bool, info *types.Info, named *ast.Ident) *flow {
+// end of each assignment, and counts its statements to bound the iteration; source matches tracked
+// calls and named is the error result, or nil.
+func collect(body *ast.BlockStmt, source func(ast.Expr) (string, bool), info *types.Info, named *ast.Ident) *flow {
 	fl := &flow{
-		info: info, imports: imports, body: body,
+		info: info, source: source, body: body,
 		conds: map[ast.Expr]bool{}, tagNil: map[ast.Expr]types.Object{},
 		comms: map[ast.Stmt]bool{}, ends: map[token.Pos]token.Pos{},
 		deferAt: map[*ast.DeferStmt]int{},
@@ -840,16 +1120,16 @@ func copied(held map[site]string, pos token.Pos) map[site]string {
 	return out
 }
 
-// callFor returns the generic call whose error lhs entry i receives: the single right-hand side's
+// callFor returns the matched call whose error lhs entry i receives: the single right-hand side's
 // call for the last entry, the paired right-hand side's call when both sides have the same length,
 // and "" for any other entry or shape.
 func (fl *flow) callFor(lhs, rhs []ast.Expr, i int) string {
 	var call string
 	switch {
 	case len(rhs) == 1 && i == len(lhs)-1:
-		call, _ = genericCall(rhs[0], fl.imports)
+		call, _ = fl.source(rhs[0])
 	case len(rhs) == len(lhs) && len(lhs) > 1:
-		call, _ = genericCall(rhs[i], fl.imports)
+		call, _ = fl.source(rhs[i])
 	}
 	return call
 }
@@ -926,13 +1206,13 @@ func isNil(expr ast.Expr) bool {
 	return ok && id.Name == "nil"
 }
 
-// held returns the generic-call errors the function's error result holds once r runs in state at:
-// r's own generic call when its last expression is one, what the named error result held on a bare
+// held returns the matched-call errors the function's error result holds once r runs in state at:
+// r's own matched call when its last expression is one, what the named error result held on a bare
 // return, or what the last returned variable held.
 func (fl *flow) held(r *ast.ReturnStmt, at sources) map[site]string {
 	if n := len(r.Results); n > 0 {
 		last := r.Results[n-1]
-		if call, ok := genericCall(last, fl.imports); ok {
+		if call, ok := fl.source(last); ok {
 			return map[site]string{{stored: r.Pos()}: call}
 		}
 		return at[fl.object(last)]
@@ -999,7 +1279,7 @@ func (fl *flow) anyRegistered(at sources) bool {
 // deferred runs the reaching-definitions pass over lit starting from state and merges the states
 // at every return of lit.
 func (fl *flow) deferred(lit *ast.FuncLit, state sources) (sources, error) {
-	sub := collect(lit.Body, fl.imports, fl.info, nil)
+	sub := collect(lit.Body, fl.source, fl.info, nil)
 	maps.Copy(fl.ends, sub.ends)
 	sub.facts = (fl.names + sub.names + 1) * (fl.stmts + sub.stmts + 2) * (fl.stmts + sub.stmts + 2)
 	g := cfg.New(lit.Body, sub.mayReturn)
@@ -1131,4 +1411,20 @@ func genericCall(expr ast.Expr, imports map[string]bool) (string, bool) {
 		return "", false
 	}
 	return pkg.Name + "." + sel.Sel.Name, true
+}
+
+// genericSource returns a call matcher for generic calls to the imported packages in imports.
+func genericSource(imports map[string]bool) func(ast.Expr) (string, bool) {
+	return func(e ast.Expr) (string, bool) {
+		return genericCall(e, imports)
+	}
+}
+
+// anyCall returns the callee text of expr when expr, inside any parentheses, is a call expression.
+func anyCall(expr ast.Expr) (string, bool) {
+	call, ok := ast.Unparen(expr).(*ast.CallExpr)
+	if !ok {
+		return "", false
+	}
+	return types.ExprString(call.Fun), true
 }

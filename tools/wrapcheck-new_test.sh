@@ -53,7 +53,9 @@ printf '%s\n' '// Package plantedhelper stands in for a shared goenvoy helper mo
   '// Get fails the way arr.GetOne fails.' \
   'func Get[T any](name string) (*T, error) {' '	return nil, errors.New("plantedhelper: get " + name)' '}' '' \
   '// Check fails the way a generic helper check fails.' \
-  'func Check[T any](name string) error {' '	return errors.New("plantedhelper: check " + name)' '}' > "$HELPER/helper.go"
+  'func Check[T any](name string) error {' '	return errors.New("plantedhelper: check " + name)' '}' '' \
+  '// Find fails the way a plain helper request fails.' \
+  'func Find(name string) (*int, error) {' '	return nil, errors.New("plantedhelper: find " + name)' '}' > "$HELPER/helper.go"
 printf '%s\n' 'module example.com/planted' '' 'go 1.21' '' \
   'require github.com/golusoris/goenvoy/plantedhelper v0.0.0' '' \
   'replace github.com/golusoris/goenvoy/plantedhelper => ../plantedhelper' > "$MOD/go.mod"
@@ -159,10 +161,10 @@ fi
 echo "ok   tooling change: tools/go is linted and its unwrapped return refused"
 rm -r "$REPO/tools/go/plantedtool"
 
-# Why: golangci-lint cannot match issues in a file whose diff header git quotes, so such a name fails closed.
+# Why: git quotes a file name with a control character, a double quote or a backslash in diff headers, so such a name fails closed.
 for name in $'tab\tname.go' 'quote"name.go' 'back\slash.go'; do
   printf '%s\n' 'package plantedhelper' > "$HELPER/$name"
-  expect_status "file name git quotes in diff headers: $(printf '%q' "$name")" 2 "which git quotes and golangci-lint cannot match" run_check base
+  expect_status "file name git quotes in diff headers: $(printf '%q' "$name")" 2 "which git quotes in diff headers; this check refuses such names" run_check base
   rm -- "$HELPER/$name"
 done
 
@@ -198,6 +200,9 @@ expect_refusal "generic call changed on the continuation line of its return" \
   "planted.go:43:2: error from plantedhelper.Check[...]" run_check base
 write_spans "$split_base" "$copy_base" "$spread_base" '_ = len(name)'
 expect_pass "another line changed in a function whose unwrapped return predates the base" run_check base
+write_spans 'plantedhelper.Find(name)' "$copy_base" "$spread_base" "$note_base"
+expect_refusal "plain helper call changed on the continuation line of its assignment, its return not" "planted.go:26:" run_check base
+expect_refusal "plain helper call refusal names wrapcheck" "plantedhelper.Find(name string) (*int, error) (wrapcheck)" run_check base
 fixture_git checkout -q -- planted/planted.go
 
 expect_status "base that looks like an option" 2 "want a revision, not an option" run_check --output=x

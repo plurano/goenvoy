@@ -169,10 +169,10 @@ jobs:
   # exceptions in .golangci.yml expire, and this job fails once one has (#141).
   # tools/go is linted here because the discover matrix holds only released modules.
   # Linux only: no tools/go file has a GOOS or GOARCH build constraint or an OS file suffix, so one Linux run lints every file, as the module Lint jobs do.
-  # It also refuses an error returned unwrapped on a Go line the pull request
-  # changes (tools/wrapcheck-new.sh): wrapcheck without the goenvoy package
-  # exemption, plus tools/go/genericwrap for calls with explicit type
-  # arguments, which wrapcheck skips. The job keeps its required-check name.
+  # It also refuses an unwrapped error return whose return, assignment, copy or
+  # guard the pull request changes (tools/wrapcheck-new.sh): wrapcheck without
+  # the goenvoy package exemption, filtered by tools/go/genericwrap, plus
+  # genericwrap's generic-call check. The job keeps its required-check name.
   lint-exceptions:
     name: Dated lint exceptions
     runs-on: ubuntu-26.04

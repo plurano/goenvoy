@@ -1,39 +1,17 @@
 #!/usr/bin/env bash
 # Check that the Go lines changed since BASE wrap every error they return from another package.
 # Usage: tools/wrapcheck-new.sh [BASE]   (BASE defaults to origin/main)
-# Two checks run: wrapcheck without the goenvoy package exemption of .golangci.yml, on every module
-# with a changed Go file, tools/go included, and tools/go/genericwrap for calls with explicit type
-# arguments (arr.GetOne[T]), which wrapcheck skips.
+# wrapcheck runs without the goenvoy package exemption of .golangci.yml on every module with a
+# changed Go file, tools/go included, and tools/go/genericwrap filters each module's JSON report to
+# issues whose return, assignment, copy or guard changed and adds its own generic-call findings.
 # Only added or changed lines count, so a change that only deletes lines (such as a removed guard) is not seen.
 set -euo pipefail
 
 readonly MAX_MODULES=400
 # Why: module-dirs.sh takes at most 4096 paths.
 readonly MAX_PATHS=4096
-# Why: git quotes a name holding a control character, a double quote or a backslash even with core.quotePath=false, and golangci-lint does not unquote it, so it drops that file's issues.
+# Why: git quotes a name holding a control character, a double quote or a backslash in diff headers, so this check refuses such names.
 readonly QUOTED_NAME='[[:cntrl:]"\\]'
-
-# module_patch MOD BASE UNTRACKED: prints the diff of the Go files of MOD since BASE, untracked files included, with names relative to MOD; UNTRACKED is a scratch file.
-# Why: golangci-lint --new-from-rev matches issues against the names git quotes (a non-ASCII byte) and drops them; core.quotePath=false keeps such a name verbatim. The changed-file loop refuses the names git still quotes. The fixed prefixes and options keep the patch format independent of the user's diff configuration.
-module_patch() {
-  local mod="$1" base="$2" untracked="$3" path rc count=0
-  local -a diff=(-c core.quotePath=false diff --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/)
-  git -C "$mod" "${diff[@]}" --relative "$base" -- '*.go' || return 2
-  git -C "$mod" ls-files -z --others --exclude-standard -- '*.go' >"$untracked" || return 2
-  while IFS= read -r -d '' path; do
-    count=$((count + 1))
-    if [ "$count" -gt "$MAX_PATHS" ]; then
-      echo "wrapcheck-new: too many untracked Go files in $mod (max $MAX_PATHS)" >&2
-      return 2
-    fi
-    rc=0
-    git -C "$mod" "${diff[@]}" --no-index -- /dev/null "$path" || rc=$?
-    # Why: diff --no-index exits 1 when the files differ; only a status above 1 is an error.
-    if [ "$rc" -gt 1 ]; then
-      return 2
-    fi
-  done <"$untracked"
-}
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
@@ -58,7 +36,7 @@ while IFS= read -r -d '' path; do
     exit 2
   fi
   if [[ "$path" =~ $QUOTED_NAME ]]; then
-    printf 'wrapcheck-new: %q holds a control character, a double quote or a backslash, which git quotes and golangci-lint cannot match; rename it\n' "$path" >&2
+    printf 'wrapcheck-new: %q holds a control character, a double quote or a backslash, which git quotes in diff headers; this check refuses such names, rename it\n' "$path" >&2
     exit 2
   fi
   if [[ "$path" == tools/go/* ]]; then
@@ -87,23 +65,32 @@ fi
 if [ "$tooling" -eq 1 ]; then
   modules+=(tools/go)
 fi
-failed=0
-for mod in "${modules[@]}"; do
+if ! go -C "$root/tools/go" build -o "$tmp/genericwrap" ./genericwrap; then
+  echo "wrapcheck-new: cannot build tools/go/genericwrap" >&2
+  exit 2
+fi
+args=(-C "$root" -base "$merge_base")
+for ((i = 0; i < ${#modules[@]}; i++)); do
+  mod="${modules[$i]}"
   echo "==> wrapcheck $mod"
-  if ! module_patch "$mod" "$merge_base" "$tmp/untracked" >"$tmp/patch"; then
-    echo "wrapcheck-new: cannot list the changes of $mod since $base" >&2
+  if ! (cd "$mod" && golangci-lint run --config="$root/.golangci-wrapcheck.yml" \
+    --output.json.path="$tmp/wrapcheck-$i.json" --path-mode=abs --issues-exit-code=0 \
+    --max-issues-per-linter=0 --max-same-issues=0 ./...); then
+    echo "wrapcheck-new: golangci-lint failed in $mod" >&2
     exit 2
   fi
-  if ! (cd "$mod" && golangci-lint run --config="$root/.golangci-wrapcheck.yml" --new-from-patch="$tmp/patch" ./...); then
-    failed=$((failed + 1))
-  fi
+  args+=(-wrapcheck "$tmp/wrapcheck-$i.json")
 done
 echo "==> genericwrap"
-if ! go -C "$root/tools/go" run ./genericwrap -C "$root" -base "$merge_base"; then
-  failed=$((failed + 1))
+rc=0
+"$tmp/genericwrap" "${args[@]}" || rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "wrapcheck-new: every error returned on a changed line is wrapped (${#modules[@]} module(s) linted)"
+  exit 0
 fi
-if [ "$failed" -gt 0 ]; then
-  echo "wrapcheck-new: $failed check(s) found an error returned unwrapped on a changed line; wrap it with fmt.Errorf(\"<module>: <op>: %w\", err)" >&2
+if [ "$rc" -eq 1 ]; then
+  echo "wrapcheck-new: found an error returned unwrapped on a changed line; wrap it with fmt.Errorf(\"<module>: <op>: %w\", err)" >&2
   exit 1
 fi
-echo "wrapcheck-new: every error returned on a changed line is wrapped (${#modules[@]} module(s) linted)"
+echo "wrapcheck-new: genericwrap failed (exit $rc)" >&2
+exit 2
