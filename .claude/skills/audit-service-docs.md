@@ -1,6 +1,6 @@
 ---
 name: audit-service-docs
-description: Refresh every docs/upstream/<service>.md with today's date and HEAD-check the pinned URL.
+description: Refresh every docs/upstream/<category>-<service>.md with today's date and HEAD-check the pinned URL.
 ---
 
 # Skill — `/audit-service-docs`
