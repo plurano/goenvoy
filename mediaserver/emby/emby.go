@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -69,10 +70,11 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("emby: invalid base URL %q: %w", baseURL, err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("emby: invalid base URL")
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("emby: invalid base URL %q: must be http(s) with a host", baseURL)
+		return nil, errors.New("emby: invalid base URL: must be http(s) with a host")
 	}
 
 	c := &Client{
@@ -118,9 +120,9 @@ func (c *Client) buildRequest(ctx context.Context, method, rawURL string, body a
 		reqBody = bytes.NewReader(data)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, reqBody)
+	req, err := newRequestWithContext(ctx, method, rawURL, reqBody)
 	if err != nil {
-		return nil, fmt.Errorf("emby: create request: %w", err)
+		return nil, err
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -133,6 +135,20 @@ func (c *Client) buildRequest(ctx context.Context, method, rawURL string, body a
 	req.Header.Set("X-Emby-Device-Id", c.deviceID)
 	req.Header.Set("X-Emby-Device-Name", c.deviceName)
 	req.Header.Set("User-Agent", c.userAgent)
+	return req, nil
+}
+
+// newRequestWithContext creates an Emby request while redacting malformed URL errors.
+func newRequestWithContext(ctx context.Context, method, rawURL string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("emby: create request: invalid request URL")
+		}
+		return nil, fmt.Errorf("emby: create request: %w", err)
+	}
 	return req, nil
 }
 
@@ -154,10 +170,11 @@ func parseResponse(statusCode int, respBody []byte, dst any) error {
 	return nil
 }
 
+// doRequest builds, sends, and decodes one HTTP request.
 func (c *Client) doRequest(ctx context.Context, method, path string, body, dst any) error {
 	u, err := url.Parse(c.rawBaseURL + path)
 	if err != nil {
-		return fmt.Errorf("emby: parse URL: %w", err)
+		return errors.New("emby: parse URL: invalid request URL")
 	}
 
 	req, err := c.buildRequest(ctx, method, u.String(), body)
@@ -179,18 +196,19 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body, dst a
 	return parseResponse(resp.StatusCode, respBody, dst)
 }
 
+// get sends a GET request with query parameters and returns its response body.
 func (c *Client) get(ctx context.Context, path string, params url.Values) ([]byte, error) {
 	if params != nil {
 		path += "?" + params.Encode()
 	}
 	u, err := url.Parse(c.rawBaseURL + path)
 	if err != nil {
-		return nil, fmt.Errorf("emby: parse URL: %w", err)
+		return nil, errors.New("emby: parse URL: invalid request URL")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+	req, err := newRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("emby: create request: %w", err)
+		return nil, err
 	}
 
 	req.Header.Set("Accept", "application/json")

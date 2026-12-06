@@ -118,22 +118,29 @@ make verify-all
 9. Breaking public API: `Migration:` footer, before/after Go snippets; `apidiff` vs last tag.
 10. User input in URL paths -> `url.PathEscape`.
 11. Comments: exported Go declaration -> doc comment (starts with name, ends with period; revive + godot enforce); other comments one-line `// Why:`. No new Markdown docs unless asked.
-12. Tests: `httptest` only, never live APIs. New method -> table-driven test + runnable godoc example.
+12. Tests: `httptest` only, never live APIs. New method -> table-driven test + runnable godoc example; upstream bump -> re-record changed endpoints' bodies; mock body = upstream doc/OpenAPI example or scrubbed capture, never invented shape; fault-injection bodies exempt.
 
 ## CI gates
 
-Per module: `golangci-lint run` (`.golangci.yml`), `gosec` (SARIF), `govulncheck`, `go test -race -count=1 -cover`, `apidiff`, `go vet`, `go build`. Repo-wide: Conventional Commits PR title, CodeQL (`security-extended,security-and-quality`), OSSF Scorecard.
+Per module: `golangci-lint run` (`.golangci.yml`), `gosec` (SARIF), `govulncheck`, `go test -race -count=1 -cover`, `apidiff`, `go vet`, `go build`. Repo-wide: Conventional Commits PR title, Semgrep, Trivy, gitleaks, OSSF Scorecard.
 
 ## Skills, hooks
 
 Skills in `.claude/skills/`: `add-service-client`, `add-service-method`, `bump-module`, `release-module`, `audit-service-docs`.
 
-Hooks in `.claude/hooks/`: `guard-bash.sh` blocks hook-skip and unsigned-commit flags, force-push to main, `rm -rf .git` / `.workingdir*`; `guard-go-edit.sh` blocks non-stdlib imports, unjustified `InsecureSkipVerify` / `//nolint`, live-API URLs in tests; `format-go-write.sh` runs `gofumpt` + `gci`.
+Hooks (Claude Code) in `.claude/hooks/`; what each blocks or formats: [.claude/hooks/README.md](../.claude/hooks/README.md).
+
+## Questions
+
+- Single session: decision with options, missing context, or hard-to-reverse step without blocking hook -> client structured question tool, recommended option first; never buried in prose. Tool unavailable -> numbered options, recommended first, end turn. Orchestrated session -> orchestrator decision channel.
+- No re-ask of question answered this session. Plan approval -> client plan-mode flow, not question tool.
 
 ## Per-commit doc-sync
 
-- Module conventions changed -> `<module>/AGENTS.md`.
-- Upstream API moved -> `docs/upstream/<service>.md` (doc URL, target version, last-verified date; check it before new method).
-- No hand edit of `CHANGELOG.md`; release-please writes notes from Conventional Commit subject.
-- Significant audit finding fixed, confirmed or ruled out -> private `.workingdir/STATE.md`.
+- Module convention, auth, limits or quirks changed (any client work) -> `<module>/AGENTS.md`.
+- New module, upstream version bump or upstream API change -> same PR refreshes `docs/upstream/<category>-<service>.md` (`/` in category -> `-`; doc URL, target version, version delta: changelog + OpenAPI entries, breaking changes; `last_verified` only via `/audit-service-docs`) and `<module>/AGENTS.md` (target version, auth, pagination, rate limits, quirks).
+- Any client touch -> read both files first (new module: create them); fix disproved assumptions.
+- Endpoint variant, auth flow or pagination style picked among options -> options + reason in `<module>/AGENTS.md`.
+- No hand edit of `CHANGELOG.md`; release-please notes = Conventional Commit subject; upstream bump subject names old -> new version.
+- Bug, audit finding or hypothesis fixed, merged, confirmed or ruled out -> append one line to `.workingdir/STATE.md` same turn (id, status, PR or commit; branch until one exists, PR in later line), never batched to session end, never rewrite file; read it before re-diagnosing. Read-only session -> same line in its return.
 - Hardening pass ships full set: code fixes, agent/tooling drift, CI/local-gate parity, upstream-doc refresh, verification summary.

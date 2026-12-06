@@ -34,6 +34,9 @@ pre-commit:
       run: sh .config/lefthook/engine.sh compile-context --verify
     hiss-audit:
       run: sh .config/lefthook/engine.sh audit --offline
+    # Why: the pre-push docstrings job judges each pushed range; this job judges that range and the pull request range at commit time.
+    docstrings-range:
+      run: bash tools/docstrings-range.sh
 
 post-commit:
   commands:

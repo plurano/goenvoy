@@ -3,7 +3,10 @@
 #
 # SPDX-License-Identifier: MIT
 #
-# Why: agy-run refuses a lane brief that lacks any substring below, so a
-# lane draft cannot reach the pre-push docstring gate unchecked.
+# Why: agy-run refuses a brief lacking a required substring and the judge runs
+# each judge_checks entry in the lane worktree, so lane output meets the pushed
+# range and the pull request range before a push.
 required:
-  - "praetorctl docstrings check --base origin/main"
+  - "bash tools/docstrings-range.sh --worktree"
+judge_checks:
+  - "bash tools/docstrings-range.sh --worktree"

@@ -1,0 +1,34 @@
+rules:
+  - id: url-parse-error-in-message
+    message: URL parse errors and base URLs may expose credentials; use a fixed error message.
+    severity: ERROR
+    languages: [go]
+    paths:
+      exclude:
+        - "*_test.go"
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $U, $ERR := url.Parse(...)
+                  if $ERR != nil { ... }
+              - pattern-inside: |
+                  $U, $ERR = url.Parse(...)
+                  if $ERR != nil { ... }
+              - pattern-inside: |
+                  $U, $ERR := url.ParseRequestURI(...)
+                  if $ERR != nil { ... }
+              - pattern-inside: |
+                  $U, $ERR = url.ParseRequestURI(...)
+                  if $ERR != nil { ... }
+          - pattern-inside: |
+              if $ERR != nil { ... }
+          - pattern-either:
+              - pattern: fmt.Errorf(..., $ERR, ...)
+              - pattern: errors.Join(..., $ERR, ...)
+              - pattern: $ERR.Error()
+      - patterns:
+          - pattern: fmt.Errorf(..., $URL, ...)
+          - metavariable-regex:
+              metavariable: $URL
+              regex: '(?i)^(\w+\.)?(raw_?)?(base_?url|endpoint)(\(\))?$'

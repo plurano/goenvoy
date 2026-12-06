@@ -229,6 +229,16 @@ func recordAssignStmt(stmt *ast.AssignStmt, counts map[string]int, exprs map[str
 // maxConcatDepth bounds the walk down a left-nested concatenation.
 const maxConcatDepth = 64
 
+// literalHasPrefix reports whether e is a string literal whose value starts with prefix.
+func literalHasPrefix(e ast.Expr, prefix string) bool {
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return false
+	}
+	value, err := strconv.Unquote(lit.Value)
+	return err == nil && strings.HasPrefix(value, prefix)
+}
+
 // isQuerySuffix reports whether stmt is `x += "?..." + ...`, which only appends a query string.
 func isQuerySuffix(stmt *ast.AssignStmt) bool {
 	if stmt.Tok != token.ADD_ASSIGN || len(stmt.Rhs) != 1 {
@@ -242,12 +252,7 @@ func isQuerySuffix(stmt *ast.AssignStmt) bool {
 		}
 		cur = bin.X
 	}
-	lit, ok := cur.(*ast.BasicLit)
-	if !ok || lit.Kind != token.STRING {
-		return false
-	}
-	value, err := strconv.Unquote(lit.Value)
-	return err == nil && strings.HasPrefix(value, "?")
+	return literalHasPrefix(cur, "?")
 }
 
 // recordDeclStmt records variable declarations within a function body.
@@ -296,8 +301,7 @@ func inspectCall(fset *token.FileSet, relFile, fnName string, call *ast.CallExpr
 	}
 	cName := callName(call)
 	verb := verbForSelector(cName)
-	if verb != "" && len(call.Args) < 2 {
-		// Why: request helpers always take ctx plus path (>= 2 args); one-arg Get/Delete/Head are header or query accessors.
+	if verb != "" && isVerbLookalike(call, cName) {
 		return codeOp{}, false
 	}
 	pathArg := extractPathArg(call)
@@ -321,6 +325,16 @@ func inspectCall(fset *token.FileSet, relFile, fnName string, call *ast.CallExpr
 	return codeOp{}, false
 }
 
+// isVerbLookalike reports whether a call named like a request verb is not a request call.
+func isVerbLookalike(call *ast.CallExpr, name string) bool {
+	if len(call.Args) < 2 {
+		// Why: request helpers always take ctx plus path (>= 2 args); one-arg Get/Delete/Head are header or query accessors.
+		return true
+	}
+	// Why: service methods share these names with the shared arr helpers.
+	return isServiceWrapperCall(call, name)
+}
+
 // extractPathArg selects the candidate path argument from call arguments.
 func extractPathArg(call *ast.CallExpr) ast.Expr {
 	switch len(call.Args) {
@@ -329,7 +343,8 @@ func extractPathArg(call *ast.CallExpr) ast.Expr {
 	case 1:
 		return call.Args[0]
 	default:
-		if len(call.Args) >= 3 && isClientBase(call.Args[1]) {
+		// Why: shared arr helpers and calls that pass the base client take ctx, client and path; other request methods keep the path in argument 2.
+		if len(call.Args) >= 3 && (isClientBase(call.Args[1]) || isArrHelperCall(call)) {
 			return call.Args[2]
 		}
 		if isContext(call.Args[0]) {
@@ -348,6 +363,53 @@ func isClientBase(e ast.Expr) bool {
 		return true
 	}
 	return false
+}
+
+// isSharedHelperName reports whether a name belongs to a shared arr helper.
+func isSharedHelperName(name string) bool {
+	switch name {
+	case "GetManualImportCandidates", "SendManualImport", "GetList":
+		return true
+	default:
+		return false
+	}
+}
+
+// isArrHelperCall reports whether a call targets a shared helper in package arr.
+func isArrHelperCall(call *ast.CallExpr) bool {
+	target := call.Fun
+	switch fun := target.(type) {
+	case *ast.IndexExpr:
+		target = fun.X
+	case *ast.IndexListExpr:
+		target = fun.X
+	}
+	sel, ok := target.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	ident, ok := sel.X.(*ast.Ident)
+	return ok && ident.Name == "arr" && isSharedHelperName(sel.Sel.Name)
+}
+
+// isServiceWrapperCall reports whether a shared helper name is called as a service method.
+func isServiceWrapperCall(call *ast.CallExpr, name string) bool {
+	if len(call.Args) < 2 {
+		return false
+	}
+	if !isSharedHelperName(name) {
+		return false
+	}
+	if isArrHelperCall(call) {
+		return false
+	}
+	if isClientBase(call.Args[1]) {
+		return false
+	}
+	if len(call.Args) >= 3 && literalHasPrefix(call.Args[2], "/") {
+		return false
+	}
+	return true
 }
 
 // isContext reports whether an expression represents a context parameter.
@@ -381,7 +443,7 @@ func isIgnoredCall(call *ast.CallExpr) bool {
 // verbForSelector maps an exact helper method or function name to an HTTP verb.
 func verbForSelector(name string) string {
 	switch name {
-	case "Get", "GetRaw", "GetText", "GetOne", "GetList", "GetValue", "GetQueuePage":
+	case "Get", "GetRaw", "GetText", "GetOne", "GetList", "GetValue", "GetQueuePage", "GetManualImportCandidates":
 		return "GET"
 	case "Post", "Upload", "SendManualImport", "PostOne", "PostList":
 		return "POST"

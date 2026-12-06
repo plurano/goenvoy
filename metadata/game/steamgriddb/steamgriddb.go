@@ -48,6 +48,11 @@ func (c *Client) get(ctx context.Context, endpoint string, params url.Values, v 
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("steamgriddb: create request: invalid request URL")
+		}
 		return fmt.Errorf("steamgriddb: create request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)

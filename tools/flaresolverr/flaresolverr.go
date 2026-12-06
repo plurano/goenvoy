@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,10 +41,11 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("flaresolverr: invalid base URL %q: %w", baseURL, err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("flaresolverr: invalid base URL")
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("flaresolverr: invalid base URL %q: must be http(s) with a host", baseURL)
+		return nil, errors.New("flaresolverr: invalid base URL: must be http(s) with a host")
 	}
 
 	c := &Client{
@@ -78,6 +80,11 @@ func (c *Client) do(ctx context.Context, reqBody, v any) error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.rawBaseURL+"/v1", bytes.NewReader(b))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("flaresolverr: create request: invalid request URL")
+		}
 		return fmt.Errorf("flaresolverr: create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")

@@ -3,6 +3,7 @@ package komga
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -60,10 +61,11 @@ func New(baseURL, username, password string, opts ...Option) (*Client, error) {
 
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("komga: invalid base URL %q: %w", baseURL, err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("komga: invalid base URL")
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("komga: invalid base URL %q: must be http(s) with a host", baseURL)
+		return nil, errors.New("komga: invalid base URL: must be http(s) with a host")
 	}
 
 	c := &Client{
@@ -87,6 +89,11 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, v any)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("komga: build request: invalid request URL")
+		}
 		return fmt.Errorf("komga: build request: %w", err)
 	}
 	req.SetBasicAuth(c.username, c.password)

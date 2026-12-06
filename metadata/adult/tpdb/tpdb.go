@@ -3,6 +3,7 @@ package tpdb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -78,10 +79,12 @@ func decodeResponse(statusCode int, body []byte, dst any) error {
 	return nil
 }
 
+// doRequest builds, sends, and decodes one HTTP request.
 func (c *Client) doRequest(ctx context.Context, method, path string, params url.Values, dst any) error {
 	u, err := url.Parse(c.BaseURL() + path)
 	if err != nil {
-		return fmt.Errorf("tpdb: parse URL: %w", err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return errors.New("tpdb: parse URL: invalid request URL")
 	}
 	if params != nil {
 		u.RawQuery = params.Encode()
@@ -89,6 +92,11 @@ func (c *Client) doRequest(ctx context.Context, method, path string, params url.
 
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("tpdb: create request: invalid request URL")
+		}
 		return fmt.Errorf("tpdb: create request: %w", err)
 	}
 

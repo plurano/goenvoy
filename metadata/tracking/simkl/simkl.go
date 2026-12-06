@@ -114,10 +114,12 @@ func decodeResponse(statusCode int, body []byte, dst any) error {
 	return nil
 }
 
+// doGet sends a GET request to a base URL and decodes its response.
 func (c *Client) doGet(ctx context.Context, baseURL, path string, params url.Values, dst any) error {
 	u, err := url.Parse(baseURL + path)
 	if err != nil {
-		return fmt.Errorf("simkl: parse URL: %w", err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return errors.New("simkl: parse URL: invalid request URL")
 	}
 	if params != nil {
 		u.RawQuery = params.Encode()
@@ -125,6 +127,11 @@ func (c *Client) doGet(ctx context.Context, baseURL, path string, params url.Val
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("simkl: create request: invalid request URL")
+		}
 		return fmt.Errorf("simkl: create request: %w", err)
 	}
 
@@ -465,6 +472,11 @@ func (c *Client) post(ctx context.Context, path string, body, dst any) error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL()+path, bytes.NewReader(payload))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("simkl: create request: invalid request URL")
+		}
 		return fmt.Errorf("simkl: create request: %w", err)
 	}
 
@@ -626,6 +638,11 @@ func (c *Client) ExchangeCode(ctx context.Context, code, redirectURI string) (st
 func (c *Client) del(ctx context.Context, path string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.BaseURL()+path, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("simkl: create request: invalid request URL")
+		}
 		return fmt.Errorf("simkl: create request: %w", err)
 	}
 
@@ -867,7 +884,7 @@ func (c *Client) buildWatchedRequest(ctx context.Context, items []WatchedCheckIt
 	}
 	u, err := url.Parse(c.BaseURL() + "/sync/watched/")
 	if err != nil {
-		return nil, fmt.Errorf("simkl: parse URL: %w", err)
+		return nil, errors.New("simkl: parse URL: invalid request URL")
 	}
 	if len(p) > 0 {
 		u.RawQuery = p.Encode()
@@ -880,6 +897,11 @@ func (c *Client) buildWatchedRequest(ctx context.Context, items []WatchedCheckIt
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(payload))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("simkl: create request: invalid request URL")
+		}
 		return nil, fmt.Errorf("simkl: create request: %w", err)
 	}
 

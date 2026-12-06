@@ -135,8 +135,9 @@ lint-exceptions: ## Check lint exceptions and list repository exceptions expirin
 lint-exceptions-gen: ## Regenerate the dated complexity exceptions from a measured lint run (#141)
 	bash tools/lint-exceptions.sh
 
-hooks-test: ## Claude Code edit guard: planted import cases
+hooks-test: ## Claude Code edit guard and pre-commit docstring range: planted cases
 	bash .claude/hooks/guard-go-edit_test.sh
+	bash tools/docstrings-range_test.sh
 
 .PHONY: badges-check
 badges-check: ## README workflow badges point at existing workflows: planted cases, then the repository
@@ -160,8 +161,17 @@ osv-scan: ## OSV scan of every tracked go.mod, all severities (needs osv-scanner
 release-config-check: ## Release-please config matches its generator and carries the PR template headings: planted cases, then the repository
 	bash tools/release-config_test.sh
 
+.PHONY: pr-body-check
+pr-body-check: ## PR body checker: planted Renovate-shaped and incomplete bodies fail, a filled template passes
+	bash tools/pr-body_test.sh
+
+.PHONY: pr-template-check
+pr-template-check: ## PR template module boxes match the top-level module directories: planted cases, then the repository
+	bash tools/pr-template-modules_test.sh
+
 .PHONY: release-scripts-check
 release-scripts-check: ## Release manifest, tagging, notes, publishing and release-PR CI scripts: planted cases, then the manifest
+	bash tools/module-tag_test.sh
 	bash tools/testlib_test.sh
 	bash tools/pin-literals_test.sh
 	bash tools/privileged-write_test.sh
@@ -213,6 +223,8 @@ verify-all:
 	@$(MAKE) --no-print-directory workflow-ready-check
 	@$(MAKE) --no-print-directory semgrep-local
 	@$(MAKE) --no-print-directory release-config-check
+	@$(MAKE) --no-print-directory pr-body-check
+	@$(MAKE) --no-print-directory pr-template-check
 	@$(MAKE) --no-print-directory release-scripts-check
 	@$(MAKE) --no-print-directory tools-tidy-check
 	@$(MAKE) --no-print-directory examples-check

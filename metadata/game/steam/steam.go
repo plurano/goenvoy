@@ -82,6 +82,11 @@ func (c *Client) getWebAPIURL() string {
 func (c *Client) get(ctx context.Context, u string, v any) (err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return errors.New("steam: create request: invalid request URL")
+		}
 		return fmt.Errorf("steam: create request: %w", err)
 	}
 

@@ -101,7 +101,8 @@ func (e *APIError) Error() string {
 func (c *Client) buildGetRequest(ctx context.Context, path string, params url.Values) (*http.Request, error) {
 	u, err := url.Parse(c.BaseURL() + path)
 	if err != nil {
-		return nil, fmt.Errorf("mal: parse URL: %w", err)
+		// Why: message omits the URL because url.Parse errors repeat the input, which may hold a password or key.
+		return nil, errors.New("mal: parse URL: invalid request URL")
 	}
 
 	if params != nil {
@@ -110,6 +111,11 @@ func (c *Client) buildGetRequest(ctx context.Context, path string, params url.Va
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("mal: create request: invalid request URL")
+		}
 		return nil, fmt.Errorf("mal: create request: %w", err)
 	}
 
@@ -420,6 +426,11 @@ func (c *Client) tokenRequest(ctx context.Context, data url.Values) (*Token, err
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.getAuthURL()+"/token",
 		strings.NewReader(data.Encode()))
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			return nil, errors.New("mal: create token request: invalid request URL")
+		}
 		return nil, fmt.Errorf("mal: create token request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
