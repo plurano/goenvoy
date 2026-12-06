@@ -131,7 +131,7 @@ Hooks (Claude Code) in `.claude/hooks/`; what each blocks or formats: [.claude/h
 ## Per-commit doc-sync
 
 - Module convention, auth, limits or quirks changed (any client work) -> `<module>/AGENTS.md`.
-- New module, upstream version bump or upstream API change -> same PR refreshes `docs/upstream/<category>-<service>.md` (doc URL, target version, version delta: changelog + OpenAPI entries, breaking changes; `last_verified` only via `/audit-service-docs`) and `<module>/AGENTS.md` (target version, auth, pagination, rate limits, quirks).
+- New module, upstream version bump or upstream API change -> same PR refreshes `docs/upstream/<category>-<service>.md` (`/` in category -> `-`; doc URL, target version, version delta: changelog + OpenAPI entries, breaking changes; `last_verified` only via `/audit-service-docs`) and `<module>/AGENTS.md` (target version, auth, pagination, rate limits, quirks).
 - Any client touch -> read both files first (new module: create them); fix disproved assumptions.
 - Endpoint variant, auth flow or pagination style picked among options -> options + reason in `<module>/AGENTS.md`.
 - No hand edit of `CHANGELOG.md`; release-please notes = Conventional Commit subject; upstream bump subject names old -> new version.
