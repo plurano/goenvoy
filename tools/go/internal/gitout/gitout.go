@@ -22,10 +22,13 @@ const (
 // process git started that keeps them open cannot hold the caller.
 const waitDelay = 2 * time.Second
 
+// maxStderr is how many bytes of git's trimmed standard error an error carries.
+const maxStderr = 512
+
 // Output runs git with args in dir, stops it after timeout, and returns its standard output.
 // The caller's repository-location variables (git rev-parse --local-env-vars, less the two config
 // ones git keeps) are dropped, so dir alone selects the repository.
-// The error names the subcommand and carries git's standard error.
+// The error names the subcommand and carries git's trimmed standard error, cut to maxStderr bytes.
 func Output(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
 	if len(args) == 0 {
 		return "", errors.New("gitout: no git subcommand")
@@ -58,7 +61,7 @@ func environ(ctx context.Context, dir string) ([]string, error) {
 }
 
 // run runs git with args in dir under env (this process's environment when env is nil) and returns
-// its standard output; the error names the subcommand and carries git's standard error.
+// its standard output; the error names the subcommand and carries stderrText of git's standard error.
 func run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	// #nosec G204 -- git with the callers' fixed subcommands; genericwrap refuses a -base that starts with "-", and no shell runs.
 	cmd := exec.CommandContext(ctx, "git", args...)
@@ -69,9 +72,15 @@ func run(ctx context.Context, dir string, env []string, args ...string) (string,
 	cmd.WaitDelay = waitDelay
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("git %s: %w: %s", args[0], err, stderrText(stderr.String()))
 	}
 	return string(out), nil
+}
+
+// stderrText returns text without surrounding space, cut to its first maxStderr bytes.
+func stderrText(text string) string {
+	text = strings.TrimSpace(text)
+	return text[:min(len(text), maxStderr)]
 }
 
 // keepEnv returns the entries of environ whose name (the text before the first =) is not in local,

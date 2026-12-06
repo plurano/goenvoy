@@ -33,6 +33,7 @@ import (
 	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
 )
 
+// gitTimeout bounds each git call; maxDiffLines and maxFiles bound the diff lines and changed Go files a run reads.
 const (
 	gitTimeout   = 60 * time.Second
 	maxDiffLines = 1_000_000

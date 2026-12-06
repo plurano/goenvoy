@@ -147,3 +147,22 @@ func TestKeepEnv(t *testing.T) {
 		}
 	}
 }
+
+// TestStderrText checks trimming and the maxStderr cut at, below and above the cap.
+func TestStderrText(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, in, want string
+	}{
+		{"empty", "", ""},
+		{"trimmed", "  fatal: bad\n", "fatal: bad"},
+		{"below cap", strings.Repeat("a", maxStderr-1), strings.Repeat("a", maxStderr-1)},
+		{"at cap", strings.Repeat("a", maxStderr), strings.Repeat("a", maxStderr)},
+		{"one over cap", strings.Repeat("a", maxStderr+1), strings.Repeat("a", maxStderr)},
+		{"trimmed before cut", " " + strings.Repeat("b", maxStderr+1) + "\n", strings.Repeat("b", maxStderr)},
+	} {
+		if got := stderrText(tc.in); got != tc.want {
+			t.Errorf("%s: got %d bytes %.20q, want %d bytes %.20q", tc.name, len(got), got, len(tc.want), tc.want)
+		}
+	}
+}
