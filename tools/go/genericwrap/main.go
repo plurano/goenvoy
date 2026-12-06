@@ -108,17 +108,30 @@ type errorFunc struct {
 	named *ast.Ident
 }
 
+// deferral is a zero-argument function literal that a defer statement in the function body runs
+// after returns it precedes, paired with the pseudo-variable reaching removes once the defer runs.
+type deferral struct {
+	lit  *ast.FuncLit
+	mark types.Object
+}
+
 // flow holds what one function body needs to follow a generic call's error to its returns: the
-// body, the conditions its control-flow graph tests, the select receives its case bodies run, the
-// end of each assignment and variable declaration by its position, a bound on the facts one block
-// can gain, and the declaration of the named error result a bare return passes on.
+// body, the conditions and nil tagged-switch cases its control-flow graph tests, the select
+// receives its case bodies run, the zero-argument function literals its defer statements register,
+// the end of each assignment and variable declaration by its position, the statement counts that
+// bound the fixed-point iteration, and the declaration of the named error result.
 type flow struct {
 	info    *types.Info
 	imports map[string]bool
 	body    *ast.BlockStmt
 	conds   map[ast.Expr]bool
+	tagNil  map[ast.Expr]types.Object
 	comms   map[ast.Stmt]bool
 	ends    map[token.Pos]token.Pos
+	defers  []deferral
+	deferAt map[*ast.DeferStmt]int
+	names   int
+	stmts   int
 	facts   int
 	named   types.Object
 }
@@ -199,7 +212,8 @@ func changedLines(ctx context.Context, root, base string) (map[string]*lineSet, 
 	if err != nil {
 		return nil, fmt.Errorf("changed lines: %w", err)
 	}
-	diff, err := gitout.Output(ctx, root, gitTimeout, "diff", "-U0", "--no-color", "--no-ext-diff", "--diff-filter=d",
+	// Why: a textconv driver would rewrite the lines the diff reports (tools/wrapcheck-new.sh passes the same flag).
+	diff, err := gitout.Output(ctx, root, gitTimeout, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--diff-filter=d",
 		"--src-prefix=a/", "--dst-prefix=b/", strings.TrimSpace(mergeBase), "--", "*.go")
 	if err != nil {
 		return nil, fmt.Errorf("changed lines: %w", err)
@@ -466,58 +480,92 @@ func namedResult(fn *ast.FuncType) *ast.Ident {
 }
 
 // collect walks one function body, outside nested function literals (checked on their own), for
-// the conditions of its if, for and tagless switch statements, the receives of its select cases and
-// the end of each assignment, and counts its assignments to bound the iteration; named is the name
-// of its error result, or nil.
+// the conditions of its if, for and tagless switch statements, the nil cases of its tagged
+// switches, the receives of its select cases, its deferred literals and the end of each
+// assignment, and counts its statements to bound the iteration; named is the error result, or nil.
 func collect(body *ast.BlockStmt, imports map[string]bool, info *types.Info, named *ast.Ident) *flow {
 	fl := &flow{
 		info: info, imports: imports, body: body,
-		conds: map[ast.Expr]bool{}, comms: map[ast.Stmt]bool{}, ends: map[token.Pos]token.Pos{},
+		conds: map[ast.Expr]bool{}, tagNil: map[ast.Expr]types.Object{},
+		comms: map[ast.Stmt]bool{}, ends: map[token.Pos]token.Pos{},
+		deferAt: map[*ast.DeferStmt]int{},
 	}
 	if named != nil {
 		fl.named = info.Defs[named]
 	}
-	names, stmts := 0, 0
-	ast.Inspect(body, func(n ast.Node) bool {
-		// Why: a for statement without a condition and a default select case store a nil key, which no graph node matches.
-		switch s := n.(type) {
-		case *ast.FuncLit:
-			return false
-		case *ast.IfStmt:
-			fl.conds[s.Cond] = true
-		case *ast.ForStmt:
-			fl.conds[s.Cond] = true
-		case *ast.SwitchStmt:
-			fl.noteCases(s)
-		case *ast.CommClause:
-			fl.comms[s.Comm] = true
-		case *ast.AssignStmt:
-			names, stmts = names+len(s.Lhs), stmts+1
-			fl.ends[s.Pos()] = s.End()
-		case *ast.ValueSpec:
-			names, stmts = names+len(s.Names), stmts+1
-			fl.ends[s.Pos()] = s.End()
-		}
-		return true
-	})
+	ast.Inspect(body, fl.inspectNode)
 	// Why: a fact is a variable, the assignment that stored its error and the copy that passed it on, or none.
-	fl.facts = (names + 1) * (stmts + 1) * (stmts + 1)
+	fl.facts = (fl.names + 1) * (fl.stmts + 1) * (fl.stmts + 1)
 	return fl
 }
 
-// noteCases records the case expressions of s when it has no tag: the graph tests each as a
-// condition.
-func (fl *flow) noteCases(s *ast.SwitchStmt) {
-	if s.Tag != nil {
-		return
+// inspectNode records one AST node of the function body for collect and stops at nested function
+// literals.
+func (fl *flow) inspectNode(n ast.Node) bool {
+	// Why: a for statement without a condition and a default select case store a nil key, which no graph node matches.
+	switch s := n.(type) {
+	case *ast.FuncLit:
+		return false
+	case *ast.IfStmt:
+		fl.conds[s.Cond] = true
+	case *ast.ForStmt:
+		fl.conds[s.Cond] = true
+	case *ast.SwitchStmt:
+		fl.noteCases(s)
+	case *ast.CommClause:
+		fl.comms[s.Comm] = true
+	case *ast.DeferStmt:
+		fl.noteDefer(s)
+	case *ast.AssignStmt:
+		fl.names, fl.stmts = fl.names+len(s.Lhs), fl.stmts+1
+		fl.ends[s.Pos()] = s.End()
+	case *ast.ValueSpec:
+		fl.names, fl.stmts = fl.names+len(s.Names), fl.stmts+1
+		fl.ends[s.Pos()] = s.End()
 	}
+	return true
+}
+
+// noteCases records the case expressions of s when it has no tag, or the nil case expressions of a
+// tagged switch whose tag names a variable.
+func (fl *flow) noteCases(s *ast.SwitchStmt) {
 	for _, stmt := range s.Body.List {
 		if clause, ok := stmt.(*ast.CaseClause); ok {
-			for _, expr := range clause.List {
-				fl.conds[expr] = true
+			fl.noteClause(s.Tag, clause.List)
+		}
+	}
+}
+
+// noteClause records exprs in conds when tag is nil, or records each nil expression in tagNil when
+// tag names a variable.
+func (fl *flow) noteClause(tag ast.Expr, exprs []ast.Expr) {
+	for _, expr := range exprs {
+		switch {
+		case tag == nil:
+			fl.conds[expr] = true
+		case isNil(expr):
+			if obj := fl.object(tag); obj != nil {
+				fl.tagNil[expr] = obj
 			}
 		}
 	}
+}
+
+// noteDefer records s when the function has a named error result and s calls a zero-argument
+// function literal, counting its registration mark toward the iteration bound.
+func (fl *flow) noteDefer(s *ast.DeferStmt) {
+	if fl.named == nil || len(s.Call.Args) != 0 {
+		return
+	}
+	lit, ok := ast.Unparen(s.Call.Fun).(*ast.FuncLit)
+	if !ok {
+		return
+	}
+	mark := types.NewVar(s.Pos(), nil, "defer", nil)
+	fl.deferAt[s] = len(fl.defers)
+	fl.defers = append(fl.defers, deferral{lit: lit, mark: mark})
+	fl.names++
+	fl.stmts++
 }
 
 // identExprs returns ids as expressions.
@@ -530,11 +578,11 @@ func identExprs(ids []*ast.Ident) []ast.Expr {
 }
 
 // findings returns the returns of the body that pass on a generic call's error unwrapped, one per
-// assignment of such an error that can reach the return, ordered by position; it fails when the
-// iteration in reaching does not settle.
+// assignment of such an error that can reach the return and survive any registered defers, ordered
+// by position; it fails when the iteration in reaching does not settle.
 func (fl *flow) findings(fset *token.FileSet) ([]finding, error) {
 	g := cfg.New(fl.body, fl.mayReturn)
-	in, err := fl.reaching(g)
+	in, err := fl.reaching(g, fl.unregistered())
 	if err != nil {
 		return nil, err
 	}
@@ -544,12 +592,29 @@ func (fl *flow) findings(fset *token.FileSet) ([]finding, error) {
 			continue
 		}
 		// Why: cfg ends the block of every return, written or implicit, with that return.
-		if r, ok := b.Nodes[len(b.Nodes)-1].(*ast.ReturnStmt); ok {
-			found = append(found, fl.returnFindings(fset, r, fl.transfer(b, in[b.Index]))...)
+		r, ok := b.Nodes[len(b.Nodes)-1].(*ast.ReturnStmt)
+		if !ok {
+			continue
 		}
+		at := fl.transfer(b, in[b.Index])
+		held, err := fl.afterDefers(at, fl.held(r, at))
+		if err != nil {
+			return nil, fmt.Errorf("after defers: %w", err)
+		}
+		found = append(found, fl.returnFindings(fset, r, held)...)
 	}
 	slices.SortFunc(found, compareFindings)
 	return found, nil
+}
+
+// unregistered returns an entry state with the mark of every deferral in fl, each removed once its
+// defer statement runs.
+func (fl *flow) unregistered() sources {
+	seed := make(sources, len(fl.defers))
+	for _, d := range fl.defers {
+		seed[d.mark] = map[site]string{{stored: d.mark.Pos()}: "defer"}
+	}
+	return seed
 }
 
 // mayReturn reports whether call can return: any call but one to the predeclared panic.
@@ -562,15 +627,16 @@ func (fl *flow) mayReturn(call *ast.CallExpr) bool {
 	return !builtin
 }
 
-// reaching returns, per block of g, the generic-call errors each variable may hold on entry: a
-// round-robin iteration to the least fixed point, in which every pass but the last adds a fact to
-// some block. A block holds at most fl.facts facts, so the iteration settles within
-// len(g.Blocks)*fl.facts + 1 passes; it fails with an error after len(g.Blocks)*fl.facts + 2.
-func (fl *flow) reaching(g *cfg.CFG) ([]sources, error) {
+// reaching returns, per block of g, the generic-call errors each variable may hold on entry given
+// seed on the entry block: a round-robin iteration to the least fixed point, in which every pass
+// but the last adds a fact to some block. A block holds at most fl.facts facts, so the iteration
+// settles within len(g.Blocks)*fl.facts + 1 passes; it fails after len(g.Blocks)*fl.facts + 2.
+func (fl *flow) reaching(g *cfg.CFG, seed sources) ([]sources, error) {
 	in := make([]sources, len(g.Blocks))
 	for i := range in {
 		in[i] = sources{}
 	}
+	merge(in[0], seed)
 	limit := len(g.Blocks)*fl.facts + 2
 	for range limit {
 		if !fl.propagate(g, in) {
@@ -618,8 +684,8 @@ func (fl *flow) transfer(b *cfg.Block, start sources) sources {
 	return cur
 }
 
-// step applies node n of a block to cur: an assignment, except a select receive, which its case
-// body runs, or a variable declaration.
+// step applies node n of a block to cur: an assignment (except a select receive, which its case
+// body runs), a variable declaration, or a defer statement that registers a tracked literal.
 func (fl *flow) step(cur sources, n ast.Node) {
 	switch s := n.(type) {
 	case *ast.AssignStmt:
@@ -628,6 +694,10 @@ func (fl *flow) step(cur sources, n ast.Node) {
 		}
 	case *ast.ValueSpec:
 		fl.assign(cur, identExprs(s.Names), s.Values, s.Pos())
+	case *ast.DeferStmt:
+		if i, ok := fl.deferAt[s]; ok {
+			delete(cur, fl.defers[i].mark)
+		}
 	}
 }
 
@@ -702,23 +772,36 @@ func (fl *flow) object(expr ast.Expr) types.Object {
 }
 
 // edge returns what leaves b along successor k, given out, the state at its end: when b ends in a
-// condition that compares a variable with nil, the variable holds no error on the edge where it is
-// nil.
+// condition or a tagged-switch case that finds a variable nil, the variable holds no error on the
+// edge where it is nil.
 func (fl *flow) edge(b *cfg.Block, k int, out sources) sources {
 	if len(b.Succs) != 2 || len(b.Nodes) == 0 {
 		return out
 	}
 	cond, ok := b.Nodes[len(b.Nodes)-1].(ast.Expr)
-	if !ok || !fl.conds[cond] {
+	if !ok {
 		return out
 	}
-	obj, nilEdge := fl.nilTest(cond)
+	obj, nilEdge := fl.tested(cond)
 	if obj == nil || k != nilEdge {
 		return out
 	}
 	cut := maps.Clone(out)
 	delete(cut, obj)
 	return cut
+}
+
+// tested returns the variable cond finds nil and the successor on which it is nil: 0 for a nil
+// case of a switch on the variable, else what nilTest gives for a condition of fl.conds; nil when
+// cond tests no variable against nil.
+func (fl *flow) tested(cond ast.Expr) (types.Object, int) {
+	if obj := fl.tagNil[cond]; obj != nil {
+		return obj, 0
+	}
+	if fl.conds[cond] {
+		return fl.nilTest(cond)
+	}
+	return nil, 0
 }
 
 // nilTest returns the variable cond compares with nil and the successor on which it is nil: 1 for
@@ -750,32 +833,103 @@ func isNil(expr ast.Expr) bool {
 	return ok && id.Name == "nil"
 }
 
-// returnFindings reports r when its last result is a generic call to another package, else once
-// per assignment of a generic call's error that the returned variable may hold in at, the state at
-// r, with the lines of the copies between them; a bare return passes on the named error result.
-func (fl *flow) returnFindings(fset *token.FileSet, r *ast.ReturnStmt, at sources) []finding {
-	pos := fset.Position(r.Pos())
-	returned := lines(fset, r.Pos(), r.End())
-	obj := fl.named
+// held returns the generic-call errors the function's error result holds once r runs in state at:
+// r's own generic call when its last expression is one, what the named error result held on a bare
+// return, or what the last returned variable held.
+func (fl *flow) held(r *ast.ReturnStmt, at sources) map[site]string {
 	if n := len(r.Results); n > 0 {
 		last := r.Results[n-1]
 		if call, ok := genericCall(last, fl.imports); ok {
-			return []finding{{path: pos.Filename, line: pos.Line, col: pos.Column, call: call, spans: []span{returned}}}
+			return map[site]string{{stored: r.Pos()}: call}
 		}
-		obj = fl.object(last)
+		return at[fl.object(last)]
 	}
+	if fl.named == nil {
+		return nil
+	}
+	return at[fl.named]
+}
+
+// afterDefers applies each deferral registered on every path in at, in reverse source order, to a
+// copy of at in which the named error result holds held, and returns what it holds afterward.
+func (fl *flow) afterDefers(at sources, held map[site]string) (map[site]string, error) {
+	if fl.named == nil || !fl.hasRegisteredDefer(at) {
+		return held, nil
+	}
+	state := maps.Clone(at)
+	if len(held) > 0 {
+		state[fl.named] = maps.Clone(held)
+	} else {
+		delete(state, fl.named)
+	}
+	for i := len(fl.defers) - 1; i >= 0; i-- {
+		d := fl.defers[i]
+		if _, unreg := at[d.mark]; unreg {
+			continue
+		}
+		var err error
+		state, err = fl.deferred(d.lit, state)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return state[fl.named], nil
+}
+
+// hasRegisteredDefer reports whether any deferral in fl has its mark absent from at.
+func (fl *flow) hasRegisteredDefer(at sources) bool {
+	for _, d := range fl.defers {
+		if _, unreg := at[d.mark]; !unreg {
+			return true
+		}
+	}
+	return false
+}
+
+// deferred runs the reaching-definitions pass over lit starting from state and merges the states
+// at every return of lit.
+func (fl *flow) deferred(lit *ast.FuncLit, state sources) (sources, error) {
+	sub := collect(lit.Body, fl.imports, fl.info, nil)
+	maps.Copy(fl.ends, sub.ends)
+	sub.facts = (fl.names + sub.names + 1) * (fl.stmts + sub.stmts + 2) * (fl.stmts + sub.stmts + 2)
+	g := cfg.New(lit.Body, sub.mayReturn)
+	in, err := sub.reaching(g, state)
+	if err != nil {
+		return nil, fmt.Errorf("deferred literal: %w", err)
+	}
+	out := sources{}
+	for _, b := range g.Blocks {
+		if len(b.Nodes) == 0 {
+			continue
+		}
+		if _, ok := b.Nodes[len(b.Nodes)-1].(*ast.ReturnStmt); ok {
+			merge(out, sub.transfer(b, in[b.Index]))
+		}
+	}
+	return out, nil
+}
+
+// returnFindings reports r once per origin in held: via 0 when the origin is r itself, else via
+// the assignment line and with the lines of that assignment and of any copies between them.
+func (fl *flow) returnFindings(fset *token.FileSet, r *ast.ReturnStmt, held map[site]string) []finding {
+	if len(held) == 0 {
+		return nil
+	}
+	pos := fset.Position(r.Pos())
+	returned := lines(fset, r.Pos(), r.End())
 	type origin struct {
 		stored token.Pos
 		call   string
 	}
-	byOrigin := make(map[origin]*finding, len(at[obj]))
-	for s, call := range at[obj] {
+	byOrigin := make(map[origin]*finding, len(held))
+	for s, call := range held {
 		key := origin{stored: s.stored, call: call}
 		f, ok := byOrigin[key]
 		if !ok {
-			f = &finding{
-				path: pos.Filename, line: pos.Line, col: pos.Column, call: call, via: fset.Position(s.stored).Line,
-				spans: []span{returned, fl.statement(fset, s.stored)},
+			f = &finding{path: pos.Filename, line: pos.Line, col: pos.Column, call: call, spans: []span{returned}}
+			if s.stored != r.Pos() {
+				f.via = fset.Position(s.stored).Line
+				f.spans = append(f.spans, fl.statement(fset, s.stored))
 			}
 			byOrigin[key] = f
 		}

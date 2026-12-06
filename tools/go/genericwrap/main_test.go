@@ -67,6 +67,21 @@ func TestFileFindings(t *testing.T) {
 		{"overwrite in a for post statement", "func F(n int) error {\n\t_, err := arr.GetOne[int]()\n\tfor i := 0; i < n; i, err = i+1, nil {\n\t}\n\treturn err\n}\n", []string{"16:2 arr.GetOne via 13"}},
 		{"overwrite in a case clause", "func F(k int) error {\n\t_, err := arr.GetOne[int]()\n\tswitch k {\n\tcase 1:\n\t\terr = nil\n\t}\n\treturn err\n}\n", []string{"18:2 arr.GetOne via 13"}},
 		{"overwrite before a return in the same case clause", "func F(k int) error {\n\t_, err := arr.GetOne[int]()\n\tswitch k {\n\tcase 1:\n\t\terr = nil\n\t\treturn err\n\t}\n\treturn nil\n}\n", nil},
+		{"nil case of a tagged switch", "func F() error {\n\terr := h.Do[int]()\n\tswitch err {\n\tcase nil:\n\t\treturn err\n\tdefault:\n\t\treturn fmt.Errorf(\"p: %w\", err)\n\t}\n}\n", nil},
+		{"non-nil case of a tagged switch", "func F() error {\n\terr := h.Do[int]()\n\tswitch err {\n\tcase nil:\n\t\treturn nil\n\tdefault:\n\t\treturn err\n\t}\n}\n", []string{"18:3 h.Do via 13"}},
+		{"nil among several case values", "func F(e error) error {\n\terr := h.Do[int]()\n\tswitch err {\n\tcase nil, e:\n\t\treturn err\n\t}\n\treturn nil\n}\n", []string{"16:3 h.Do via 13"}},
+		{"nil case of a switch on another variable", "func F(e error) error {\n\terr := h.Do[int]()\n\tswitch e {\n\tcase nil:\n\t\treturn err\n\t}\n\treturn nil\n}\n", []string{"16:3 h.Do via 13"}},
+		{"deferred wrap of the named result", "func F() (err error) {\n\tdefer func() {\n\t\tif err != nil {\n\t\t\terr = fmt.Errorf(\"p: F: %w\", err)\n\t\t}\n\t}()\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", nil},
+		{"deferred wrap on one path", "func F(c bool) (err error) {\n\tdefer func() {\n\t\tif c {\n\t\t\terr = fmt.Errorf(\"p: F: %w\", err)\n\t\t}\n\t}()\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", []string{"19:2 arr.GetOne via 18"}},
+		{"deferred literal that returns early", "func F(c bool) (err error) {\n\tdefer func() {\n\t\tif c {\n\t\t\treturn\n\t\t}\n\t\terr = fmt.Errorf(\"p: F: %w\", err)\n\t}()\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", []string{"20:2 arr.GetOne via 19"}},
+		{"defer registered on one path", "func F(c bool) (err error) {\n\tif c {\n\t\tdefer func() {\n\t\t\terr = fmt.Errorf(\"p: F: %w\", err)\n\t\t}()\n\t}\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", []string{"19:2 arr.GetOne via 18"}},
+		{"return before the defer", "func F(c bool) (err error) {\n\t_, err = arr.GetOne[int]()\n\tif c {\n\t\treturn\n\t}\n\tdefer func() {\n\t\terr = fmt.Errorf(\"p: F: %w\", err)\n\t}()\n\treturn\n}\n", []string{"15:3 arr.GetOne via 13"}},
+		{"deferred wrap of a returned variable", "func F() (err error) {\n\tdefer func() {\n\t\terr = fmt.Errorf(\"p: F: %w\", err)\n\t}()\n\t_, e := arr.GetOne[int]()\n\treturn e\n}\n", nil},
+		{"deferred wrap of a direct generic return", "func F() (err error) {\n\tdefer func() {\n\t\terr = fmt.Errorf(\"p: F: %w\", err)\n\t}()\n\treturn h.Do[int]()\n}\n", nil},
+		{"defer that keeps a direct generic return", "func F() (err error) {\n\tdefer func() {\n\t\th.Note(err)\n\t}()\n\treturn h.Do[int]()\n}\n", []string{"16:2 h.Do via 0"}},
+		{"defer that copies a stored error into the result", "func F() (err error) {\n\t_, saved := arr.GetOne[int]()\n\tdefer func() {\n\t\terr = saved\n\t}()\n\treturn nil\n}\n", []string{"17:2 arr.GetOne via 13"}},
+		{"deferred literal with arguments", "func F() (err error) {\n\tdefer func(p string) {\n\t\terr = fmt.Errorf(p+\": %w\", err)\n\t}(\"p\")\n\t_, err = arr.GetOne[int]()\n\treturn\n}\n", []string{"17:2 arr.GetOne via 16"}},
+		{"defer without a named result", "func F() error {\n\tvar err error\n\tdefer func() {\n\t\terr = fmt.Errorf(\"p: %w\", err)\n\t}()\n\t_, err = arr.GetOne[int]()\n\treturn err\n}\n", []string{"18:2 arr.GetOne via 17"}},
 	}
 	checkFindings(t, cases)
 }
@@ -394,6 +409,34 @@ func TestRunUntrackedNames(t *testing.T) {
 				t.Errorf("got %q, want %q", out.String(), want)
 			}
 		})
+	}
+}
+
+// TestRunIgnoresTextconv checks that a textconv driver set for Go files does not hide a changed return.
+func TestRunIgnoresTextconv(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("head"); err != nil {
+		t.Skipf("head not in PATH: %v", err)
+	}
+	root := t.TempDir()
+	git(t, root, "init", "-q", "--template=")
+	git(t, root, "config", "diff.first.textconv", "head -n 1")
+	write(t, root, ".gitattributes", "*.go diff=first\n")
+	old := header + "func Old() error {\n\treturn nil\n}\n"
+	write(t, root, "p/p.go", old)
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "base")
+	git(t, root, "branch", "-q", "base")
+	write(t, root, "p/p.go", old+"\nfunc New() error {\n\treturn h.Do[int]()\n}\n")
+
+	var out strings.Builder
+	err := run(context.Background(), []string{"-C", root, "-base", "base"}, &out)
+	if !errors.Is(err, errFindings) {
+		t.Fatalf("got %v, want errFindings", err)
+	}
+	want := "p/p.go:17:2: error from h.Do[...] returned unwrapped; wrap it with fmt.Errorf(\"<module>: <op>: %w\", err)\n"
+	if out.String() != want {
+		t.Errorf("got %q, want %q", out.String(), want)
 	}
 }
 
