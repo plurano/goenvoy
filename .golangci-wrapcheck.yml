@@ -1,12 +1,5 @@
-# Wrapcheck without the goenvoy package exemption, for changed lines only.
-# .golangci.yml exempts github.com/golusoris/goenvoy/* from wrapcheck, so an
-# error from the arr or metadata helpers can cross a module boundary without
-# module and operation context (docs/principles.md rule 7).
-# tools/wrapcheck-new.sh runs this file on every module a branch changes and keeps
-# the issues whose return, assignment, copy, guard or deferred function changed,
-# and the exemption stays in .golangci.yml until the existing returns are wrapped.
-# wrapcheck skips calls with explicit type arguments (arr.GetOne[T](...));
-# tools/go/genericwrap, which the same script runs, reports those.
+# .golangci.yml runs wrapcheck on every line; tools/wrapcheck-new.sh runs this wrapcheck-only config
+# alongside tools/go/genericwrap, which adds generic-call checks (arr.GetOne[T](...)) on changed lines.
 version: "2"
 
 linters:

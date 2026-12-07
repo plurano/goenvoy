@@ -729,12 +729,20 @@ func (c *Client) GetWatchlist(ctx context.Context, mediaType string, page, limit
 
 // AddToWatchlist adds items to the user's watchlist.
 func (c *Client) AddToWatchlist(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/watchlist", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/watchlist", items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: add to watchlist: %w", err)
+	}
+	return resp, nil
 }
 
 // RemoveFromWatchlist removes items from the user's watchlist.
 func (c *Client) RemoveFromWatchlist(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/watchlist/remove", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/watchlist/remove", items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: remove from watchlist: %w", err)
+	}
+	return resp, nil
 }
 
 // Collection (authenticated).
@@ -751,12 +759,20 @@ func (c *Client) GetCollection(ctx context.Context, mediaType string, page, limi
 
 // AddToCollection adds items to the user's collection.
 func (c *Client) AddToCollection(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/collection", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/collection", items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: add to collection: %w", err)
+	}
+	return resp, nil
 }
 
 // RemoveFromCollection removes items from the user's collection.
 func (c *Client) RemoveFromCollection(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/collection/remove", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/collection/remove", items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: remove from collection: %w", err)
+	}
+	return resp, nil
 }
 
 // History (authenticated).
@@ -777,12 +793,20 @@ func (c *Client) GetHistory(ctx context.Context, mediaType string, page, limit i
 
 // AddToHistory adds items to the user's watch history.
 func (c *Client) AddToHistory(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/history", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/history", items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: add to history: %w", err)
+	}
+	return resp, nil
 }
 
 // RemoveFromHistory removes items from the user's watch history.
 func (c *Client) RemoveFromHistory(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/history/remove", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/history/remove", items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: remove from history: %w", err)
+	}
+	return resp, nil
 }
 
 // Ratings (authenticated).
@@ -803,12 +827,20 @@ func (c *Client) GetRatings(ctx context.Context, mediaType string) ([]RatedItem,
 
 // AddRatings adds ratings for items.
 func (c *Client) AddRatings(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/ratings", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/ratings", items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: add ratings: %w", err)
+	}
+	return resp, nil
 }
 
 // RemoveRatings removes ratings for items.
 func (c *Client) RemoveRatings(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/ratings/remove", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/ratings/remove", items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: remove ratings: %w", err)
+	}
+	return resp, nil
 }
 
 // User lists (authenticated).
@@ -825,7 +857,11 @@ func (c *Client) GetUserLists(ctx context.Context) ([]UserList, error) {
 
 // CreateList creates a new custom list.
 func (c *Client) CreateList(ctx context.Context, list *UserList) (*UserList, error) {
-	return metadata.PostAs[UserList](ctx, c.post, "/users/me/lists", list)
+	created, err := metadata.PostAs[UserList](ctx, c.post, "/users/me/lists", list)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: create list: %w", err)
+	}
+	return created, nil
 }
 
 // UpdateList updates an existing custom list.
@@ -850,36 +886,60 @@ func (c *Client) GetListItems(ctx context.Context, idOrSlug string, page, limit 
 
 // AddListItems adds items to a custom list.
 func (c *Client) AddListItems(ctx context.Context, idOrSlug string, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/users/me/lists/"+url.PathEscape(idOrSlug)+"/items", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/users/me/lists/"+url.PathEscape(idOrSlug)+"/items", items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: add list items: %w", err)
+	}
+	return resp, nil
 }
 
 // RemoveListItems removes items from a custom list.
 func (c *Client) RemoveListItems(ctx context.Context, idOrSlug string, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/users/me/lists/"+url.PathEscape(idOrSlug)+"/items/remove", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/users/me/lists/"+url.PathEscape(idOrSlug)+"/items/remove", items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: remove list items: %w", err)
+	}
+	return resp, nil
 }
 
 // Scrobble (authenticated).
 
 // ScrobbleStart starts watching an item.
 func (c *Client) ScrobbleStart(ctx context.Context, req *ScrobbleRequest) (*ScrobbleResponse, error) {
-	return metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/start", req)
+	resp, err := metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/start", req)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: scrobble start: %w", err)
+	}
+	return resp, nil
 }
 
 // ScrobblePause pauses watching an item.
 func (c *Client) ScrobblePause(ctx context.Context, req *ScrobbleRequest) (*ScrobbleResponse, error) {
-	return metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/pause", req)
+	resp, err := metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/pause", req)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: scrobble pause: %w", err)
+	}
+	return resp, nil
 }
 
 // ScrobbleStop stops watching an item.
 func (c *Client) ScrobbleStop(ctx context.Context, req *ScrobbleRequest) (*ScrobbleResponse, error) {
-	return metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/stop", req)
+	resp, err := metadata.PostAs[ScrobbleResponse](ctx, c.post, "/scrobble/stop", req)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: scrobble stop: %w", err)
+	}
+	return resp, nil
 }
 
 // Checkin (authenticated).
 
 // Checkin checks in to a movie or episode.
 func (c *Client) Checkin(ctx context.Context, req *CheckinRequest) (*CheckinResponse, error) {
-	return metadata.PostAs[CheckinResponse](ctx, c.post, "/checkin", req)
+	resp, err := metadata.PostAs[CheckinResponse](ctx, c.post, "/checkin", req)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: checkin: %w", err)
+	}
+	return resp, nil
 }
 
 // CancelCheckin cancels the active checkin.
@@ -1328,7 +1388,11 @@ func (c *Client) GetComment(ctx context.Context, id int) (*Comment, error) {
 
 // PostComment creates a new comment on a media item.
 func (c *Client) PostComment(ctx context.Context, req *CommentRequest) (*Comment, error) {
-	return metadata.PostAs[Comment](ctx, c.post, "/comments", req)
+	comment, err := metadata.PostAs[Comment](ctx, c.post, "/comments", req)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: post comment: %w", err)
+	}
+	return comment, nil
 }
 
 // UpdateComment updates an existing comment.
@@ -1356,7 +1420,11 @@ func (c *Client) GetCommentReplies(ctx context.Context, id, page, limit int) ([]
 
 // PostCommentReply posts a reply to a comment.
 func (c *Client) PostCommentReply(ctx context.Context, id int, req *CommentRequest) (*Comment, error) {
-	return metadata.PostAs[Comment](ctx, c.post, "/comments/"+strconv.Itoa(id)+"/replies", req)
+	comment, err := metadata.PostAs[Comment](ctx, c.post, "/comments/"+strconv.Itoa(id)+"/replies", req)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: post comment reply: %w", err)
+	}
+	return comment, nil
 }
 
 // GetCommentItem returns the media item attached to a comment.
@@ -1466,7 +1534,11 @@ func (c *Client) GetNote(ctx context.Context, id int) (*NoteItem, error) {
 
 // AddNote creates a new note.
 func (c *Client) AddNote(ctx context.Context, req *NoteRequest) (*NoteItem, error) {
-	return metadata.PostAs[NoteItem](ctx, c.post, "/notes", req)
+	item, err := metadata.PostAs[NoteItem](ctx, c.post, "/notes", req)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: add note: %w", err)
+	}
+	return item, nil
 }
 
 // UpdateNote updates an existing note.
@@ -1536,12 +1608,20 @@ func (c *Client) GetFavorites(ctx context.Context, mediaType string, page, limit
 
 // AddToFavorites adds items to favorites.
 func (c *Client) AddToFavorites(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/favorites", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/favorites", items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: add to favorites: %w", err)
+	}
+	return resp, nil
 }
 
 // RemoveFromFavorites removes items from favorites.
 func (c *Client) RemoveFromFavorites(ctx context.Context, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/sync/favorites/remove", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/sync/favorites/remove", items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: remove from favorites: %w", err)
+	}
+	return resp, nil
 }
 
 // User by username (public).
@@ -1762,12 +1842,20 @@ func (c *Client) GetHiddenItems(ctx context.Context, section, mediaType string, 
 
 // AddHiddenItems hides items from a section.
 func (c *Client) AddHiddenItems(ctx context.Context, section string, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/users/hidden/"+url.PathEscape(section), items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/users/hidden/"+url.PathEscape(section), items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: add hidden items: %w", err)
+	}
+	return resp, nil
 }
 
 // RemoveHiddenItems unhides items from a section.
 func (c *Client) RemoveHiddenItems(ctx context.Context, section string, items *SyncItems) (*SyncResponse, error) {
-	return metadata.PostAs[SyncResponse](ctx, c.post, "/users/hidden/"+url.PathEscape(section)+"/remove", items)
+	resp, err := metadata.PostAs[SyncResponse](ctx, c.post, "/users/hidden/"+url.PathEscape(section)+"/remove", items)
+	if err != nil {
+		return nil, fmt.Errorf("trakt: remove hidden items: %w", err)
+	}
+	return resp, nil
 }
 
 // User watching.
@@ -1942,9 +2030,13 @@ func (c *Client) put(ctx context.Context, path string, body any) error {
 // GetDeviceCode starts the OAuth2 device code flow.
 // Display the returned UserCode and VerificationURL to the user.
 func (c *Client) GetDeviceCode(ctx context.Context) (*DeviceCode, error) {
-	return metadata.PostAs[DeviceCode](ctx, c.post, "/oauth/device/code", map[string]string{
+	code, err := metadata.PostAs[DeviceCode](ctx, c.post, "/oauth/device/code", map[string]string{
 		"client_id": c.clientID,
 	})
+	if err != nil {
+		return nil, fmt.Errorf("trakt: get device code: %w", err)
+	}
+	return code, nil
 }
 
 // handlePollError translates OAuth2 device token poll error statuses.

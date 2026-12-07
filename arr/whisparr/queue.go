@@ -49,16 +49,23 @@ type QueueDeleteOptions struct {
 
 // GetQueueWithOptions returns the download queue using advanced filtering and inclusion options for Whisparr v2.
 func (c *Client) GetQueueWithOptions(ctx context.Context, opts QueueOptions) (*arr.PagingResource[QueueRecord], error) {
-	return arr.GetQueuePage[QueueRecord](ctx, c.base, "/api/v3/queue", opts.Page, opts.PageSize, map[string]bool{
+	page, err := arr.GetQueuePage[QueueRecord](ctx, c.base, "/api/v3/queue", opts.Page, opts.PageSize, map[string]bool{
 		"includeUnknownSeriesItems": opts.IncludeUnknown,
 		"includeSeries":             opts.IncludeParent,
 		"includeEpisode":            opts.IncludeItem,
 	})
+	if err != nil {
+		return nil, fmt.Errorf("whisparr: get queue with options: %w", err)
+	}
+	return page, nil
 }
 
 // DeleteQueueItemWithOptions removes an item from the download queue with extended options for Whisparr v2.
 func (c *Client) DeleteQueueItemWithOptions(ctx context.Context, id int, opts QueueDeleteOptions) error {
 	path := fmt.Sprintf("/api/v3/queue/%d?removeFromClient=%t&blocklist=%t&skipRedownload=%t",
 		id, opts.RemoveFromClient, opts.Blocklist, opts.SkipRedownload)
-	return c.base.Delete(ctx, path, nil, nil)
+	if err := c.base.Delete(ctx, path, nil, nil); err != nil {
+		return fmt.Errorf("whisparr: delete queue item with options: %w", err)
+	}
+	return nil
 }

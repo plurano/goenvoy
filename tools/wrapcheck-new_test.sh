@@ -70,7 +70,7 @@ expect_pass "no Go change since the base" run_check base
 write_planted '' '// New returns the helper result; the branch adds its unwrapped error.' \
   'func New(name string) ([]byte, error) {' '	return plantedhelper.Read(name)' '}'
 fixture_git commit -q -am "add New"
-expect_pass "main configuration exempts goenvoy helpers (the gap wrapcheck-new closes)" run_main_config
+expect_refusal "main configuration reports an unwrapped goenvoy helper return" "planted.go:19:" run_main_config
 expect_refusal "unwrapped helper return on a changed line" "planted.go:19:" run_check base
 rc=0
 out=$(run_check base 2>&1) || rc=$?

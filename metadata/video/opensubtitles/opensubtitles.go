@@ -81,7 +81,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, v any) error
 
 	respBody, status, err := c.DoRaw(ctx, method, path, bodyReader)
 	if err != nil {
-		return err
+		return fmt.Errorf("opensubtitles: do: %w", err)
 	}
 
 	return decodeResponse(status, respBody, v)

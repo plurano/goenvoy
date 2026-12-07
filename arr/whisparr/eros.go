@@ -1,6 +1,8 @@
 package whisparr
 
 import (
+	"fmt"
+
 	"github.com/golusoris/goenvoy/arr/v2"
 )
 
@@ -13,7 +15,7 @@ type ClientV3 struct {
 func NewV3(baseURL, apiKey string, opts ...arr.Option) (*ClientV3, error) {
 	base, err := arr.NewBaseClient(baseURL, apiKey, opts...)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("whisparr: new v3 client: %w", err)
 	}
 	return &ClientV3{api: api{base: base}}, nil
 }

@@ -10,5 +10,9 @@ import (
 // GetRenamePreview returns a rename preview for a movie.
 func (c *ClientV3) GetRenamePreview(ctx context.Context, movieID int) ([]arr.RenameEpisodeResource, error) {
 	path := fmt.Sprintf("/api/v3/rename?movieId=%d", movieID)
-	return arr.GetList[arr.RenameEpisodeResource](ctx, c.base, path)
+	episodes, err := arr.GetList[arr.RenameEpisodeResource](ctx, c.base, path)
+	if err != nil {
+		return nil, fmt.Errorf("whisparr: get rename preview: %w", err)
+	}
+	return episodes, nil
 }

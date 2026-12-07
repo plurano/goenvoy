@@ -152,7 +152,7 @@ func (c *Client) get(ctx context.Context, path string, dst any) error {
 
 	body, status, err := c.DoRaw(ctx, http.MethodGet, path, http.NoBody)
 	if err != nil {
-		return err
+		return fmt.Errorf("letterboxd: get: %w", err)
 	}
 
 	if status < 200 || status >= 300 {
@@ -212,7 +212,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, payload, dst a
 
 	body, status, err := c.DoRaw(ctx, method, path, bodyReader)
 	if err != nil {
-		return err
+		return fmt.Errorf("letterboxd: do json: %w", err)
 	}
 
 	return decodeResponse(status, body, dst)

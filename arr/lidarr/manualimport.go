@@ -3,6 +3,7 @@ package lidarr
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 
@@ -150,7 +151,11 @@ func (c *Client) GetManualImportCandidates(ctx context.Context, opts ManualImpor
 	q.Set("filterExistingFiles", strconv.FormatBool(opts.FilterExistingFiles))
 	q.Set("replaceExistingFiles", strconv.FormatBool(opts.ReplaceExistingFiles))
 
-	return arr.GetList[ManualImportCandidate](ctx, c.base, "/api/v1/manualimport?"+q.Encode())
+	candidates, err := arr.GetList[ManualImportCandidate](ctx, c.base, "/api/v1/manualimport?"+q.Encode())
+	if err != nil {
+		return nil, fmt.Errorf("lidarr: get manual import candidates: %w", err)
+	}
+	return candidates, nil
 }
 
 // RescoreManualImport re-evaluates manual import candidates (POST /api/v1/manualimport)
@@ -161,11 +166,19 @@ func (c *Client) RescoreManualImport(ctx context.Context, items []ManualImportUp
 	if len(items) == 0 {
 		return nil, ErrNoImportUpdates
 	}
-	return arr.PostList[ManualImportCandidate](ctx, c.base, "/api/v1/manualimport", items)
+	candidates, err := arr.PostList[ManualImportCandidate](ctx, c.base, "/api/v1/manualimport", items)
+	if err != nil {
+		return nil, fmt.Errorf("lidarr: rescore manual import: %w", err)
+	}
+	return candidates, nil
 }
 
 // SendManualImport queues the ManualImport command, which imports the given files.
 // The command runs asynchronously: the reply only proves it was queued.
 func (c *Client) SendManualImport(ctx context.Context, mode ImportMode, files []ManualImportFile) (*arr.CommandResponse, error) {
-	return arr.SendManualImport(ctx, c.base, "/api/v1/command", mode, files, ErrNoImportFiles, ErrInvalidImportMode)
+	resp, err := arr.SendManualImport(ctx, c.base, "/api/v1/command", mode, files, ErrNoImportFiles, ErrInvalidImportMode)
+	if err != nil {
+		return nil, fmt.Errorf("lidarr: send manual import: %w", err)
+	}
+	return resp, nil
 }

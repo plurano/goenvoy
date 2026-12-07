@@ -156,12 +156,6 @@ linters:
             - standard library testing
           reason: "No test deps outside stdlib (ADR-0001)."
 
-    # Intra-monorepo errors don't need re-wrapping at the consumer.
-    # Module boundaries (HTTP, decode) still wrap via fmt.Errorf("<mod>: <op>: %w", err).
-    wrapcheck:
-      ignore-package-globs:
-        - github.com/golusoris/goenvoy/*
-
     forbidigo:
       forbid:
         - pattern: 'fmt\.Print(ln|f)?\('
