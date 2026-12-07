@@ -3,6 +3,7 @@ package omdb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -52,6 +53,11 @@ func (c *Client) get(ctx context.Context, params url.Values, dst any) error {
 
 	body, status, err := c.DoRawURL(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, whose query holds the API key.
+			return fmt.Errorf("omdb: get: %w", urlErr.Err)
+		}
 		return fmt.Errorf("omdb: get: %w", err)
 	}
 
