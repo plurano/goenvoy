@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Check that the Go lines changed since BASE wrap every error they return from another package.
 # Usage: tools/wrapcheck-new.sh [BASE]   (BASE defaults to origin/main)
 # .golangci.yml runs wrapcheck on every line; on modules with a changed Go file (tools/go included),
 # tools/go/genericwrap filters wrapcheck's JSON report to changed error flows and adds generic-call checks.

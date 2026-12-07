@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -19,7 +20,9 @@ func TestBaseURLRedaction(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	if errors.Unwrap(err) != nil {
+	var urlErr *url.Error
+	var escErr url.EscapeError
+	if errors.As(err, &urlErr) || errors.As(err, &escErr) {
 		t.Error("error retains cause")
 	}
 	if strings.Contains(fmt.Sprintf("%v %+v %#v", err, err, err), "plain-key") {
@@ -60,13 +63,15 @@ func TestRequestURLRedaction(t *testing.T) {
 	}
 }
 
-// assertRedacted fails the test unless err is non-nil, wraps no cause, and never prints the secret.
+// assertRedacted fails the test unless err is non-nil, carries no URL error in its chain, and never prints the secret.
 func assertRedacted(t *testing.T, err error) {
 	t.Helper()
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	if errors.Unwrap(err) != nil {
+	var urlErr *url.Error
+	var escErr url.EscapeError
+	if errors.As(err, &urlErr) || errors.As(err, &escErr) {
 		t.Error("error retains cause")
 	}
 	if strings.Contains(fmt.Sprintf("%v %+v %#v", err, err, err), "plain-key") {

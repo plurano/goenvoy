@@ -1,0 +1,166 @@
+package bazarr_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/golusoris/goenvoy/arr/bazarr"
+	"github.com/golusoris/goenvoy/arr/v2"
+)
+
+// minReached is the measured count of exported error-returning methods reaching the server.
+// Why: guards against reflection missing client methods if signatures or receivers change.
+const minReached = 24
+
+const (
+	wrapTimeout = 5 * time.Second
+	errorPrefix = "bazarr: "
+	errorBody   = `{"message":"bad request"}`
+)
+
+// wrapState serializes fault-server probes across parallel method subtests.
+type wrapState struct {
+	mu      sync.Mutex
+	hits    *atomic.Int64
+	reached atomic.Int64
+	skipped atomic.Int64
+}
+
+// newFaultServer starts an httptest.Server returning HTTP 400 with a JSON error body and counting requests.
+func newFaultServer(t *testing.T) (*httptest.Server, *atomic.Int64) {
+	t.Helper()
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(errorBody))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &hits
+}
+
+// isErrorMethod reports whether m is an exported method whose final return type is error.
+func isErrorMethod(m reflect.Method) bool {
+	if !m.IsExported() || m.Type.NumOut() == 0 {
+		return false
+	}
+	return m.Type.Out(m.Type.NumOut()-1) == reflect.TypeFor[error]()
+}
+
+// defaultArg builds the default input value for a single method parameter type.
+func defaultArg(ctx context.Context, param reflect.Type) reflect.Value {
+	if param == reflect.TypeFor[context.Context]() {
+		return reflect.ValueOf(ctx)
+	}
+	if param.Kind() == reflect.Pointer {
+		return reflect.New(param.Elem())
+	}
+	return reflect.Zero(param)
+}
+
+// buildArgs constructs the reflection call arguments for m on recv.
+func buildArgs(recv reflect.Value, ctx context.Context, m reflect.Method) []reflect.Value {
+	limit := m.Type.NumIn()
+	if m.Type.IsVariadic() {
+		limit--
+	}
+	args := make([]reflect.Value, 0, limit)
+	args = append(args, recv)
+	for i := 1; i < limit; i++ {
+		args = append(args, defaultArg(ctx, m.Type.In(i)))
+	}
+	return args
+}
+
+// invokeMethod calls m on recv with a 5 s timeout context and returns its final error result.
+func invokeMethod(recv reflect.Value, m reflect.Method) error {
+	ctx, cancel := context.WithTimeout(context.Background(), wrapTimeout)
+	defer cancel()
+	out := m.Func.Call(buildArgs(recv, ctx, m))
+	errVal := out[len(out)-1]
+	if errVal.IsNil() {
+		return nil
+	}
+	err, _ := errVal.Interface().(error)
+	return err
+}
+
+// assertWrappedError checks that err is non-nil, carries the module prefix, and wraps *arr.APIError.
+func assertWrappedError(t *testing.T, name string, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("%s: expected error, got nil", name)
+	}
+	if !strings.HasPrefix(err.Error(), errorPrefix) {
+		t.Errorf("%s: error %q does not start with %q", name, err.Error(), errorPrefix)
+	}
+	var apiErr *arr.APIError
+	if !errors.As(err, &apiErr) {
+		t.Errorf("%s: error %q does not wrap *arr.APIError", name, err.Error())
+	}
+}
+
+// checkMethod invokes m under the counter lock and asserts wrapped server errors.
+func (s *wrapState) checkMethod(t *testing.T, recv reflect.Value, m reflect.Method) {
+	t.Helper()
+	s.mu.Lock()
+	before := s.hits.Load()
+	err := invokeMethod(recv, m)
+	moved := s.hits.Load() > before
+	s.mu.Unlock()
+	if !moved {
+		s.skipped.Add(1)
+		return
+	}
+	s.reached.Add(1)
+	assertWrappedError(t, m.Name, err)
+}
+
+// finish logs probe counts and enforces minReached when the full method set ran.
+func (s *wrapState) finish(t *testing.T, registered int64) {
+	t.Helper()
+	reached := s.reached.Load()
+	skipped := s.skipped.Load()
+	t.Logf("bazarr: reached=%d not_reached=%d", reached, skipped)
+	if reached+skipped == registered && reached < minReached {
+		t.Errorf("methods reaching server = %d, want at least %d", reached, minReached)
+	}
+}
+
+// TestWrapErrors verifies every exported client method wraps server errors with module context.
+func TestWrapErrors(t *testing.T) {
+	t.Parallel()
+	srv, hits := newFaultServer(t)
+	client, err := bazarr.New(srv.URL, "test-key")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	state := &wrapState{hits: hits}
+	var registered int64
+	t.Cleanup(func() { state.finish(t, registered) })
+	recv := reflect.ValueOf(client)
+	typ := recv.Type()
+	for i := range typ.NumMethod() {
+		m := typ.Method(i)
+		if !isErrorMethod(m) {
+			continue
+		}
+		registered++
+		t.Run(m.Name, func(t *testing.T) {
+			t.Parallel()
+			state.checkMethod(t, recv, m)
+		})
+	}
+	if registered < minReached {
+		t.Fatalf("error methods registered = %d, want at least %d", registered, minReached)
+	}
+}
