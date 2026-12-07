@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/golusoris/goenvoy/arr/v2"
 	"github.com/golusoris/goenvoy/arr/whisparr"
@@ -120,19 +121,55 @@ func invokeMethod(recv reflect.Value, m reflect.Method, overrides map[string]fun
 	return err
 }
 
-// assertWrappedError checks that err is non-nil, carries the module prefix, and wraps *arr.APIError.
-func assertWrappedError(t *testing.T, name string, err error) {
+// assertWrappedError checks that err is non-nil, starts with the module prefix and the op name of method,
+// and wraps *arr.APIError.
+func assertWrappedError(t *testing.T, name, method string, err error) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("%s: expected error, got nil", name)
 	}
-	if !strings.HasPrefix(err.Error(), errorPrefix) {
-		t.Errorf("%s: error %q does not start with %q", name, err.Error(), errorPrefix)
+	want := errorPrefix + opName(method) + ": "
+	if !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("%s: error %q does not start with %q", name, err.Error(), want)
 	}
 	var apiErr *arr.APIError
 	if !errors.As(err, &apiErr) {
 		t.Errorf("%s: error %q does not wrap *arr.APIError", name, err.Error())
 	}
+}
+
+// opName converts a Go method name into the lower-case, space-separated op name its error wrap carries.
+func opName(method string) string {
+	runes := []rune(method)
+	var b strings.Builder
+	for i, r := range runes {
+		if i > 0 && wordStart(runes, i) {
+			b.WriteByte(' ')
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return b.String()
+}
+
+// wordStart reports whether runes[i] begins a new word of a camel-case identifier.
+func wordStart(runes []rune, i int) bool {
+	prev, cur := runes[i-1], runes[i]
+	switch {
+	case unicode.IsDigit(cur):
+		return !unicode.IsDigit(prev)
+	case unicode.IsDigit(prev):
+		return true
+	case !unicode.IsUpper(cur):
+		return false
+	case unicode.IsLower(prev):
+		return true
+	}
+	return i+1 < len(runes) && unicode.IsLower(runes[i+1]) && !pluralAcronym(runes, i+1)
+}
+
+// pluralAcronym reports whether runes[j] is the s that ends a plural acronym such as IDs or AKAs.
+func pluralAcronym(runes []rune, j int) bool {
+	return runes[j] == 's' && (j+1 == len(runes) || !unicode.IsLower(runes[j+1]))
 }
 
 // checkMethod invokes m under the counter lock and asserts wrapped server errors.
@@ -148,7 +185,7 @@ func (s *wrapState) checkMethod(t *testing.T, recv reflect.Value, label string, 
 		return
 	}
 	counts.reached.Add(1)
-	assertWrappedError(t, label, err)
+	assertWrappedError(t, label, m.Name, err)
 }
 
 // registerClientMethods queues parallel subtests for every error-returning method of client.
@@ -213,4 +250,25 @@ func TestWrapErrors(t *testing.T) {
 	})
 	v2Reg = state.registerClientMethods(t, "v2", v2Client, &v2Counts, minV2Reached)
 	v3Reg = state.registerClientMethods(t, "v3", v3Client, &v3Counts, minV3Reached)
+}
+
+// TestOpName checks the camel-case split behind the op-name assertion.
+func TestOpName(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ method, want string }{
+		{"Ping", "ping"},
+		{"GetStatus", "get status"},
+		{"DiscoverTV", "discover tv"},
+		{"GetTVShow", "get tv show"},
+		{"GetEpisodeByID", "get episode by id"},
+		{"Get4KSettings", "get 4 k settings"},
+		{"GetShowAKAs", "get show akas"},
+		{"GetIDsByName", "get ids by name"},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := opName(tt.method); got != tt.want {
+			t.Errorf("opName(%q) = %q, want %q", tt.method, got, tt.want)
+		}
+	}
 }
