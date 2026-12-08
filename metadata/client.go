@@ -128,7 +128,7 @@ func (c *BaseClient) DoRaw(ctx context.Context, method, path string, body io.Rea
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%s: %s %s: %w", c.pkgName, method, path, err)
+		return nil, 0, fmt.Errorf("%s: %s %s: %w", c.pkgName, method, path, transportCause(err))
 	}
 	defer resp.Body.Close()
 
@@ -162,7 +162,7 @@ func (c *BaseClient) DoRawURL(ctx context.Context, method, rawURL string, body i
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%s: %s: %w", c.pkgName, method, err)
+		return nil, 0, fmt.Errorf("%s: %s: %w", c.pkgName, method, transportCause(err))
 	}
 	defer resp.Body.Close()
 
@@ -240,7 +240,7 @@ func (c *BaseClient) DoJSON(ctx context.Context, method, path string, payload, d
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s: %s %s: %w", c.pkgName, method, path, err)
+		return fmt.Errorf("%s: %s %s: %w", c.pkgName, method, path, transportCause(err))
 	}
 	defer resp.Body.Close()
 
@@ -293,4 +293,14 @@ func (e *APIError) Error() string {
 		return e.pkgName + ": HTTP " + strconv.Itoa(e.StatusCode) + ": " + body
 	}
 	return e.pkgName + ": HTTP " + strconv.Itoa(e.StatusCode)
+}
+
+// transportCause returns the cause of a failed request without the request URL.
+// Why: url.Error repeats the request URL, whose query may hold an API key.
+func transportCause(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
 }
