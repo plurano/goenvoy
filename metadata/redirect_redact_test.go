@@ -89,6 +89,36 @@ func TestTransportErrorKeepsDialCause(t *testing.T) {
 	assertNoKeyInChain(t, err, key)
 }
 
+// TestTransportErrorKeepsDeadline checks that a request cut off by its deadline still matches context.DeadlineExceeded and reports a timeout.
+func TestTransportErrorKeepsDeadline(t *testing.T) {
+	t.Parallel()
+	const key = "deadline-probe-key-7f3c"
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	c := metadata.NewBaseClient(srv.URL+"/?apikey="+key, "metadata")
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	err := func(ctx context.Context) error {
+		_, _, err := c.DoRaw(ctx, http.MethodGet, "", http.NoBody)
+		return err
+	}(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error lost its deadline cause: %v", err)
+	}
+	var netErr net.Error
+	if !errors.As(err, &netErr) || !netErr.Timeout() {
+		t.Errorf("error lost its timeout signal: %v", err)
+	}
+	assertNoKeyInChain(t, err, key)
+}
+
 // TestTransportErrorKeepsPathQueryOut checks that a key in the query part of path stays out of the error chain.
 func TestTransportErrorKeepsPathQueryOut(t *testing.T) {
 	t.Parallel()
