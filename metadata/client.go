@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -128,7 +130,7 @@ func (c *BaseClient) DoRaw(ctx context.Context, method, path string, body io.Rea
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%s: %s %s: %w", c.pkgName, method, path, transportCause(err))
+		return nil, 0, fmt.Errorf("%s: %s %s: %w", c.pkgName, method, requestPath(path), transportCause(err))
 	}
 	defer resp.Body.Close()
 
@@ -295,12 +297,34 @@ func (e *APIError) Error() string {
 	return e.pkgName + ": HTTP " + strconv.Itoa(e.StatusCode)
 }
 
-// transportCause returns the cause of a failed request without the request URL.
-// Why: url.Error repeats the request URL, whose query may hold an API key.
+// errTransportWithheld replaces a request failure cause whose text may repeat the request URL.
+var errTransportWithheld = errors.New("transport failed; cause withheld because it may repeat the request URL")
+
+// transportCause returns the cause of a failed request when its type cannot repeat the request URL.
+// Why: url.Error repeats the request URL, whose query may hold an API key, and other causes such as a malformed redirect Location may quote it.
 func transportCause(err error) error {
 	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		return urlErr.Err
+	if !errors.As(err, &urlErr) {
+		return err
 	}
-	return err
+	var opErr *net.OpError
+	if errors.As(urlErr.Err, &opErr) {
+		return opErr
+	}
+	var dnsErr *net.DNSError
+	if errors.As(urlErr.Err, &dnsErr) {
+		return dnsErr
+	}
+	for _, known := range [...]error{context.DeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF, io.EOF} {
+		if errors.Is(urlErr.Err, known) {
+			return known
+		}
+	}
+	return errTransportWithheld
+}
+
+// requestPath returns path without its query, which may hold an API key.
+func requestPath(path string) string {
+	before, _, _ := strings.Cut(path, "?")
+	return before
 }
