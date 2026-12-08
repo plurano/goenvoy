@@ -12,4 +12,4 @@
 
 Store endpoints open; Web API endpoints take Steam Web API key as `key` query parameter.
 
-- Transport errors (`http.Client.Do`) drop request URL, keep cause: query holds API key.
+- Transport errors (`http.Client.Do`) drop request URL; cause kept only for dial, DNS, deadline, cancel, EOF, else withheld: query holds API key.
