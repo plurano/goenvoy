@@ -242,7 +242,7 @@ func (c *BaseClient) DoJSON(ctx context.Context, method, path string, payload, d
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s: %s %s: %w", c.pkgName, method, path, transportCause(err))
+		return fmt.Errorf("%s: %s %s: %w", c.pkgName, method, requestPath(path), transportCause(err))
 	}
 	defer resp.Body.Close()
 

@@ -33,7 +33,7 @@ Shared helpers beside `BaseClient`: [metadata/oauth.go](oauth.go) `OAuthState[CB
 - **Error body**: JSON envelope per provider — TMDB/TVDB have well-defined shapes; others vary.
 - **Rate limits**: non-negligible for most — see each service `AGENTS.md`. Clients currently do **not** implement built-in retry/backoff; callers must add own `http.Client` / middleware.
 - **Date format**: RFC 3339 preferred; some providers use `YYYY-MM-DD` only. Parse defensively.
-- `DoRaw`, `DoRawURL`, `DoJSON`: transport errors (`http.Client.Do`) drop request URL, keep cause; query may hold API key.
+- `DoRaw`, `DoRawURL`, `DoJSON`: transport errors (`http.Client.Do`) drop request URL and `path` query; cause kept only for dial, DNS, deadline, cancel, EOF, else withheld; query may hold API key.
 
 ## Modules in this category
 
