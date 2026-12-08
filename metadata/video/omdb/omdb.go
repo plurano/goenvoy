@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -53,12 +55,7 @@ func (c *Client) get(ctx context.Context, params url.Values, dst any) error {
 
 	body, status, err := c.DoRawURL(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			// Why: url.Error repeats the request URL, whose query holds the API key.
-			return fmt.Errorf("omdb: get: %w", urlErr.Err)
-		}
-		return fmt.Errorf("omdb: get: %w", err)
+		return fmt.Errorf("omdb: get: %w", transportCause(err))
 	}
 
 	if status < 200 || status >= 300 {
@@ -160,4 +157,30 @@ func (c *Client) GetEpisode(ctx context.Context, imdbID string, season, episode 
 		return nil, err
 	}
 	return &out, nil
+}
+
+// errTransportWithheld replaces a request failure cause whose text may repeat the request URL.
+var errTransportWithheld = errors.New("transport failed; cause withheld because it may repeat the request URL")
+
+// transportCause returns the cause of a failed request when its type cannot repeat the request URL.
+// Why: url.Error repeats the request URL, whose query holds the API key, and other causes such as a malformed redirect Location may quote it.
+func transportCause(err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+	var opErr *net.OpError
+	if errors.As(urlErr.Err, &opErr) {
+		return opErr
+	}
+	var dnsErr *net.DNSError
+	if errors.As(urlErr.Err, &dnsErr) {
+		return dnsErr
+	}
+	for _, known := range [...]error{context.DeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF, io.EOF} {
+		if errors.Is(urlErr.Err, known) {
+			return known
+		}
+	}
+	return errTransportWithheld
 }
