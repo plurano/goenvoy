@@ -92,7 +92,7 @@ func (c *Client) get(ctx context.Context, u string, v any) (err error) {
 
 	resp, err := c.HTTPClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("steam: request: %w", err)
+		return fmt.Errorf("steam: request: %w", transportCause(err))
 	}
 	defer func() {
 		if cerr := resp.Body.Close(); cerr != nil {
@@ -237,4 +237,14 @@ func (c *Client) GetGlobalAchievements(ctx context.Context, appID int) ([]Achiev
 	}
 
 	return resp.AchievementPercentages.Achievements, nil
+}
+
+// transportCause returns the cause of a failed request without the request URL.
+// Why: url.Error repeats the request URL, whose query holds the API key.
+func transportCause(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
 }

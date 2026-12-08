@@ -10,4 +10,6 @@
 
 ## Auth model
 
-Store endpoints are open; Web API endpoints take a Steam Web API key passed as a `key` query parameter.
+Store endpoints open; Web API endpoints take Steam Web API key as `key` query parameter.
+
+- Transport errors (`http.Client.Do`) drop request URL, keep cause: query holds API key.
