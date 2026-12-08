@@ -179,6 +179,7 @@ func (c *BaseClient) GetRaw(ctx context.Context, path string) ([]byte, error) {
 
 // Upload performs an authenticated multipart file upload via POST.
 // The file content is sent as a form field with the given fieldName and fileName.
+// A nil fileData returns an error before any request is sent.
 func (c *BaseClient) Upload(ctx context.Context, path, fieldName, fileName string, fileData io.Reader) error {
 	ref, err := url.Parse(path)
 	if err != nil {
@@ -192,8 +193,8 @@ func (c *BaseClient) Upload(ctx context.Context, path, fieldName, fileName strin
 	if err != nil {
 		return fmt.Errorf("arr: create form file: %w", err)
 	}
-	if _, err := io.Copy(part, fileData); err != nil {
-		return fmt.Errorf("arr: copy file data: %w", err)
+	if err := copyFileData(part, fileData); err != nil {
+		return err
 	}
 	if err := w.Close(); err != nil {
 		return fmt.Errorf("arr: close multipart writer: %w", err)
@@ -226,6 +227,17 @@ func (c *BaseClient) Upload(ctx context.Context, path, fieldName, fileName strin
 			Path:       path,
 			Body:       respBody,
 		}
+	}
+	return nil
+}
+
+// copyFileData copies fileData into an upload's form part; a nil fileData returns an error instead of a panic in io.Copy.
+func copyFileData(part io.Writer, fileData io.Reader) error {
+	if fileData == nil {
+		return errors.New("arr: upload: nil file data")
+	}
+	if _, err := io.Copy(part, fileData); err != nil {
+		return fmt.Errorf("arr: copy file data: %w", err)
 	}
 	return nil
 }
