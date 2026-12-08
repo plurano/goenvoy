@@ -65,9 +65,8 @@ func TestRedirectErrorKeepsKeyOut(t *testing.T) {
 func TestTransportErrorKeepsDialCause(t *testing.T) {
 	t.Parallel()
 	const key = "dial-probe-key-9b2d"
-	srv := httptest.NewServer(http.NotFoundHandler())
-	closed := srv.URL
-	srv.Close()
+	// Why: port 0 never accepts a connection, while the port of a closed test server can be taken by a parallel test's server.
+	closed := "http://127.0.0.1:0"
 	c := rawg.New(key, metadata.WithBaseURL(closed))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

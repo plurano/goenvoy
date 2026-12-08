@@ -2,8 +2,6 @@ package steam_test
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -15,9 +13,8 @@ import (
 func TestTransportErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const key = "transport-probe-key-7f3a"
-	srv := httptest.NewServer(http.NotFoundHandler())
-	closed := srv.URL
-	srv.Close()
+	// Why: port 0 never accepts a connection, while the port of a closed test server can be taken by a parallel test's server.
+	closed := "http://127.0.0.1:0"
 	c := steam.NewWithAPIKey(key)
 	c.SetWebAPIURL(closed)
 	tests := []struct {
