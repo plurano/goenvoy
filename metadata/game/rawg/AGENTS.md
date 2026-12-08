@@ -12,6 +12,8 @@
 
 API key passed as `key` query parameter.
 
+- Transport errors (`http.Client.Do`) drop request URL, keep cause: query holds API key.
+
 ## Pagination
 
 List endpoints take `page` and `page_size` query params.
