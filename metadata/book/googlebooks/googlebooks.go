@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -329,12 +330,28 @@ func (c *Client) GetSeriesMembers(ctx context.Context, seriesID string) (*Volume
 	return &resp, nil
 }
 
-// transportCause returns the cause of a failed request without the request URL.
-// Why: url.Error repeats the request URL, whose query holds the API key.
+// errTransportWithheld replaces a request failure cause whose text may repeat the request URL.
+var errTransportWithheld = errors.New("transport failed; cause withheld because it may repeat the request URL")
+
+// transportCause returns the cause of a failed request when its type cannot repeat the request URL.
+// Why: url.Error repeats the request URL, whose query holds the API key, and other causes such as a malformed redirect Location may quote it.
 func transportCause(err error) error {
 	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		return urlErr.Err
+	if !errors.As(err, &urlErr) {
+		return err
 	}
-	return err
+	var opErr *net.OpError
+	if errors.As(urlErr.Err, &opErr) {
+		return opErr
+	}
+	var dnsErr *net.DNSError
+	if errors.As(urlErr.Err, &dnsErr) {
+		return dnsErr
+	}
+	for _, known := range [...]error{context.DeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF, io.EOF} {
+		if errors.Is(urlErr.Err, known) {
+			return known
+		}
+	}
+	return errTransportWithheld
 }
