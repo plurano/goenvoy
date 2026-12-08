@@ -12,4 +12,4 @@
 
 API key passed as `api_key` query parameter together with `method` against `ws.audioscrobbler.com/2.0/`.
 
-- Transport errors (`http.Client.Do`) drop request URL, keep cause: query holds API key.
+- Transport errors (`http.Client.Do`) drop request URL; cause kept only for dial, DNS, deadline, cancel, EOF, else withheld: query holds API key.
