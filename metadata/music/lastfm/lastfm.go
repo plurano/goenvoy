@@ -92,7 +92,7 @@ func (c *Client) get(ctx context.Context, method string, extra url.Values, v any
 
 	resp, err := c.HTTPClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("lastfm: GET %s: %w", method, err)
+		return fmt.Errorf("lastfm: GET %s: %w", method, transportCause(err))
 	}
 	defer resp.Body.Close()
 
@@ -311,4 +311,14 @@ func (c *Client) SearchTrack(ctx context.Context, track string, limit int) ([]Tr
 		return nil, err
 	}
 	return resp.Results.TrackMatches.Track, nil
+}
+
+// transportCause returns the cause of a failed request without the request URL.
+// Why: url.Error repeats the request URL, whose query holds the API key.
+func transportCause(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
 }

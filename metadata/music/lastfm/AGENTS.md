@@ -11,3 +11,5 @@
 ## Auth model
 
 API key passed as `api_key` query parameter together with `method` against `ws.audioscrobbler.com/2.0/`.
+
+- Transport errors (`http.Client.Do`) drop request URL, keep cause: query holds API key.
