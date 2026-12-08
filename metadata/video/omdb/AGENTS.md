@@ -14,5 +14,5 @@ API key passed as `apikey` query parameter.
 
 ## Known quirks
 
-- Transport errors (`http.Client.Do`) drop request URL; cause kept only for dial, DNS, deadline, cancel, EOF, else withheld: query holds API key.
+- Transport errors (`http.Client.Do`) drop request URL; cause rebuilt from URL-free parts only (dial op + IP address, DNS error without host, syscall error, deadline, cancel, EOF), else withheld keeping timeout flag: query holds API key.
 - Returns HTTP 200 with `{"Response":"False","Error":"..."}` on lookup misses; client surfaces it as `APIError`.
