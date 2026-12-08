@@ -38,6 +38,7 @@ func New(apiKey string, opts ...metadata.Option) *Client {
 	return &Client{BaseClient: bc, apiKey: apiKey}
 }
 
+// get sends a GET request for path with the API key added to params and decodes the JSON response into v.
 func (c *Client) get(ctx context.Context, path string, params url.Values, v any) error {
 	if params == nil {
 		params = url.Values{}
@@ -58,7 +59,7 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, v any)
 
 	resp, err := c.HTTPClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("googlebooks: request: %w", err)
+		return fmt.Errorf("googlebooks: request: %w", transportCause(err))
 	}
 	defer resp.Body.Close()
 
@@ -77,6 +78,7 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, v any)
 	return nil
 }
 
+// post sends a body-less POST request for path with the API key added to params.
 func (c *Client) post(ctx context.Context, path string, params url.Values) error {
 	if params == nil {
 		params = url.Values{}
@@ -97,7 +99,7 @@ func (c *Client) post(ctx context.Context, path string, params url.Values) error
 
 	resp, err := c.HTTPClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("googlebooks: request: %w", err)
+		return fmt.Errorf("googlebooks: request: %w", transportCause(err))
 	}
 	defer resp.Body.Close()
 
@@ -325,4 +327,14 @@ func (c *Client) GetSeriesMembers(ctx context.Context, seriesID string) (*Volume
 		return nil, err
 	}
 	return &resp, nil
+}
+
+// transportCause returns the cause of a failed request without the request URL.
+// Why: url.Error repeats the request URL, whose query holds the API key.
+func transportCause(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
 }

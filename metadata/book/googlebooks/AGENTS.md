@@ -11,3 +11,5 @@
 ## Auth model
 
 API key passed as `key` query parameter.
+
+- Transport errors (`http.Client.Do`) drop request URL, keep cause: query holds API key.
