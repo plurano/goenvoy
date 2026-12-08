@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 
 	"github.com/golusoris/goenvoy/metadata"
@@ -205,11 +206,22 @@ func (c *Client) GetGameCovers(ctx context.Context, gameID, platformID int) ([]C
 	return result.CoverGroups, nil
 }
 
-// errTransportWithheld replaces a request failure cause whose text may repeat the request URL.
-var errTransportWithheld = errors.New("transport failed; cause withheld because it may repeat the request URL")
+// withheldError replaces a request failure cause whose text may repeat the request URL; it keeps only whether that cause was a timeout.
+type withheldError struct{ timeout bool }
 
-// transportCause returns the cause of a failed request when its type cannot repeat the request URL.
-// Why: url.Error repeats the request URL, whose query holds the API key, and other causes such as a malformed redirect Location may quote it.
+// Error reports that the cause was withheld.
+func (withheldError) Error() string {
+	return "transport failed; cause withheld because it may repeat the request URL"
+}
+
+// Timeout reports whether the withheld cause was a timeout.
+func (e withheldError) Timeout() bool { return e.timeout }
+
+// Temporary reports the same as Timeout, as net/http timeout errors do.
+func (e withheldError) Temporary() bool { return e.timeout }
+
+// transportCause returns the cause of a failed request, rebuilt from parts that cannot repeat the request URL.
+// Why: url.Error repeats the request URL, whose query holds the API key; a redirect can put it into other causes too, such as a malformed Location or the host of a failed lookup.
 func transportCause(err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
@@ -217,16 +229,43 @@ func transportCause(err error) error {
 	}
 	var opErr *net.OpError
 	if errors.As(urlErr.Err, &opErr) {
-		return opErr
+		return &net.OpError{Op: opErr.Op, Net: opErr.Net, Source: ipAddr(opErr.Source), Addr: ipAddr(opErr.Addr), Err: netCause(opErr.Err)}
 	}
+	return netCause(urlErr.Err)
+}
+
+// netCause returns a DNS error without its host name, a syscall error, a context or EOF sentinel, or a withheldError.
+func netCause(err error) error {
 	var dnsErr *net.DNSError
-	if errors.As(urlErr.Err, &dnsErr) {
-		return dnsErr
+	if errors.As(err, &dnsErr) {
+		return &net.DNSError{Err: dnsErr.Err, Name: "(host withheld)", Server: dnsErr.Server, IsTimeout: dnsErr.IsTimeout, IsTemporary: dnsErr.IsTemporary, IsNotFound: dnsErr.IsNotFound, UnwrapErr: sentinelCause(dnsErr.UnwrapErr)}
 	}
+	var sysErr *os.SyscallError
+	if errors.As(err, &sysErr) {
+		return sysErr
+	}
+	if known := sentinelCause(err); known != nil {
+		return known
+	}
+	var netErr net.Error
+	return withheldError{timeout: errors.As(err, &netErr) && netErr.Timeout()}
+}
+
+// sentinelCause returns the context or EOF sentinel that err matches, or nil.
+func sentinelCause(err error) error {
 	for _, known := range [...]error{context.DeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF, io.EOF} {
-		if errors.Is(urlErr.Err, known) {
+		if errors.Is(err, known) {
 			return known
 		}
 	}
-	return errTransportWithheld
+	return nil
+}
+
+// ipAddr returns addr when it is a TCP or UDP address, which holds only an IP and a port.
+func ipAddr(addr net.Addr) net.Addr {
+	switch addr.(type) {
+	case *net.TCPAddr, *net.UDPAddr:
+		return addr
+	}
+	return nil
 }
