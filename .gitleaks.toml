@@ -17,5 +17,5 @@ regexes = ['''^fixture(-|%2D)key42$''']
 [[rules.allowlists]]
 description = "Metadata redaction tests use fake probe keys shaped <purpose>-probe-key-<4 hex>"
 condition = "AND"
-paths = ['''^metadata/((book|game|music|video)/[^/]+/)?(redirect|transport)_redact_test\.go$''']
+paths = ['''^metadata/((book|game|music|video)/[^/]+/)?(network|redirect|transport)_redact_test\.go$''']
 regexes = ['''^[a-z]+-probe-key-[0-9a-f]{4}$''']
