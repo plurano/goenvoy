@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -91,7 +92,7 @@ func networkCases(key string) []networkCase {
 func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const key = "network-probe-key-2b6e"
-	for _, tt := range networkCases(key) {
+	for _, tt := range append(networkCases(key), fieldCases()...) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -119,5 +120,47 @@ func wantDNSCause(t *testing.T, err error) {
 	var dnsErr *net.DNSError
 	if !errors.As(err, &dnsErr) || !dnsErr.IsNotFound {
 		t.Errorf("error lost its DNS cause: %v", err)
+	}
+}
+
+// fieldCases returns network errors whose string fields repeat the request URL, as a custom transport may build them.
+func fieldCases() []networkCase {
+	return []networkCase{
+		{name: "url in dial op", cause: func(r *http.Request) error {
+			return &net.OpError{Op: r.URL.String(), Net: "tcp", Err: syscall.ECONNREFUSED}
+		}, check: wantRefused},
+		{name: "url in dial network", cause: func(r *http.Request) error {
+			return &net.OpError{Op: "dial", Net: r.URL.String(), Err: syscall.ECONNREFUSED}
+		}, check: wantRefused},
+		{name: "url in dns text", cause: func(r *http.Request) error {
+			return &net.DNSError{Err: "no such host " + r.URL.String(), Name: "api.invalid", IsNotFound: true}
+		}, check: wantDNSCause},
+		{name: "url in dns server", cause: func(r *http.Request) error {
+			return &net.DNSError{Err: "no such host", Name: "api.invalid", Server: r.URL.String(), IsNotFound: true}
+		}, check: wantDNSCause},
+		{name: "url in syscall name", cause: func(r *http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: r.URL.String(), Err: syscall.ECONNREFUSED}}
+		}, check: wantRefused},
+		{name: "url in syscall cause", cause: func(r *http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: fmt.Errorf("refused %s", r.URL)}}
+		}, check: wantSyscallCause},
+	}
+}
+
+// wantRefused fails the test unless err still holds a dial error and its connection-refused errno.
+func wantRefused(t *testing.T, err error) {
+	t.Helper()
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) || !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Errorf("error lost its refused dial cause: %v", err)
+	}
+}
+
+// wantSyscallCause fails the test unless err still holds a syscall error.
+func wantSyscallCause(t *testing.T, err error) {
+	t.Helper()
+	var sysErr *os.SyscallError
+	if !errors.As(err, &sysErr) {
+		t.Errorf("error lost its syscall cause: %v", err)
 	}
 }
