@@ -38,9 +38,9 @@ Shared helpers beside `BaseClient`: [metadata/oauth.go](oauth.go) `OAuthState[CB
   - Dial op, network, DNS text, syscall name: kept only if stdlib word, else `(withheld)`.
   - Addresses: port only if 0-65535; IP, zone withheld.
   - DNS host, DNS server: withheld.
-  - DNS error joined with syscall error or errno: both rebuilt, original order kept.
-  - Syscall cause: errno below 1<<16 only.
-  - Timeout answer (Timeout method, net.Error lookup), deadline (context, os), cancel, EOF matches: read from original cause, kept on rebuilt one. Rebuilt dial, syscall errors answer Timeout like originals; DNS error keeps own IsTimeout flag; differing answer rides on sanitized wrapper inside.
+  - DNS error, syscall error or errno in separate branches: both rebuilt, joined in original order. Syscall error over DNS error: DNS error kept below it. DNS error cause: errno, deadline, cancel, EOF only.
+  - Syscall cause: DNS error, errno below 1<<16 only; larger errno skipped, later valid one kept.
+  - Timeout answer (Timeout method, net.Error lookup), deadline (context, os), cancel, EOF matches: read from original cause, kept on rebuilt one. Rebuilt dial, syscall errors answer Timeout like originals, checked on rebuilt error itself; DNS error keeps own IsTimeout flag; differing answer rides on sanitized wrapper inside.
   - Causes read by own walk, 64 causes, 128 visits max (typed nil entries use visits): no errors.As/Is on original, no recover (docs/principles.md: recover only in round trippers, JSON decoders). Either limit reached: classification best effort; causes above unread ones treated like causes above typed nil.
   - Typed nil cause: never unwrapped, withheld. Cause with typed nil below: Timeout, Is methods not called, timeout answer false; stdlib url, dial, syscall errors answered from fields, DNS error from IsTimeout.
   - Other causes: withheld.
