@@ -12,4 +12,9 @@
 
 API key passed as `api_key` query parameter.
 
-- Transport errors (`http.Client.Do`) drop request URL; cause rebuilt from URL-free parts only (dial op + IP address, DNS error without host, syscall error, deadline, cancel, EOF), else withheld keeping timeout flag: query holds API key.
+- Transport errors (`http.Client.Do`) drop request URL: query holds API key.
+  - Cause rebuilt from URL-free parts only.
+  - Dial op, network, DNS text, syscall name: kept only if stdlib word, else `(withheld)`.
+  - Addresses, DNS server: IP + numeric port, zone dropped. DNS host dropped.
+  - Syscall cause: errno only. Deadline, cancel, EOF sentinels: all matches kept.
+  - Other causes: withheld, timeout flag kept.

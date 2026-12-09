@@ -8,9 +8,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
+	"syscall"
 
 	"github.com/golusoris/goenvoy/metadata"
 )
@@ -175,7 +177,7 @@ func (e withheldError) Timeout() bool { return e.timeout }
 func (e withheldError) Temporary() bool { return e.timeout }
 
 // transportCause returns the cause of a failed request, rebuilt from parts that cannot repeat the request URL.
-// Why: url.Error repeats the request URL, whose query holds the API key; a redirect can put it into other causes too, such as a malformed Location or the host of a failed lookup.
+// Why: url.Error repeats the request URL, whose query holds the API key; a redirect or a custom transport can put it into other causes too, such as a malformed Location, the host of a failed lookup or any text field of a network error.
 func transportCause(err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
@@ -183,43 +185,95 @@ func transportCause(err error) error {
 	}
 	var opErr *net.OpError
 	if errors.As(urlErr.Err, &opErr) {
-		return &net.OpError{Op: opErr.Op, Net: opErr.Net, Source: ipAddr(opErr.Source), Addr: ipAddr(opErr.Addr), Err: netCause(opErr.Err)}
+		op := knownWord(opErr.Op, "dial", "read", "write", "close", "proxyconnect", "local error", "remote error")
+		network := knownWord(opErr.Net, "tcp", "tcp4", "tcp6", "udp", "udp4", "udp6", "ip", "ip4", "ip6", "unix")
+		return &net.OpError{Op: op, Net: network, Source: ipAddr(opErr.Source), Addr: ipAddr(opErr.Addr), Err: netCause(opErr.Err)}
 	}
 	return netCause(urlErr.Err)
 }
 
-// netCause returns a DNS error without its host name, a syscall error, a context or EOF sentinel, or a withheldError.
+// netCause returns a DNS or syscall error rebuilt from known parts, or what errnoCause returns for err.
 func netCause(err error) error {
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
-		return &net.DNSError{Err: dnsErr.Err, Name: "(host withheld)", Server: dnsErr.Server, IsTimeout: dnsErr.IsTimeout, IsTemporary: dnsErr.IsTemporary, IsNotFound: dnsErr.IsNotFound, UnwrapErr: sentinelCause(dnsErr.UnwrapErr)}
+		text := knownWord(dnsErr.Err, "no such host", "server misbehaving", "i/o timeout", "lame referral", "no answer from DNS server", "cannot unmarshal DNS message", "invalid DNS response", "no suitable address found")
+		// Why: IsTimeout follows err, not the DNS error alone, so a wrapper above it keeps its own timeout result.
+		return &net.DNSError{Err: text, Name: "(host withheld)", Server: ipPort(dnsErr.Server), IsTimeout: timeoutOf(err), IsTemporary: dnsErr.IsTemporary, IsNotFound: dnsErr.IsNotFound, UnwrapErr: sentinelCause(dnsErr.UnwrapErr)}
 	}
 	var sysErr *os.SyscallError
 	if errors.As(err, &sysErr) {
-		return sysErr
+		name := knownWord(sysErr.Syscall, "connect", "connectex", "read", "write", "wsarecv", "wsasend", "recvfrom", "sendto", "socket", "setsockopt", "getsockopt")
+		return &os.SyscallError{Syscall: name, Err: errnoCause(sysErr.Err)}
+	}
+	return errnoCause(err)
+}
+
+// errnoCause returns the errno or the context and EOF sentinels that err matches, or a withheldError that keeps its timeout signal.
+func errnoCause(err error) error {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return errno
 	}
 	if known := sentinelCause(err); known != nil {
 		return known
 	}
-	var netErr net.Error
-	return withheldError{timeout: errors.As(err, &netErr) && netErr.Timeout()}
+	return withheldError{timeout: timeoutOf(err)}
 }
 
-// sentinelCause returns the context or EOF sentinel that err matches, or nil.
+// sentinelCause returns the context and EOF sentinels that err matches, joined when there are several, or nil.
 func sentinelCause(err error) error {
+	found := make([]error, 0, 4)
 	for _, known := range [...]error{context.DeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF, io.EOF} {
 		if errors.Is(err, known) {
-			return known
+			found = append(found, known)
 		}
 	}
-	return nil
+	if len(found) == 1 {
+		return found[0]
+	}
+	return errors.Join(found...)
 }
 
-// ipAddr returns addr when it is a TCP or UDP address, which holds only an IP and a port.
+// timeoutOf reports whether err or a cause it wraps says it is a timeout; like url.Error, it needs only a Timeout method.
+func timeoutOf(err error) bool {
+	var timeout interface{ Timeout() bool }
+	return errors.As(err, &timeout) && timeout.Timeout()
+}
+
+// knownWord returns s when it is empty or one of words, the values the standard library writes into that field, else a placeholder.
+func knownWord(s string, words ...string) string {
+	if s == "" {
+		return s
+	}
+	for _, w := range words {
+		if s == w {
+			return s
+		}
+	}
+	return "(withheld)"
+}
+
+// ipPort returns hostport rebuilt from its IP address and numeric port without a zone, else an empty string.
+// Why: net.SplitHostPort accepts any port text, so returning the input as is could carry the key.
+func ipPort(hostport string) string {
+	addrPort, err := netip.ParseAddrPort(hostport)
+	if err != nil {
+		return ""
+	}
+	return netip.AddrPortFrom(addrPort.Addr().WithZone(""), addrPort.Port()).String()
+}
+
+// ipAddr returns a copy of a TCP or UDP address with only its IP and port, so an IPv6 zone cannot carry text, else nil.
 func ipAddr(addr net.Addr) net.Addr {
-	switch addr.(type) {
-	case *net.TCPAddr, *net.UDPAddr:
-		return addr
+	switch a := addr.(type) {
+	case *net.TCPAddr:
+		if a != nil {
+			return &net.TCPAddr{IP: a.IP, Port: a.Port}
+		}
+	case *net.UDPAddr:
+		if a != nil {
+			return &net.UDPAddr{IP: a.IP, Port: a.Port}
+		}
 	}
 	return nil
 }

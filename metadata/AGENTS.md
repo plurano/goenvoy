@@ -33,7 +33,12 @@ Shared helpers beside `BaseClient`: [metadata/oauth.go](oauth.go) `OAuthState[CB
 - **Error body**: JSON envelope per provider — TMDB/TVDB have well-defined shapes; others vary.
 - **Rate limits**: non-negligible for most — see each service `AGENTS.md`. Clients currently do **not** implement built-in retry/backoff; callers must add own `http.Client` / middleware.
 - **Date format**: RFC 3339 preferred; some providers use `YYYY-MM-DD` only. Parse defensively.
-- `DoRaw`, `DoRawURL`, `DoJSON`: transport errors (`http.Client.Do`) drop request URL and `path` query; cause rebuilt from URL-free parts only (dial op + IP address, DNS error without host, syscall error, deadline, cancel, EOF), else withheld keeping timeout flag; query may hold API key.
+- `DoRaw`, `DoRawURL`, `DoJSON`: transport errors (`http.Client.Do`) drop request URL and `path` query: query may hold API key.
+  - Cause rebuilt from URL-free parts only.
+  - Dial op, network, DNS text, syscall name: kept only if stdlib word, else `(withheld)`.
+  - Addresses, DNS server: IP + numeric port, zone dropped. DNS host dropped.
+  - Syscall cause: errno only. Deadline, cancel, EOF sentinels: all matches kept.
+  - Other causes: withheld, timeout flag kept.
 
 ## Modules in this category
 
