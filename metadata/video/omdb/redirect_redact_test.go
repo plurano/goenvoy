@@ -1,0 +1,130 @@
+package omdb_test
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/golusoris/goenvoy/metadata"
+	"github.com/golusoris/goenvoy/metadata/video/omdb"
+)
+
+// assertNoKeyInChain fails the test when err or any error it wraps, through either Unwrap form, repeats key or is a *url.Error, whose text repeats the request URL.
+func assertNoKeyInChain(t *testing.T, err error, key string) {
+	t.Helper()
+	stack := []error{err}
+	for seen := 0; len(stack) > 0 && seen < 256; seen++ {
+		e := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if e == nil {
+			continue
+		}
+		if strings.Contains(e.Error(), key) {
+			t.Errorf("error chain leaks the key at cause %d: %v", seen, e)
+		}
+		switch w := e.(type) { //nolint:errorlint // Why: reads one cause at a time; the loop walks the rest.
+		case *url.Error:
+			t.Errorf("error chain keeps a *url.Error at cause %d: %v", seen, w)
+		case interface{ Unwrap() error }:
+			stack = append(stack, w.Unwrap())
+		case interface{ Unwrap() []error }:
+			stack = append(stack, w.Unwrap()...)
+		}
+	}
+	if len(stack) > 0 {
+		t.Errorf("error chain has more than 256 causes: %v", err)
+	}
+}
+
+// TestRedirectErrorKeepsKeyOut checks that a malformed redirect Location repeating the request query never puts the key into the error chain.
+func TestRedirectErrorKeepsKeyOut(t *testing.T) {
+	t.Parallel()
+	const key = "redirect-probe-key-5c1e"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Why: an invalid percent escape makes the client fail to parse Location, and net/http quotes Location in that error.
+		w.Header().Set("Location", "/%zz?"+r.URL.RawQuery)
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+	c := omdb.New(key, metadata.WithBaseURL(srv.URL))
+	tests := []struct {
+		name string
+		call func(ctx context.Context) error
+	}{
+		{name: "imdb", call: func(ctx context.Context) error {
+			_, err := c.GetByIMDbID(ctx, "tt0000001", omdb.PlotShort)
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			err := tt.call(ctx)
+			if err == nil {
+				t.Fatal("expected a redirect error")
+			}
+			assertNoKeyInChain(t, err, key)
+			if !strings.HasPrefix(err.Error(), "omdb: ") {
+				t.Errorf("error lacks the module prefix: %v", err)
+			}
+		})
+	}
+}
+
+// TestTransportErrorKeepsDialCause checks that a refused connection keeps its *net.OpError cause for callers.
+func TestTransportErrorKeepsDialCause(t *testing.T) {
+	t.Parallel()
+	const key = "dial-probe-key-9b2d"
+	// Why: port 0 never accepts a connection, while the port of a closed test server can be taken by a parallel test's server.
+	closed := "http://127.0.0.1:0"
+	c := omdb.New(key, metadata.WithBaseURL(closed))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := func(ctx context.Context) error {
+		_, err := c.GetByIMDbID(ctx, "tt0000001", omdb.PlotShort)
+		return err
+	}(ctx)
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) {
+		t.Errorf("error lost its dial cause: %v", err)
+	}
+	assertNoKeyInChain(t, err, key)
+}
+
+// TestTransportErrorKeepsDeadline checks that a request cut off by its deadline still matches context.DeadlineExceeded and reports a timeout.
+func TestTransportErrorKeepsDeadline(t *testing.T) {
+	t.Parallel()
+	const key = "deadline-probe-key-7f3c"
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	c := omdb.New(key, metadata.WithBaseURL(srv.URL))
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	err := func(ctx context.Context) error {
+		_, err := c.GetByIMDbID(ctx, "tt0000001", omdb.PlotShort)
+		return err
+	}(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error lost its deadline cause: %v", err)
+	}
+	var netErr net.Error
+	if !errors.As(err, &netErr) || !netErr.Timeout() {
+		t.Errorf("error lost its timeout signal: %v", err)
+	}
+	assertNoKeyInChain(t, err, key)
+}

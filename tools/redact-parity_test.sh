@@ -119,6 +119,23 @@ printf 'package standalone\n\ntype redactedError struct{}\nfunc broken(]\n' >"$e
 expect_refusal 'parse error in the exception' "$exception:4:" "${SUT[@]}"
 
 printf 'package standalone\n\n%s\n' "$wrapper_and_span" >"$exception"
+
+transport_source=$'// withheldError replaces a cause.\ntype withheldError struct{}\n\nfunc transportCause(err error) error { return err }\n\nfunc portOf(port int) int {\n\treturn port\n}'
+mkdir -p tone ttwo
+printf 'package tone\n\n%s\n\nfunc after() {}\n' "$transport_source" >tone/client.go
+printf 'package tone\n\nvar _ = transportCause\n' >tone/client_test.go
+timeout 60 git add tone
+expect_refusal 'single transport sanitizer copy' 'found 1 transport sanitizer copies' "${SUT[@]}"
+printf 'package ttwo\n\n// Other header.\n%s\n' "$transport_source" >ttwo/client.go
+timeout 60 git add ttwo
+expect_output 'transport sanitizer copies match inside their region' $'redact-parity: 3 redaction copies match\nredact-parity: 2 transport sanitizer copies match' "${SUT[@]}"
+printf 'package ttwo\n\n%s\n' "${transport_source/return err/return nil}" >ttwo/client.go
+expect_refusal 'transport sanitizer drift' 'ttwo/client.go:6: transport sanitizer differs' "${SUT[@]}"
+printf 'package ttwo\n\n%s\n' "${transport_source/return port/return 0}" >ttwo/client.go
+expect_refusal 'transport sanitizer drift in its last function' 'ttwo/client.go:9: transport sanitizer differs' "${SUT[@]}"
+printf 'package ttwo\n\ntype withheldError struct{}\n' >ttwo/client.go
+expect_refusal 'transport sanitizer name outside a full copy' 'ttwo/client.go:1: transport sanitizer copy without withheldError comment' "${SUT[@]}"
+timeout 60 git rm -q -f tone/client.go tone/client_test.go ttwo/client.go
 planted_rc=0
 
 printf 'package beta\n\n%s\n' "${shared_source//redactedError/otherError}" >second/redact.go
