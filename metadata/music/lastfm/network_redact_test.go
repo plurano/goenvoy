@@ -1,12 +1,14 @@
 package lastfm_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -220,7 +222,8 @@ func classCases(key string) []networkCase {
 func allCases(key string) []networkCase {
 	cases := append(networkCases(key), fieldCases()...)
 	cases = append(cases, classCases(key)...)
-	return append(cases, nilAndWrapCases()...)
+	cases = append(cases, nilAndWrapCases()...)
+	return append(cases, addressCases(key)...)
 }
 
 // wantTimeout returns a check that err reports a timeout exactly when want is true.
@@ -287,5 +290,89 @@ func wantRefusedAndCancel(t *testing.T, err error) {
 	t.Helper()
 	if !errors.Is(err, syscall.ECONNREFUSED) || !errors.Is(err, context.Canceled) {
 		t.Errorf("error lost a refused or cancel cause: %v", err)
+	}
+}
+
+// addressCases returns dial errors whose address IP or errno holds key bytes or whose port is outside the TCP range, and a valid address the rebuilt cause must keep in a new slice.
+func addressCases(key string) []networkCase {
+	shared := net.ParseIP("192.0.2.1")
+	return []networkCase{
+		{name: "key bytes as dial address ip", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IP(key), Port: 80}, Err: syscall.ECONNREFUSED}
+		}, check: wantNoKeyBytes(key)},
+		{name: "key bytes as source ip", cause: func(*http.Request) error {
+			return &net.OpError{Op: "read", Net: "udp", Source: &net.UDPAddr{IP: net.IP(key), Port: 53}, Err: syscall.ECONNREFUSED}
+		}, check: wantNoKeyBytes(key)},
+		{name: "valid address kept as copy", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: shared, Port: 65535}, Err: syscall.ECONNREFUSED}
+		}, check: wantAddrCopy(shared, "192.0.2.1:65535")},
+		{name: "key bytes as errno", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.Errno(0x6b6579)}}
+		}, check: wantNoErrno(0x6b6579)},
+		{name: "port above tcp range", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 65536}, Err: syscall.ECONNREFUSED}
+		}, check: wantAddrCopy(nil, "192.0.2.1:0")},
+	}
+}
+
+// addrIP returns the IP of a TCP or UDP address, else nil.
+func addrIP(addr net.Addr) net.IP {
+	switch a := addr.(type) {
+	case *net.TCPAddr:
+		return a.IP
+	case *net.UDPAddr:
+		return a.IP
+	}
+	return nil
+}
+
+// wantNoKeyBytes returns a check that err keeps its refused dial while neither address holds the key bytes and the text does not show them in hex.
+func wantNoKeyBytes(key string) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		wantRefused(t, err)
+		var opErr *net.OpError
+		if !errors.As(err, &opErr) {
+			return
+		}
+		for _, addr := range []net.Addr{opErr.Source, opErr.Addr} {
+			if bytes.Contains(addrIP(addr), []byte(key)) {
+				t.Errorf("address keeps the key bytes: %v", err)
+			}
+		}
+		if bytes.Contains([]byte(err.Error()), []byte(fmt.Sprintf("%x", key))) {
+			t.Errorf("error text shows the key bytes in hex: %v", err)
+		}
+	}
+}
+
+// wantAddrCopy returns a check that the rebuilt dial address reads want and, when shared is set, does not share its IP bytes with shared.
+func wantAddrCopy(shared net.IP, want string) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		var opErr *net.OpError
+		if !errors.As(err, &opErr) || opErr.Addr == nil {
+			t.Fatalf("error lost its dial address: %v", err)
+		}
+		if got := opErr.Addr.String(); got != want {
+			t.Errorf("dial address = %q, want %q", got, want)
+		}
+		if ip := addrIP(opErr.Addr); len(ip) > 0 && len(shared) > 0 && &ip[0] == &shared[0] {
+			t.Errorf("dial address shares the transport's IP bytes: %v", err)
+		}
+	}
+}
+
+// wantNoErrno returns a check that err no longer holds errno value v, neither through errors.As nor in its text.
+func wantNoErrno(v syscall.Errno) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		var errno syscall.Errno
+		if errors.As(err, &errno) && errno == v {
+			t.Errorf("error keeps errno %d: %v", uint64(v), err)
+		}
+		if bytes.Contains([]byte(err.Error()), []byte(strconv.FormatUint(uint64(v), 10))) {
+			t.Errorf("error text shows errno %d: %v", uint64(v), err)
+		}
 	}
 }
