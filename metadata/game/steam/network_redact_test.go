@@ -93,7 +93,7 @@ func networkCases(key string) []networkCase {
 func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const key = "network-probe-key-2b6e"
-	for _, tt := range append(networkCases(key), fieldCases()...) {
+	for _, tt := range allCases(key) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -164,5 +164,80 @@ func wantSyscallCause(t *testing.T, err error) {
 	var sysErr *os.SyscallError
 	if !errors.As(err, &sysErr) {
 		t.Errorf("error lost its syscall cause: %v", err)
+	}
+}
+
+// timeoutOnlyError is a timeout cause without a Temporary method whose text repeats the request URL.
+type timeoutOnlyError struct{ text string }
+
+// Error returns the text.
+func (e timeoutOnlyError) Error() string { return e.text }
+
+// Timeout reports true.
+func (timeoutOnlyError) Timeout() bool { return true }
+
+// wrapError wraps err and reports timeout as its own timeout result.
+type wrapError struct {
+	err     error
+	timeout bool
+}
+
+// Error returns the wrapped text.
+func (e wrapError) Error() string { return "wrapped: " + e.err.Error() }
+
+// Unwrap returns the wrapped error.
+func (e wrapError) Unwrap() error { return e.err }
+
+// Timeout returns the timeout result set for the wrapper.
+func (e wrapError) Timeout() bool { return e.timeout }
+
+// classCases returns network errors whose address, timeout or context classification the rebuilt cause must keep.
+func classCases(key string) []networkCase {
+	return []networkCase{
+		{name: "key in address zone", cause: func(*http.Request) error {
+			// Why: a redirect to a scoped IPv6 literal puts its zone into the dial address.
+			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.ParseIP("fe80::1"), Port: 80, Zone: key}, Err: syscall.ECONNREFUSED}
+		}, check: wantRefused},
+		{name: "url in timeout without temporary", cause: func(r *http.Request) error {
+			return timeoutOnlyError{text: "timeout for " + r.URL.String()}
+		}, check: wantTimeout(true)},
+		{name: "deadline joined with cancel", cause: func(*http.Request) error {
+			return errors.Join(context.DeadlineExceeded, context.Canceled)
+		}, check: wantDeadlineAndCancel},
+		{name: "timeout wrapper over dns error", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: wrapError{err: &net.DNSError{Err: "no such host", Name: key + ".invalid", IsNotFound: true}, timeout: true}}
+		}, check: wantTimeout(true)},
+		{name: "plain wrapper over dns timeout", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: wrapError{err: &net.DNSError{Err: "i/o timeout", Name: key + ".invalid", IsTimeout: true}, timeout: false}}
+		}, check: wantTimeout(false)},
+		{name: "key in dns server port", cause: func(*http.Request) error {
+			// Why: net.SplitHostPort accepts any port text, so an IP host alone does not make the server address safe.
+			return &net.DNSError{Err: "no such host", Name: "api.invalid", Server: "192.0.2.53:" + key, IsNotFound: true}
+		}, check: wantDNSCause},
+	}
+}
+
+// allCases returns every network case of TestNetworkErrorKeepsKeyOut.
+func allCases(key string) []networkCase {
+	cases := append(networkCases(key), fieldCases()...)
+	return append(cases, classCases(key)...)
+}
+
+// wantTimeout returns a check that err reports a timeout exactly when want is true.
+func wantTimeout(want bool) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		var timeout interface{ Timeout() bool }
+		if got := errors.As(err, &timeout) && timeout.Timeout(); got != want {
+			t.Errorf("timeout = %v, want %v: %v", got, want, err)
+		}
+	}
+}
+
+// wantDeadlineAndCancel fails the test unless err still matches both context sentinels.
+func wantDeadlineAndCancel(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, context.Canceled) {
+		t.Errorf("error lost a context cause: %v", err)
 	}
 }
