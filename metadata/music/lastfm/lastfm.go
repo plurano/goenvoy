@@ -477,9 +477,9 @@ func treeMatches(tree []causeNode, target error) bool {
 func rebuiltCause(tree []causeNode) error {
 	built := make([]error, len(tree))
 	for i := len(tree) - 1; i >= 0; i-- {
-		built[i] = rebuiltNode(tree, i, joinedBelow(tree, i, built))
+		built[i] = rebuiltNode(tree, i, keptBelow(tree, i, built))
 	}
-	return withheldOr(joinedBelow(tree, -1, built), tree)
+	return withheldOr(joined(keptBelow(tree, -1, built)), tree)
 }
 
 // classified returns cause, or a transportError around it when the original causes gave another timeout answer, through a Timeout method or through net.Error, or matched a keptSentinels entry that cause does not.
@@ -543,8 +543,8 @@ func (e *transportError) Temporary() bool { return e.timeout }
 // Unwrap returns the rebuilt cause and the sentinels the original cause matched that the rebuilt cause does not.
 func (e *transportError) Unwrap() []error { return append([]error{e.cause}, e.sentinels...) }
 
-// joinedBelow returns the rebuilt causes in built of the causes directly below tree[i], or of the top causes of tree when i is -1, joined in original order.
-func joinedBelow(tree []causeNode, i int, built []error) error {
+// keptBelow returns the rebuilt causes in built that are not nil, of the causes directly below tree[i], or of the top causes of tree when i is -1, in original order.
+func keptBelow(tree []causeNode, i int, built []error) []error {
 	if len(tree) == 0 {
 		return nil
 	}
@@ -552,13 +552,13 @@ func joinedBelow(tree []causeNode, i int, built []error) error {
 	if i >= 0 {
 		start, end, depth = i+1, i+1+len(below(tree, i)), tree[i].depth+1
 	}
-	causes := make([]error, 0, 2)
+	kept := make([]error, 0, 2)
 	for j := start; j < end; j++ {
-		if tree[j].depth == depth {
-			causes = append(causes, built[j])
+		if tree[j].depth == depth && built[j] != nil {
+			kept = append(kept, built[j])
 		}
 	}
-	return joined(causes)
+	return kept
 }
 
 // joined returns the errors in errs that are not nil: nil when none is left, the error itself when one is left, else their join.
@@ -575,8 +575,9 @@ func joined(errs []error) error {
 	return errors.Join(kept...)
 }
 
-// rebuiltNode returns tree[i] rebuilt over inner, its own rebuilt causes: a dial, syscall or DNS error with known parts, a kept errno or sentinel, nil for any other errno, or inner in place of any other cause.
-func rebuiltNode(tree []causeNode, i int, inner error) error {
+// rebuiltNode returns tree[i] rebuilt over kept, its own rebuilt causes: a dial, syscall or DNS error with known parts, a kept errno, nil for any other errno, or what rebuiltOther returns for any other cause.
+func rebuiltNode(tree []causeNode, i int, kept []error) error {
+	inner := joined(kept)
 	switch e := tree[i].err.(type) { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
 	case *net.OpError:
 		return rebuiltDial(tree, i, e, inner)
@@ -590,12 +591,21 @@ func rebuiltNode(tree []causeNode, i int, inner error) error {
 		}
 		return nil
 	}
+	return rebuiltOther(tree[i].err, kept)
+}
+
+// rebuiltOther returns err when it is a kept sentinel, a join of kept when err holds several causes and kept is not empty, else kept joined, or nil.
+// Why: a join stays a join even with one kept cause, so a caller that looks for it still finds it; a single-cause wrapper adds none.
+func rebuiltOther(err error, kept []error) error {
 	for _, known := range keptSentinels() {
-		if tree[i].err == known { //nolint:errorlint // Why: causeTree lists each cause; errors.Is would read past a typed nil.
+		if err == known { //nolint:errorlint // Why: causeTree lists each cause; errors.Is would read past a typed nil.
 			return known
 		}
 	}
-	return inner
+	if _, multi := err.(interface{ Unwrap() []error }); multi && len(kept) > 0 {
+		return errors.Join(kept...)
+	}
+	return joined(kept)
 }
 
 // rebuiltDial returns opErr, the dial error at i in tree, with known words, port-only addresses and, as its cause, inner, classified against its own original causes.

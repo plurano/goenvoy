@@ -17,7 +17,7 @@ API key passed as `key` query parameter.
   - Dial op, network, DNS text, syscall name: kept only if stdlib word, else `(withheld)`.
   - Addresses: port only if 0-65535; IP, zone withheld.
   - DNS host, DNS server: withheld.
-  - Dial, syscall, DNS errors, errno, deadline, cancel, EOF sentinels: rebuilt in original nesting and order, joins included. Any other cause left out, its causes in its place.
+  - Dial, syscall, DNS errors, errno, deadline, cancel, EOF sentinels: rebuilt in original nesting and order. Cause holding several causes: rebuilt as join of kept ones, even one. Any other cause left out, its causes in its place.
   - Errno kept below 1<<16, or `syscall.ECONNREFUSED` (Windows Go: 1<<29 and above); larger errno left out, causes beside it kept.
   - Timeout answer (Timeout method, net.Error lookup), deadline (context, os), cancel, EOF matches: read from original cause, kept on rebuilt one. Rebuilt dial, syscall errors answer Timeout like originals, checked on rebuilt error itself; DNS error keeps own IsTimeout flag; differing answer rides on sanitized wrapper inside. Rebuilt cause without net.Error: sanitized wrapper answers net.Error lookup.
   - Causes read by own walk, 64 causes, 128 visits max (typed nil entries use visits): no errors.As/Is on original, no recover (docs/principles.md: recover only in round trippers, JSON decoders). Either limit reached: classification best effort; causes above unread ones treated like causes above typed nil.
