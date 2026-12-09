@@ -354,7 +354,7 @@ type causeNode struct {
 	clean bool
 }
 
-// causeTree returns err and its causes in the order errors.As reads them, at most maxCauses, without typed nil causes; a cause with a typed nil below it is not clean.
+// causeTree returns err and its causes in the order errors.As reads them, at most maxCauses, without typed nil causes; a cause with a typed nil or an unread cause below it is not clean.
 // Why: a custom transport can return a typed nil error whose methods panic when read, even inside errors.As and errors.Is, and recover is allowed only in round trippers and JSON decoders.
 func causeTree(err error) []causeNode {
 	type pending struct {
@@ -382,10 +382,10 @@ func causeTree(err error) []causeNode {
 			stack = append(stack, pending{err: causes[k], parent: len(tree) - 1, depth: top.depth + 1})
 		}
 	}
-	if len(stack) > 0 {
-		// Why: a cause left unread can be a typed nil, so no cause read is known to be clean.
-		for i := range tree {
-			tree[i].clean = false
+	for _, left := range stack {
+		if left.err != nil {
+			// Why: a cause left unread can be a typed nil, so the causes above it are not known to be clean; finished branches keep theirs.
+			markUnclean(tree, parents, left.parent)
 		}
 	}
 	return tree
@@ -398,9 +398,9 @@ func typedNil(err error) bool {
 	return (k == reflect.Pointer || k == reflect.Map || k == reflect.Slice || k == reflect.Chan || k == reflect.Func || k == reflect.UnsafePointer) && v.IsNil()
 }
 
-// markUnclean marks tree[i] and every cause above it as not clean.
+// markUnclean marks tree[i] and every cause above it as not clean; it stops at a cause already marked, whose causes above are marked too.
 func markUnclean(tree []causeNode, parents []int, i int) {
-	for steps := 0; i >= 0 && steps < maxCauses; steps++ {
+	for steps := 0; i >= 0 && tree[i].clean && steps < maxCauses; steps++ {
 		tree[i].clean = false
 		i = parents[i]
 	}
@@ -521,8 +521,8 @@ func netCause(tree []causeNode) error {
 	for i, node := range tree {
 		if dnsErr, ok := node.err.(*net.DNSError); ok { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
 			text := knownWord(dnsErr.Err, "no such host", "server misbehaving", "i/o timeout", "lame referral", "no answer from DNS server", "cannot unmarshal DNS message", "invalid DNS response", "no suitable address found")
-			// Why: IsTimeout follows the whole cause, not the DNS error alone, so a wrapper above it keeps its own timeout result.
-			return &net.DNSError{Err: text, Name: "(host withheld)", IsTimeout: treeTimeout(tree), IsTemporary: dnsErr.IsTemporary, IsNotFound: dnsErr.IsNotFound, UnwrapErr: sentinelCause(below(tree, i))}
+			// Why: classified keeps a wrapper's own timeout answer on the error it returns, so the DNS error keeps its own flag.
+			return &net.DNSError{Err: text, Name: "(host withheld)", IsTimeout: dnsErr.IsTimeout, IsTemporary: dnsErr.IsTemporary, IsNotFound: dnsErr.IsNotFound, UnwrapErr: sentinelCause(below(tree, i))}
 		}
 	}
 	for i, node := range tree {
