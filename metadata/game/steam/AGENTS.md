@@ -18,5 +18,7 @@ Store endpoints open; Web API endpoints take Steam Web API key as `key` query pa
   - Addresses: port only if 0-65535; IP, zone withheld.
   - DNS host, DNS server: withheld.
   - Syscall cause: errno below 1<<16 only.
-  - Timeout answer, deadline, cancel, EOF matches: read from original cause, kept on rebuilt one.
-  - Other causes, typed nil causes: withheld.
+  - Timeout answer (Timeout method, net.Error lookup), deadline, cancel, EOF matches: read from original cause, kept on rebuilt one.
+  - Causes read by own walk, 64 max: no errors.As/Is on original, no recover (docs/principles.md: recover only in round trippers, JSON decoders).
+  - Typed nil cause: never unwrapped, withheld. Cause with typed nil below: Timeout, Is methods not called; timeout answer false.
+  - Other causes: withheld.

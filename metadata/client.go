@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"syscall"
@@ -315,40 +316,165 @@ func (e withheldError) Temporary() bool { return e.timeout }
 
 // transportCause returns the cause of a failed request, rebuilt from parts that cannot repeat the request URL, with the timeout answer and the context and EOF matches of the original cause.
 // Why: url.Error repeats the request URL, whose query may hold an API key; a redirect or a custom transport can put it into other causes too, such as a malformed Location, the host of a failed lookup or any text field of a network error.
-func transportCause(err error) (cause error) {
-	// Why: a custom transport can return a typed nil error whose methods panic when read, even inside errors.As; such a cause is withheld.
-	defer func() {
-		if recover() != nil {
-			cause = withheldError{}
+func transportCause(err error) error {
+	tree := causeTree(err)
+	for i, node := range tree {
+		if _, ok := node.err.(*url.Error); ok { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
+			original := below(tree, i)
+			return classified(rebuiltCause(original), timeoutAnswer(tree, i), original)
 		}
-	}()
-	var urlErr *url.Error
-	if !errors.As(err, &urlErr) {
-		return err
 	}
-	return classified(rebuiltCause(urlErr.Err), urlErr.Timeout(), urlErr.Err)
+	return err
 }
 
-// rebuiltCause returns err rebuilt from parts that cannot repeat the request URL.
-func rebuiltCause(err error) error {
-	var opErr *net.OpError
-	if errors.As(err, &opErr) {
-		op := knownWord(opErr.Op, "dial", "read", "write", "close", "proxyconnect", "local error", "remote error")
-		network := knownWord(opErr.Net, "tcp", "tcp4", "tcp6", "udp", "udp4", "udp6", "ip", "ip4", "ip6", "unix")
-		return &net.OpError{Op: op, Net: network, Source: portAddr(opErr.Source), Addr: portAddr(opErr.Addr), Err: netCause(opErr.Err)}
-	}
-	return netCause(err)
+// maxCauses bounds the causes read from one transport error.
+const maxCauses = 64
+
+// causeNode is one cause of a transport error, its depth below that error and whether no typed nil cause sits below it.
+type causeNode struct {
+	err   error
+	depth int
+	clean bool
 }
 
-// classified returns cause, or a transportError around it when the original cause gave another timeout answer or matched a context or EOF sentinel that cause does not.
-func classified(cause error, timeout bool, original error) error {
+// causeTree returns err and its causes in the order errors.As reads them, at most maxCauses, without typed nil causes; a cause with a typed nil below it is not clean.
+// Why: a custom transport can return a typed nil error whose methods panic when read, even inside errors.As and errors.Is, and recover is allowed only in round trippers and JSON decoders.
+func causeTree(err error) []causeNode {
+	type pending struct {
+		err    error
+		parent int
+		depth  int
+	}
+	tree := make([]causeNode, 0, 8)
+	parents := make([]int, 0, 8)
+	stack := []pending{{err: err, parent: -1}}
+	for visits := 0; len(stack) > 0 && len(tree) < maxCauses && visits < 2*maxCauses; visits++ {
+		top := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if top.err == nil {
+			continue
+		}
+		if typedNil(top.err) {
+			markUnclean(tree, parents, top.parent)
+			continue
+		}
+		parents = append(parents, top.parent)
+		tree = append(tree, causeNode{err: top.err, depth: top.depth, clean: true})
+		causes := directCauses(top.err)
+		for k := min(len(causes), maxCauses) - 1; k >= 0; k-- {
+			stack = append(stack, pending{err: causes[k], parent: len(tree) - 1, depth: top.depth + 1})
+		}
+	}
+	if len(stack) > 0 {
+		// Why: a cause left unread can be a typed nil, so no cause read is known to be clean.
+		for i := range tree {
+			tree[i].clean = false
+		}
+	}
+	return tree
+}
+
+// typedNil reports whether err holds a nil pointer, map, slice, channel or function.
+func typedNil(err error) bool {
+	v := reflect.ValueOf(err)
+	k := v.Kind()
+	return (k == reflect.Pointer || k == reflect.Map || k == reflect.Slice || k == reflect.Chan || k == reflect.Func || k == reflect.UnsafePointer) && v.IsNil()
+}
+
+// markUnclean marks tree[i] and every cause above it as not clean.
+func markUnclean(tree []causeNode, parents []int, i int) {
+	for steps := 0; i >= 0 && steps < maxCauses; steps++ {
+		tree[i].clean = false
+		i = parents[i]
+	}
+}
+
+// directCauses returns the causes err unwraps to, as errors.As reads them.
+func directCauses(err error) []error {
+	switch e := err.(type) { //nolint:errorlint // Why: reads one cause; causeTree walks the rest.
+	case interface{ Unwrap() error }:
+		return []error{e.Unwrap()}
+	case interface{ Unwrap() []error }:
+		return e.Unwrap()
+	default:
+		return nil
+	}
+}
+
+// below returns the causes under tree[i].
+func below(tree []causeNode, i int) []causeNode {
+	for end := i + 1; end < len(tree); end++ {
+		if tree[end].depth <= tree[i].depth {
+			return tree[i+1 : end]
+		}
+	}
+	return tree[i+1:]
+}
+
+// timeoutAnswer returns what the Timeout method of tree[i] returns: url, dial and syscall errors pass the question to their cause, a DNS error answers from its field and any other cause is asked only when clean.
+func timeoutAnswer(tree []causeNode, i int) bool {
+	for range maxCauses {
+		switch e := tree[i].err.(type) { //nolint:errorlint // Why: reads one cause; causeTree walks the rest.
+		case *url.Error, *net.OpError, *os.SyscallError:
+			if i+1 == len(tree) || tree[i+1].depth != tree[i].depth+1 {
+				return false
+			}
+			i++
+		case *net.DNSError:
+			return e.IsTimeout
+		case interface{ Timeout() bool }:
+			return tree[i].clean && e.Timeout()
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// treeTimeout returns the timeout answer of the first cause in tree with a Timeout method, as errors.As finds it, or false.
+func treeTimeout(tree []causeNode) bool {
+	for i, node := range tree {
+		if _, ok := node.err.(interface{ Timeout() bool }); ok {
+			return timeoutAnswer(tree, i)
+		}
+	}
+	return false
+}
+
+// treeMatches reports whether a cause in tree is target or, when clean, says through its Is method that it is.
+func treeMatches(tree []causeNode, target error) bool {
+	for _, node := range tree {
+		if node.err == target { //nolint:errorlint // Why: causeTree lists each cause; errors.Is would read past a typed nil.
+			return true
+		}
+		if is, ok := node.err.(interface{ Is(error) bool }); ok && node.clean && is.Is(target) {
+			return true
+		}
+	}
+	return false
+}
+
+// rebuiltCause returns the causes in tree rebuilt from parts that cannot repeat the request URL.
+func rebuiltCause(tree []causeNode) error {
+	for i, node := range tree {
+		if opErr, ok := node.err.(*net.OpError); ok { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
+			op := knownWord(opErr.Op, "dial", "read", "write", "close", "proxyconnect", "local error", "remote error")
+			network := knownWord(opErr.Net, "tcp", "tcp4", "tcp6", "udp", "udp4", "udp6", "ip", "ip4", "ip6", "unix")
+			return &net.OpError{Op: op, Net: network, Source: portAddr(opErr.Source), Addr: portAddr(opErr.Addr), Err: netCause(below(tree, i))}
+		}
+	}
+	return netCause(tree)
+}
+
+// classified returns cause, or a transportError around it when the original causes gave another timeout answer, through a Timeout method or through net.Error, or matched a context or EOF sentinel that cause does not.
+func classified(cause error, timeout bool, original []causeNode) error {
 	missing := make([]error, 0, 4)
 	for _, known := range [...]error{context.DeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF, io.EOF} {
-		if errors.Is(original, known) && !errors.Is(cause, known) {
+		if treeMatches(original, known) && !errors.Is(cause, known) {
 			missing = append(missing, known)
 		}
 	}
-	if timeout == timeoutOf(cause) && len(missing) == 0 {
+	if timeout == timeoutOf(cause) && timeout == netTimeoutOf(cause) && len(missing) == 0 {
 		return cause
 	}
 	return &transportError{cause: cause, timeout: timeout, sentinels: missing}
@@ -373,40 +499,46 @@ func (e *transportError) Temporary() bool { return e.timeout }
 // Unwrap returns the rebuilt cause and the sentinels the original cause matched that the rebuilt cause does not.
 func (e *transportError) Unwrap() []error { return append([]error{e.cause}, e.sentinels...) }
 
-// netCause returns a DNS error without its host and server or a syscall error, rebuilt from known parts, or what errnoCause returns for err.
-func netCause(err error) error {
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
-		text := knownWord(dnsErr.Err, "no such host", "server misbehaving", "i/o timeout", "lame referral", "no answer from DNS server", "cannot unmarshal DNS message", "invalid DNS response", "no suitable address found")
-		// Why: IsTimeout follows err, not the DNS error alone, so a wrapper above it keeps its own timeout result.
-		return &net.DNSError{Err: text, Name: "(host withheld)", IsTimeout: timeoutOf(err), IsTemporary: dnsErr.IsTemporary, IsNotFound: dnsErr.IsNotFound, UnwrapErr: sentinelCause(dnsErr.UnwrapErr)}
+// netCause returns a DNS error without its host and server or a syscall error, rebuilt from known parts, or what errnoCause returns for tree.
+func netCause(tree []causeNode) error {
+	for i, node := range tree {
+		if dnsErr, ok := node.err.(*net.DNSError); ok { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
+			text := knownWord(dnsErr.Err, "no such host", "server misbehaving", "i/o timeout", "lame referral", "no answer from DNS server", "cannot unmarshal DNS message", "invalid DNS response", "no suitable address found")
+			// Why: IsTimeout follows the whole cause, not the DNS error alone, so a wrapper above it keeps its own timeout result.
+			return &net.DNSError{Err: text, Name: "(host withheld)", IsTimeout: treeTimeout(tree), IsTemporary: dnsErr.IsTemporary, IsNotFound: dnsErr.IsNotFound, UnwrapErr: sentinelCause(below(tree, i))}
+		}
 	}
-	var sysErr *os.SyscallError
-	if errors.As(err, &sysErr) {
-		name := knownWord(sysErr.Syscall, "connect", "connectex", "read", "write", "wsarecv", "wsasend", "recvfrom", "sendto", "socket", "setsockopt", "getsockopt")
-		return &os.SyscallError{Syscall: name, Err: errnoCause(sysErr.Err)}
+	for i, node := range tree {
+		if sysErr, ok := node.err.(*os.SyscallError); ok { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
+			name := knownWord(sysErr.Syscall, "connect", "connectex", "read", "write", "wsarecv", "wsasend", "recvfrom", "sendto", "socket", "setsockopt", "getsockopt")
+			return &os.SyscallError{Syscall: name, Err: errnoCause(below(tree, i))}
+		}
 	}
-	return errnoCause(err)
+	return errnoCause(tree)
 }
 
-// errnoCause returns the errno below 1<<16 or the context and EOF sentinels that err matches, or a withheldError that keeps its timeout signal.
-func errnoCause(err error) error {
-	var errno syscall.Errno
-	// Why: Linux and Windows errno values stay below 1<<16; a larger value can carry key bytes into the text and errors.As.
-	if errors.As(err, &errno) && errno < 1<<16 {
-		return errno
+// errnoCause returns the first errno in tree when it is below 1<<16, or the context and EOF sentinels that tree matches, or a withheldError that keeps its timeout signal.
+func errnoCause(tree []causeNode) error {
+	for _, node := range tree {
+		if errno, ok := node.err.(syscall.Errno); ok { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
+			// Why: Linux and Windows errno values stay below 1<<16; a larger value can carry key bytes into the text and errors.As.
+			if errno < 1<<16 {
+				return errno
+			}
+			break
+		}
 	}
-	if known := sentinelCause(err); known != nil {
+	if known := sentinelCause(tree); known != nil {
 		return known
 	}
-	return withheldError{timeout: timeoutOf(err)}
+	return withheldError{timeout: treeTimeout(tree)}
 }
 
-// sentinelCause returns the context and EOF sentinels that err matches, joined when there are several, or nil.
-func sentinelCause(err error) error {
+// sentinelCause returns the context and EOF sentinels that tree matches, joined when there are several, or nil.
+func sentinelCause(tree []causeNode) error {
 	found := make([]error, 0, 4)
 	for _, known := range [...]error{context.DeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF, io.EOF} {
-		if errors.Is(err, known) {
+		if treeMatches(tree, known) {
 			found = append(found, known)
 		}
 	}
@@ -416,10 +548,16 @@ func sentinelCause(err error) error {
 	return errors.Join(found...)
 }
 
-// timeoutOf reports whether err or a cause it wraps says it is a timeout; like url.Error, it needs only a Timeout method.
+// timeoutOf reports whether a rebuilt cause, or a cause it wraps, says it is a timeout; like url.Error, it needs only a Timeout method.
 func timeoutOf(err error) bool {
 	var timeout interface{ Timeout() bool }
 	return errors.As(err, &timeout) && timeout.Timeout()
+}
+
+// netTimeoutOf reports whether the first net.Error in a rebuilt cause says it is a timeout.
+func netTimeoutOf(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 // knownWord returns s when it is empty or one of words, the values the standard library writes into that field, else a placeholder.

@@ -162,8 +162,10 @@ linters:
           msg: "No fmt.Print* in library code. Return errors, don't print."
         - pattern: 'os\.Exit\('
           msg: "No os.Exit in library code."
-        - pattern: 'panic\('
+        - pattern: '^panic$'
           msg: "No panics in library code — return an error."
+        - pattern: '^recover$'
+          msg: "No recover in library code: allowed only inside http.RoundTripper shims or user-supplied JSON decoders (docs/principles.md rule 1); mark such a use with a nolint reason."
         - pattern: 'InsecureSkipVerify:\s*true'
           msg: "InsecureSkipVerify: true needs a //nolint:gosec // <reason> justification."
       exclude-godoc-examples: true
