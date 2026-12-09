@@ -294,7 +294,7 @@ func wantRefusedAndCancel(t *testing.T, err error) {
 	}
 }
 
-// methodCases returns a wrapper with a typed nil below it, whose Timeout method must not run but whose cancel match must stay, the same wrapper without the typed nil and a syscall error whose timeout answer the net.Error lookup must read as the Timeout method does.
+// methodCases returns a wrapper with a typed nil below it, whose Timeout method must not run but whose cancel match must stay, the same wrapper without the typed nil, a syscall error whose timeout answer the net.Error lookup must read as the Timeout method does, a cancel match read before the cause budget runs out and DNS errors whose own IsTimeout flag differs from their wrapper's answer.
 func methodCases() []networkCase {
 	return []networkCase{
 		{name: "timeout wrapper over cancel and typed nil dial error", cause: func(*http.Request) error {
@@ -308,6 +308,46 @@ func methodCases() []networkCase {
 		{name: "deadline and cancel in syscall error", cause: func(*http.Request) error {
 			return &os.SyscallError{Syscall: "connect", Err: errors.Join(context.DeadlineExceeded, context.Canceled)}
 		}, check: wantDeadlineCancelNoTimeout},
+		{name: "cancel matcher before the cause budget runs out", cause: func(*http.Request) error {
+			// Why: the url error, the join, the matcher and 62 more causes pass the 64-cause budget after the matcher was read.
+			causes := make([]error, 0, 63)
+			causes = append(causes, cancelMatcher{})
+			for i := range 62 {
+				causes = append(causes, errors.New("cause "+strconv.Itoa(i)))
+			}
+			return errors.Join(causes...)
+		}, check: wantCancelTimeout(false)},
+		{name: "timeout wrapper keeps dns flag", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: wrapError{err: &net.DNSError{Err: "no such host", Name: "api.invalid", IsNotFound: true}, timeout: true}}
+		}, check: wantDNSTimeout(true, false)},
+		{name: "plain wrapper keeps dns timeout flag", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: wrapError{err: &net.DNSError{Err: "i/o timeout", Name: "api.invalid", IsTimeout: true}, timeout: false}}
+		}, check: wantDNSTimeout(false, true)},
+	}
+}
+
+// cancelMatcher matches context.Canceled through its Is method only.
+type cancelMatcher struct{}
+
+// Error returns a fixed text.
+func (cancelMatcher) Error() string { return "canceled by matcher" }
+
+// Is reports whether target is context.Canceled.
+func (cancelMatcher) Is(target error) bool { return target == context.Canceled }
+
+// wantDNSTimeout returns a check that err reports request as its timeout answer, through a Timeout method and through net.Error, while its DNS error keeps dns as its own IsTimeout flag.
+func wantDNSTimeout(request, dns bool) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		wantTimeout(request)(t, err)
+		wantNetTimeout(request)(t, err)
+		var dnsErr *net.DNSError
+		if !errors.As(err, &dnsErr) {
+			t.Fatalf("error lost its DNS cause: %v", err)
+		}
+		if dnsErr.IsTimeout != dns {
+			t.Errorf("DNS IsTimeout = %v, want %v: %v", dnsErr.IsTimeout, dns, err)
+		}
 	}
 }
 
