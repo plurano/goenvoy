@@ -298,10 +298,11 @@ func netCause(err error) error {
 	return errnoCause(err)
 }
 
-// errnoCause returns the errno or the context and EOF sentinels that err matches, or a withheldError that keeps its timeout signal.
+// errnoCause returns the errno below 1<<16 or the context and EOF sentinels that err matches, or a withheldError that keeps its timeout signal.
 func errnoCause(err error) error {
 	var errno syscall.Errno
-	if errors.As(err, &errno) {
+	// Why: Linux and Windows errno values stay below 1<<16; a larger value can carry key bytes into the text and errors.As.
+	if errors.As(err, &errno) && errno < 1<<16 {
 		return errno
 	}
 	if known := sentinelCause(err); known != nil {
@@ -353,17 +354,35 @@ func ipPort(hostport string) string {
 	return netip.AddrPortFrom(addrPort.Addr().WithZone(""), addrPort.Port()).String()
 }
 
-// ipAddr returns a copy of a TCP or UDP address with only its IP and port, so an IPv6 zone cannot carry text, else nil.
+// ipAddr returns a copy of a TCP or UDP address with only a valid IP in a new slice and a port in the TCP and UDP range, else nil.
+// Why: a custom transport can put key bytes into the IP slice, the port or an IPv6 zone, and errors.As hands the address to callers.
 func ipAddr(addr net.Addr) net.Addr {
 	switch a := addr.(type) {
 	case *net.TCPAddr:
 		if a != nil {
-			return &net.TCPAddr{IP: a.IP, Port: a.Port}
+			return &net.TCPAddr{IP: ipCopy(a.IP), Port: portOf(a.Port)}
 		}
 	case *net.UDPAddr:
 		if a != nil {
-			return &net.UDPAddr{IP: a.IP, Port: a.Port}
+			return &net.UDPAddr{IP: ipCopy(a.IP), Port: portOf(a.Port)}
 		}
 	}
 	return nil
+}
+
+// ipCopy returns ip in a new slice when it holds 4 or 16 bytes, else nil.
+func ipCopy(ip net.IP) net.IP {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return nil
+	}
+	return net.IP(addr.AsSlice())
+}
+
+// portOf returns port when it fits the TCP and UDP range, else 0.
+func portOf(port int) int {
+	if port < 0 || port > 65535 {
+		return 0
+	}
+	return port
 }

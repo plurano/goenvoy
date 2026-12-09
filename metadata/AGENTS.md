@@ -36,8 +36,9 @@ Shared helpers beside `BaseClient`: [metadata/oauth.go](oauth.go) `OAuthState[CB
 - `DoRaw`, `DoRawURL`, `DoJSON`: transport errors (`http.Client.Do`) drop request URL and `path` query: query may hold API key.
   - Cause rebuilt from URL-free parts only.
   - Dial op, network, DNS text, syscall name: kept only if stdlib word, else `(withheld)`.
-  - Addresses, DNS server: IP + numeric port, zone dropped. DNS host dropped.
-  - Syscall cause: errno only.
+  - Addresses: IP copied only if 4 or 16 bytes, port only if 0-65535, zone dropped.
+  - DNS server: parsed IP + numeric port, zone dropped. DNS host dropped.
+  - Syscall cause: errno below 1<<16 only.
   - Timeout answer, deadline, cancel, EOF matches: read from original cause, kept on rebuilt one.
   - Other causes, typed nil causes: withheld.
 
