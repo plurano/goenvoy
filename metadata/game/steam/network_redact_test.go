@@ -381,6 +381,12 @@ func siblingCases() []networkCase {
 		{name: "syscall error over cancel", cause: func(*http.Request) error {
 			return &os.SyscallError{Syscall: "connect", Err: context.Canceled}
 		}, check: allOf(wantSyscallCause, wantCancelTimeout(false), wantNetAnswer(false))},
+		{name: "dial error alone in a join", cause: func(*http.Request) error {
+			return errors.Join(&net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}})
+		}, check: allOf(wantRefused, wantSyscallCause, wantJoinOf[*net.OpError])},
+		{name: "plain wrapper adds no join", cause: func(*http.Request) error {
+			return wrapError{err: &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}}
+		}, check: allOf(wantRefused, wantSyscallCause, wantNoJoin)},
 	}
 }
 
@@ -389,9 +395,16 @@ func wantDNSBesideDial(t *testing.T, err error) {
 	t.Helper()
 	allOf(wantDNSCause, wantRefused, wantSyscallCause)(t, err)
 	var opErr *net.OpError
+	if !errors.As(err, &opErr) {
+		t.Fatalf("error lost its dial cause: %v", err)
+	}
 	var dnsErr *net.DNSError
-	if errors.As(err, &opErr) && errors.As(opErr, &dnsErr) {
+	if errors.As(opErr, &dnsErr) {
 		t.Errorf("DNS error moved below the dial error: %v", opErr)
+	}
+	var sysErr *os.SyscallError
+	if !errors.As(opErr, &sysErr) || !errors.Is(opErr, syscall.ECONNREFUSED) {
+		t.Errorf("dial error lost its refused syscall error: %v", opErr)
 	}
 	wantJoined[*net.OpError, *net.DNSError](t, err)
 }
@@ -401,8 +414,11 @@ func wantRefusedBesideSyscall(t *testing.T, err error) {
 	t.Helper()
 	allOf(wantRefused, wantSyscallCause)(t, err)
 	var sysErr *os.SyscallError
-	if errors.As(err, &sysErr) && errors.Is(sysErr, syscall.ECONNREFUSED) {
-		t.Errorf("errno moved below the syscall error: %v", sysErr)
+	if !errors.As(err, &sysErr) {
+		t.Fatalf("error lost its syscall cause: %v", err)
+	}
+	if errors.Is(sysErr, syscall.ECONNREFUSED) || !errors.Is(sysErr, context.Canceled) {
+		t.Errorf("syscall error holds the refusal or lost its cancel cause: %v", sysErr)
 	}
 	wantJoined[*os.SyscallError, syscall.Errno](t, err)
 }
@@ -418,6 +434,27 @@ func wantJoined[A, B error](t *testing.T, err error) {
 	_, second := joined.Unwrap()[1].(B) //nolint:errorlint // Why: the order of the rebuilt join is under test.
 	if !first || !second {
 		t.Errorf("join causes in order of their types = %v, %v, want true, true: %v", first, second, joined)
+	}
+}
+
+// wantJoinOf fails the test unless the first join in err holds exactly one cause, of type A.
+func wantJoinOf[A error](t *testing.T, err error) {
+	t.Helper()
+	var joined interface{ Unwrap() []error }
+	if !errors.As(err, &joined) || len(joined.Unwrap()) != 1 {
+		t.Fatalf("error holds no join of one cause: %v", err)
+	}
+	if _, ok := joined.Unwrap()[0].(A); !ok { //nolint:errorlint // Why: the type of the rebuilt join's cause is under test.
+		t.Errorf("join cause has another type: %v", joined)
+	}
+}
+
+// wantNoJoin fails the test unless err holds no join.
+func wantNoJoin(t *testing.T, err error) {
+	t.Helper()
+	var joined interface{ Unwrap() []error }
+	if errors.As(err, &joined) {
+		t.Errorf("error holds a join it did not have: %v", joined)
 	}
 }
 
