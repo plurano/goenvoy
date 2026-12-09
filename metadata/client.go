@@ -10,7 +10,6 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -336,7 +335,7 @@ func rebuiltCause(err error) error {
 	if errors.As(err, &opErr) {
 		op := knownWord(opErr.Op, "dial", "read", "write", "close", "proxyconnect", "local error", "remote error")
 		network := knownWord(opErr.Net, "tcp", "tcp4", "tcp6", "udp", "udp4", "udp6", "ip", "ip4", "ip6", "unix")
-		return &net.OpError{Op: op, Net: network, Source: ipAddr(opErr.Source), Addr: ipAddr(opErr.Addr), Err: netCause(opErr.Err)}
+		return &net.OpError{Op: op, Net: network, Source: portAddr(opErr.Source), Addr: portAddr(opErr.Addr), Err: netCause(opErr.Err)}
 	}
 	return netCause(err)
 }
@@ -374,13 +373,13 @@ func (e *transportError) Temporary() bool { return e.timeout }
 // Unwrap returns the rebuilt cause and the sentinels the original cause matched that the rebuilt cause does not.
 func (e *transportError) Unwrap() []error { return append([]error{e.cause}, e.sentinels...) }
 
-// netCause returns a DNS or syscall error rebuilt from known parts, or what errnoCause returns for err.
+// netCause returns a DNS error without its host and server or a syscall error, rebuilt from known parts, or what errnoCause returns for err.
 func netCause(err error) error {
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
 		text := knownWord(dnsErr.Err, "no such host", "server misbehaving", "i/o timeout", "lame referral", "no answer from DNS server", "cannot unmarshal DNS message", "invalid DNS response", "no suitable address found")
 		// Why: IsTimeout follows err, not the DNS error alone, so a wrapper above it keeps its own timeout result.
-		return &net.DNSError{Err: text, Name: "(host withheld)", Server: ipPort(dnsErr.Server), IsTimeout: timeoutOf(err), IsTemporary: dnsErr.IsTemporary, IsNotFound: dnsErr.IsNotFound, UnwrapErr: sentinelCause(dnsErr.UnwrapErr)}
+		return &net.DNSError{Err: text, Name: "(host withheld)", IsTimeout: timeoutOf(err), IsTemporary: dnsErr.IsTemporary, IsNotFound: dnsErr.IsNotFound, UnwrapErr: sentinelCause(dnsErr.UnwrapErr)}
 	}
 	var sysErr *os.SyscallError
 	if errors.As(err, &sysErr) {
@@ -436,39 +435,20 @@ func knownWord(s string, words ...string) string {
 	return "(withheld)"
 }
 
-// ipPort returns hostport rebuilt from its IP address and numeric port without a zone, else an empty string.
-// Why: net.SplitHostPort accepts any port text, so returning the input as is could carry the key.
-func ipPort(hostport string) string {
-	addrPort, err := netip.ParseAddrPort(hostport)
-	if err != nil {
-		return ""
-	}
-	return netip.AddrPortFrom(addrPort.Addr().WithZone(""), addrPort.Port()).String()
-}
-
-// ipAddr returns a copy of a TCP or UDP address with only a valid IP in a new slice and a port in the TCP and UDP range, else nil.
-// Why: a custom transport can put key bytes into the IP slice, the port or an IPv6 zone, and errors.As hands the address to callers.
-func ipAddr(addr net.Addr) net.Addr {
+// portAddr returns a TCP or UDP address with only the port of addr in the TCP and UDP range, else nil.
+// Why: a custom transport can put key bytes into any IP, even a well-formed one, or into a zone, and errors.As hands the address to callers.
+func portAddr(addr net.Addr) net.Addr {
 	switch a := addr.(type) {
 	case *net.TCPAddr:
 		if a != nil {
-			return &net.TCPAddr{IP: ipCopy(a.IP), Port: portOf(a.Port)}
+			return &net.TCPAddr{Port: portOf(a.Port)}
 		}
 	case *net.UDPAddr:
 		if a != nil {
-			return &net.UDPAddr{IP: ipCopy(a.IP), Port: portOf(a.Port)}
+			return &net.UDPAddr{Port: portOf(a.Port)}
 		}
 	}
 	return nil
-}
-
-// ipCopy returns ip in a new slice when it holds 4 or 16 bytes, else nil.
-func ipCopy(ip net.IP) net.IP {
-	addr, ok := netip.AddrFromSlice(ip)
-	if !ok {
-		return nil
-	}
-	return net.IP(addr.AsSlice())
 }
 
 // portOf returns port when it fits the TCP and UDP range, else 0.

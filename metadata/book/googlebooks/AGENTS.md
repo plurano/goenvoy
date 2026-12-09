@@ -15,8 +15,8 @@ API key passed as `key` query parameter.
 - Transport errors (`http.Client.Do`) drop request URL: query holds API key.
   - Cause rebuilt from URL-free parts only.
   - Dial op, network, DNS text, syscall name: kept only if stdlib word, else `(withheld)`.
-  - Addresses: IP copied only if 4 or 16 bytes, port only if 0-65535, zone dropped.
-  - DNS server: parsed IP + numeric port, zone dropped. DNS host dropped.
+  - Addresses: port only if 0-65535; IP, zone withheld.
+  - DNS host, DNS server: withheld.
   - Syscall cause: errno below 1<<16 only.
   - Timeout answer, deadline, cancel, EOF matches: read from original cause, kept on rebuilt one.
   - Other causes, typed nil causes: withheld.
