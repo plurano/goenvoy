@@ -223,6 +223,7 @@ func allCases(key string) []networkCase {
 	cases := append(networkCases(key), fieldCases()...)
 	cases = append(cases, classCases(key)...)
 	cases = append(cases, nilAndWrapCases()...)
+	cases = append(cases, methodCases()...)
 	return append(cases, addressCases(key)...)
 }
 
@@ -293,7 +294,55 @@ func wantRefusedAndCancel(t *testing.T, err error) {
 	}
 }
 
-// addressCases returns dial and DNS errors whose IP, DNS server or errno holds key bytes, a valid address whose IP must be withheld and a port outside the TCP range.
+// methodCases returns a wrapper with a typed nil below it, whose Timeout method must not run but whose cancel match must stay, the same wrapper without the typed nil and a syscall error whose timeout answer the net.Error lookup must read as the Timeout method does.
+func methodCases() []networkCase {
+	return []networkCase{
+		{name: "timeout wrapper over cancel and typed nil dial error", cause: func(*http.Request) error {
+			// Why: a method of a cause can read a typed nil below it, so the wrapper is not asked; the cancel match needs no method.
+			var opErr *net.OpError
+			return wrapError{err: errors.Join(context.Canceled, opErr), timeout: true}
+		}, check: wantCancelTimeout(false)},
+		{name: "timeout wrapper over cancel", cause: func(*http.Request) error {
+			return wrapError{err: context.Canceled, timeout: true}
+		}, check: wantCancelTimeout(true)},
+		{name: "deadline and cancel in syscall error", cause: func(*http.Request) error {
+			return &os.SyscallError{Syscall: "connect", Err: errors.Join(context.DeadlineExceeded, context.Canceled)}
+		}, check: wantDeadlineCancelNoTimeout},
+	}
+}
+
+// wantCancelTimeout returns a check that err matches context.Canceled and reports a timeout, through a Timeout method and through net.Error, exactly when want is true.
+func wantCancelTimeout(want bool) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("error lost its cancel cause: %v", err)
+		}
+		wantTimeout(want)(t, err)
+		wantNetTimeout(want)(t, err)
+	}
+}
+
+// wantDeadlineCancelNoTimeout fails the test unless err matches both context sentinels and reports no timeout, through a Timeout method or through net.Error.
+func wantDeadlineCancelNoTimeout(t *testing.T, err error) {
+	t.Helper()
+	wantDeadlineAndCancel(t, err)
+	wantTimeout(false)(t, err)
+	wantNetTimeout(false)(t, err)
+}
+
+// wantNetTimeout returns a check that the first net.Error in err reports a timeout exactly when want is true.
+func wantNetTimeout(want bool) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		var netErr net.Error
+		if got := errors.As(err, &netErr) && netErr.Timeout(); got != want {
+			t.Errorf("net.Error timeout = %v, want %v: %v", got, want, err)
+		}
+	}
+}
+
+// addressCases returns dial and DNS errors whose TCP or UDP IP of any length, DNS server or errno holds key bytes, a valid address whose IP must be withheld and a port outside the TCP range.
 func addressCases(key string) []networkCase {
 	var head [16]byte
 	copy(head[:], key)
@@ -307,6 +356,12 @@ func addressCases(key string) []networkCase {
 		{name: "key bytes as valid ipv6 address", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IP(head[:]), Port: 443}, Err: syscall.ECONNREFUSED}
 		}, check: wantNoKeyBytes(string(head[:]))},
+		{name: "key bytes as ipv4 dial address", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IP(head[:4]), Port: 443}, Err: syscall.ECONNREFUSED}
+		}, check: wantNoKeyBytes(string(head[:4]))},
+		{name: "key bytes as udp addresses", cause: func(*http.Request) error {
+			return &net.OpError{Op: "read", Net: "udp", Source: &net.UDPAddr{IP: net.IP(head[:4]), Port: 53}, Addr: &net.UDPAddr{IP: net.IP(head[:]), Port: 53}, Err: syscall.ECONNREFUSED}
+		}, check: wantNoKeyBytes(string(head[:4]))},
 		{name: "key bytes as valid dns server", cause: func(*http.Request) error {
 			return &net.DNSError{Err: "no such host", Name: "api.invalid", Server: netip.AddrPortFrom(netip.AddrFrom16(head), 53).String(), IsNotFound: true}
 		}, check: wantNoDNSServer},
