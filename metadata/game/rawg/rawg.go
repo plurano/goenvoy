@@ -274,7 +274,7 @@ type causeNode struct {
 	clean bool
 }
 
-// causeTree returns err and its causes in the order errors.As reads them, at most maxCauses, without typed nil causes; a cause with a typed nil or an unread cause below it is not clean.
+// causeTree returns err and its causes in the order errors.As reads them, at most maxCauses causes in at most 2*maxCauses visits, without typed nil causes; a cause with a typed nil or an unread cause below it is not clean.
 // Why: a custom transport can return a typed nil error whose methods panic when read, even inside errors.As and errors.Is, and recover is allowed only in round trippers and JSON decoders.
 func causeTree(err error) []causeNode {
 	type pending struct {
