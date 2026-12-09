@@ -219,7 +219,8 @@ func classCases(key string) []networkCase {
 // allCases returns every network case of TestNetworkErrorKeepsKeyOut.
 func allCases(key string) []networkCase {
 	cases := append(networkCases(key), fieldCases()...)
-	return append(cases, classCases(key)...)
+	cases = append(cases, classCases(key)...)
+	return append(cases, nilAndWrapCases()...)
 }
 
 // wantTimeout returns a check that err reports a timeout exactly when want is true.
@@ -238,5 +239,53 @@ func wantDeadlineAndCancel(t *testing.T, err error) {
 	t.Helper()
 	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, context.Canceled) {
 		t.Errorf("error lost a context cause: %v", err)
+	}
+}
+
+// nilAndWrapCases returns typed nil causes, which must not panic, and wrapped causes whose timeout answer or context match the rebuilt cause must keep.
+func nilAndWrapCases() []networkCase {
+	return []networkCase{
+		{name: "typed nil dial error", cause: func(*http.Request) error {
+			var opErr *net.OpError
+			return opErr
+		}, check: wantTimeout(false)},
+		{name: "typed nil dns error", cause: func(*http.Request) error {
+			var dnsErr *net.DNSError
+			return dnsErr
+		}, check: wantTimeout(false)},
+		{name: "typed nil syscall error in dial error", cause: func(*http.Request) error {
+			// Why: errors.As panics when it unwraps past a typed nil, before any field read.
+			var sysErr *os.SyscallError
+			return &net.OpError{Op: "dial", Net: "tcp", Err: sysErr}
+		}, check: wantTimeout(false)},
+		{name: "timeout wrapper over refused dial", cause: func(*http.Request) error {
+			return wrapError{err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}, timeout: true}
+		}, check: wantRefusedTimeout(true)},
+		{name: "timeout wrapper inside syscall error", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: wrapError{err: syscall.ECONNREFUSED, timeout: true}}}
+		}, check: wantRefusedTimeout(true)},
+		{name: "plain refused syscall error", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}
+		}, check: wantRefusedTimeout(false)},
+		{name: "refused joined with cancel", cause: func(*http.Request) error {
+			return errors.Join(syscall.ECONNREFUSED, context.Canceled)
+		}, check: wantRefusedAndCancel},
+	}
+}
+
+// wantRefusedTimeout returns a check that err still holds the refused dial and reports a timeout exactly when want is true.
+func wantRefusedTimeout(want bool) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		wantRefused(t, err)
+		wantTimeout(want)(t, err)
+	}
+}
+
+// wantRefusedAndCancel fails the test unless err still matches the connection-refused errno and context.Canceled.
+func wantRefusedAndCancel(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, syscall.ECONNREFUSED) || !errors.Is(err, context.Canceled) {
+		t.Errorf("error lost a refused or cancel cause: %v", err)
 	}
 }
