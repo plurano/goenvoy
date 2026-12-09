@@ -21,6 +21,7 @@ Service sub-modules **may** import `arr` for shared types. Only in-repo import e
 - **Pagination**: none — endpoints return complete lists. Event-style endpoints (`/history`, `/queue`) take `page` / `pageSize` query params.
 - **Error body**: JSON `{"error": "...", "propertyName": "..."}` on 4xx; plain text / HTML on 5xx.
 - **Date format**: RFC 3339 (`2026-04-15T12:34:56Z`).
+- **Uploads**: `BaseClient.Upload` -> error `arr: upload: nil file data` for nil reader or typed nil (nil `*bytes.Reader`), before any request; was panic in `io.Copy`. Service `UploadBackup` wraps it with own prefix, e.g. `lidarr: upload backup: arr: upload: nil file data`. Empty reader -> still uploads empty file part.
 
 ## Modules in this category
 
