@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare tracked copies of the opaque error redaction code and its traversal tests.
+# Compare tracked copies of the opaque error redaction code and its traversal tests, and of the transport sanitizer.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,6 +16,9 @@ PACKAGE = re.compile(rb"([ \t]*)package(?=[ \t]|/\*)")
 PACKAGE_NAME = re.compile(rb"[ \t]*[A-Za-z_\x80-\xff][A-Za-z_0-9\x80-\xff]*")
 COMMENT_PREFIX = re.compile(rb"[ \t]*(/\*|//)")
 WRAPPER = re.compile(rb"\bredactedError\b")
+TRANSPORT = re.compile(rb"\b(?:transportCause|withheldError)\b")
+TRANSPORT_START = b"// withheldError replaces"
+TRANSPORT_LAST = re.compile(rb"func portOf\(")
 EXCEPTIONS = {
     Path("downloadclient/sabnzbd/redact.go"): "Separate legacy redaction implementation.",
 }
@@ -115,6 +118,40 @@ def discover_copies(tracked):
     return copies
 
 
+def transport_region(path, lines):
+    """Return the transport sanitizer lines of a copy: from the withheldError comment through the closing brace of portOf."""
+    start = next((index for index, (_, line) in enumerate(lines) if line.startswith(TRANSPORT_START)), None)
+    last = next((index for index, (_, line) in enumerate(lines) if TRANSPORT_LAST.match(line)), None)
+    if start is None or last is None or last < start:
+        raise ValueError(f"{path}:1: transport sanitizer copy without withheldError comment before portOf")
+    close = next((index for index in range(last, len(lines)) if lines[index][1].rstrip(b"\r\n") == b"}"), None)
+    if close is None:
+        raise ValueError(f"{path}:{lines[last][0]}: portOf without closing brace")
+    return lines[start:close + 1]
+
+
+def check_transport(tracked):
+    """Compare the transport sanitizer region of every tracked non-test Go file that names transportCause or withheldError."""
+    copies = {}
+    for path in tracked:
+        if path.name.endswith("_test.go"):
+            continue
+        lines = read_source(path)
+        if any(TRANSPORT.search(line) for _, line in lines):
+            copies[path] = transport_region(path, lines)
+    if not copies:
+        return
+    if len(copies) < 2:
+        raise ValueError(f"found {len(copies)} transport sanitizer copies; need at least 2")
+    (reference, baseline), *siblings = copies.items()
+    for path, region in siblings:
+        for (_, expected), (number, actual) in zip_longest(baseline, region, fillvalue=(None, None)):
+            if expected != actual:
+                number = number if number is not None else region[-1][0] + 1
+                raise ValueError(f"{path}:{number}: transport sanitizer differs from {reference}")
+    print(f"redact-parity: {len(copies)} transport sanitizer copies match")
+
+
 def check_parity():
     """Discover redaction copies in the index and compare their working-tree contents."""
     raw_paths = subprocess.check_output(
@@ -133,6 +170,7 @@ def check_parity():
         for directory in siblings:
             compare(reference, baseline, directory / filename)
     print(f"redact-parity: {len(copies)} redaction copies match")
+    check_transport(tracked)
 
 
 try:

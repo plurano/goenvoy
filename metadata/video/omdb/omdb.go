@@ -177,7 +177,7 @@ func (e withheldError) Timeout() bool { return e.timeout }
 func (e withheldError) Temporary() bool { return e.timeout }
 
 // transportCause returns the cause of a failed request, rebuilt from parts that cannot repeat the request URL, with the timeout answer and the context and EOF matches of the original cause.
-// Why: url.Error repeats the request URL, whose query holds the API key; a redirect or a custom transport can put it into other causes too, such as a malformed Location, the host of a failed lookup or any text field of a network error.
+// Why: url.Error repeats the request URL, whose query may hold an API key; a redirect or a custom transport can put it into other causes too, such as a malformed Location, the host of a failed lookup or any text field of a network error.
 func transportCause(err error) error {
 	tree := causeTree(err)
 	for i, node := range tree {
