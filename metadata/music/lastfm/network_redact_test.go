@@ -234,6 +234,7 @@ func allCases(key string) []networkCase {
 	cases = append(cases, classCases(key)...)
 	cases = append(cases, nilAndWrapCases()...)
 	cases = append(cases, methodCases()...)
+	cases = append(cases, siblingCases()...)
 	return append(cases, addressCases(key)...)
 }
 
@@ -362,7 +363,83 @@ func methodCases() []networkCase {
 		}, check: allOf(wantDNSCause, wantRefused, wantNoErrno(syscall.Errno(1<<16)))},
 		{name: "dns error over errno", cause: func(r *http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: r.URL.String(), IsNotFound: true, UnwrapErr: syscall.ECONNREFUSED}}
-		}, check: allOf(wantDNSCause, wantRefused)},
+		}, check: allOf(wantDNSCause, wantRefused, wantErrnoUnderDNS)},
+	}
+}
+
+// siblingCases returns causes joined beside a dial or syscall error, which keep their own branch, and a syscall error over cancel, which must still answer through net.Error.
+func siblingCases() []networkCase {
+	return []networkCase{
+		{name: "dns error beside a dial error", cause: func(r *http.Request) error {
+			dial := &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}
+			return errors.Join(dial, &net.DNSError{Err: "no such host", Name: r.URL.String(), IsNotFound: true})
+		}, check: wantDNSBesideDial},
+		{name: "errno beside a syscall error", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: errors.Join(&os.SyscallError{Syscall: "connect", Err: context.Canceled}, syscall.ECONNREFUSED)}
+		}, check: wantRefusedBesideSyscall},
+		{name: "syscall error over cancel", cause: func(*http.Request) error {
+			return &os.SyscallError{Syscall: "connect", Err: context.Canceled}
+		}, check: allOf(wantSyscallCause, wantCancelTimeout(false), wantNetAnswer(false))},
+	}
+}
+
+// wantDNSBesideDial fails the test unless err holds the refused dial error and, after it in the same join, the DNS error, which the dial error does not hold.
+func wantDNSBesideDial(t *testing.T, err error) {
+	t.Helper()
+	allOf(wantDNSCause, wantRefused, wantSyscallCause)(t, err)
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+	if errors.As(err, &opErr) && errors.As(opErr, &dnsErr) {
+		t.Errorf("DNS error moved below the dial error: %v", opErr)
+	}
+	wantJoined[*net.OpError, *net.DNSError](t, err)
+}
+
+// wantRefusedBesideSyscall fails the test unless err holds the syscall error and, after it in the same join, the connection-refused errno, which the syscall error does not hold.
+func wantRefusedBesideSyscall(t *testing.T, err error) {
+	t.Helper()
+	allOf(wantRefused, wantSyscallCause)(t, err)
+	var sysErr *os.SyscallError
+	if errors.As(err, &sysErr) && errors.Is(sysErr, syscall.ECONNREFUSED) {
+		t.Errorf("errno moved below the syscall error: %v", sysErr)
+	}
+	wantJoined[*os.SyscallError, syscall.Errno](t, err)
+}
+
+// wantJoined fails the test unless the first join in err holds two causes, of type A and then of type B.
+func wantJoined[A, B error](t *testing.T, err error) {
+	t.Helper()
+	var joined interface{ Unwrap() []error }
+	if !errors.As(err, &joined) || len(joined.Unwrap()) != 2 {
+		t.Fatalf("error holds no join of two causes: %v", err)
+	}
+	_, first := joined.Unwrap()[0].(A)  //nolint:errorlint // Why: the order of the rebuilt join is under test.
+	_, second := joined.Unwrap()[1].(B) //nolint:errorlint // Why: the order of the rebuilt join is under test.
+	if !first || !second {
+		t.Errorf("join causes in order of their types = %v, %v, want true, true: %v", first, second, joined)
+	}
+}
+
+// wantNetAnswer returns a check that err holds a net.Error, as the url.Error it replaces does, and that it reports a timeout exactly when want is true.
+func wantNetAnswer(want bool) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		var netErr net.Error
+		if !errors.As(err, &netErr) {
+			t.Fatalf("error holds no net.Error: %v", err)
+		}
+		if netErr.Timeout() != want {
+			t.Errorf("net.Error timeout = %v, want %v: %v", netErr.Timeout(), want, err)
+		}
+	}
+}
+
+// wantErrnoUnderDNS fails the test unless the DNS error in err itself still matches the connection-refused errno.
+func wantErrnoUnderDNS(t *testing.T, err error) {
+	t.Helper()
+	var dnsErr *net.DNSError
+	if !errors.As(err, &dnsErr) || !errors.Is(dnsErr, syscall.ECONNREFUSED) {
+		t.Errorf("DNS error lost its connection-refused errno: %v", err)
 	}
 }
 
