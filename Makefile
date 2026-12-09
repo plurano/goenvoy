@@ -192,6 +192,11 @@ module-scripts-check: ## Module discovery, per-module lint scripts, and test-com
 	bash tools/redact-parity_test.sh
 	bash tools/redact-parity.sh
 
+.PHONY: git-env-check
+git-env-check: ## Shell tests leave an exported Git repository untouched: planted cases, then every tracked shell test
+	bash tools/test-git-env_test.sh
+	bash tools/test-git-env.sh
+
 # Why: BASE defaults to origin/main; CI passes the pull request's target branch.
 .PHONY: wrapcheck-new
 wrapcheck-new: ## Errors returned unwrapped on Go lines changed since BASE: planted cases, then the branch
@@ -229,6 +234,7 @@ verify-all:
 	@$(MAKE) --no-print-directory tools-tidy-check
 	@$(MAKE) --no-print-directory examples-check
 	@$(MAKE) --no-print-directory module-scripts-check
+	@$(MAKE) --no-print-directory git-env-check
 	@$(MAKE) --no-print-directory wrapcheck-new
 	@$(MAKE) --no-print-directory ci-all
 
