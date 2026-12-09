@@ -331,21 +331,65 @@ func (e withheldError) Timeout() bool { return e.timeout }
 // Temporary reports the same as Timeout, as net/http timeout errors do.
 func (e withheldError) Temporary() bool { return e.timeout }
 
-// transportCause returns the cause of a failed request, rebuilt from parts that cannot repeat the request URL.
+// transportCause returns the cause of a failed request, rebuilt from parts that cannot repeat the request URL, with the timeout answer and the context and EOF matches of the original cause.
 // Why: url.Error repeats the request URL, whose query holds the API key; a redirect or a custom transport can put it into other causes too, such as a malformed Location, the host of a failed lookup or any text field of a network error.
-func transportCause(err error) error {
+func transportCause(err error) (cause error) {
+	// Why: a custom transport can return a typed nil error whose methods panic when read, even inside errors.As; such a cause is withheld.
+	defer func() {
+		if recover() != nil {
+			cause = withheldError{}
+		}
+	}()
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
 		return err
 	}
+	return classified(rebuiltCause(urlErr.Err), urlErr.Timeout(), urlErr.Err)
+}
+
+// rebuiltCause returns err rebuilt from parts that cannot repeat the request URL.
+func rebuiltCause(err error) error {
 	var opErr *net.OpError
-	if errors.As(urlErr.Err, &opErr) {
+	if errors.As(err, &opErr) {
 		op := knownWord(opErr.Op, "dial", "read", "write", "close", "proxyconnect", "local error", "remote error")
 		network := knownWord(opErr.Net, "tcp", "tcp4", "tcp6", "udp", "udp4", "udp6", "ip", "ip4", "ip6", "unix")
 		return &net.OpError{Op: op, Net: network, Source: ipAddr(opErr.Source), Addr: ipAddr(opErr.Addr), Err: netCause(opErr.Err)}
 	}
-	return netCause(urlErr.Err)
+	return netCause(err)
 }
+
+// classified returns cause, or a transportError around it when the original cause gave another timeout answer or matched a context or EOF sentinel that cause does not.
+func classified(cause error, timeout bool, original error) error {
+	missing := make([]error, 0, 4)
+	for _, known := range [...]error{context.DeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF, io.EOF} {
+		if errors.Is(original, known) && !errors.Is(cause, known) {
+			missing = append(missing, known)
+		}
+	}
+	if timeout == timeoutOf(cause) && len(missing) == 0 {
+		return cause
+	}
+	return &transportError{cause: cause, timeout: timeout, sentinels: missing}
+}
+
+// transportError is a rebuilt cause that keeps the timeout answer and the context and EOF matches of the original cause.
+type transportError struct {
+	cause     error
+	timeout   bool
+	sentinels []error
+}
+
+// Error returns the text of the rebuilt cause.
+func (e *transportError) Error() string { return e.cause.Error() }
+
+// Timeout reports whether the original cause was a timeout.
+func (e *transportError) Timeout() bool { return e.timeout }
+
+// Temporary reports the same as Timeout, as net/http timeout errors do.
+func (e *transportError) Temporary() bool { return e.timeout }
+
+// Unwrap returns the rebuilt cause and the sentinels the original cause matched that the rebuilt cause does not.
+func (e *transportError) Unwrap() []error { return append([]error{e.cause}, e.sentinels...) }
 
 // netCause returns a DNS or syscall error rebuilt from known parts, or what errnoCause returns for err.
 func netCause(err error) error {

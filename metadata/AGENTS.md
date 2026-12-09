@@ -37,8 +37,9 @@ Shared helpers beside `BaseClient`: [metadata/oauth.go](oauth.go) `OAuthState[CB
   - Cause rebuilt from URL-free parts only.
   - Dial op, network, DNS text, syscall name: kept only if stdlib word, else `(withheld)`.
   - Addresses, DNS server: IP + numeric port, zone dropped. DNS host dropped.
-  - Syscall cause: errno only. Deadline, cancel, EOF sentinels: all matches kept.
-  - Other causes: withheld, timeout flag kept.
+  - Syscall cause: errno only.
+  - Timeout answer, deadline, cancel, EOF matches: read from original cause, kept on rebuilt one.
+  - Other causes, typed nil causes: withheld.
 
 ## Modules in this category
 
