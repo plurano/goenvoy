@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strconv"
 	"syscall"
@@ -294,9 +295,10 @@ func wantRefusedAndCancel(t *testing.T, err error) {
 	}
 }
 
-// addressCases returns dial errors whose address IP or errno holds key bytes or whose port is outside the TCP range, and a valid address the rebuilt cause must keep in a new slice.
+// addressCases returns dial and DNS errors whose IP, DNS server or errno holds key bytes, a valid address whose IP must be withheld and a port outside the TCP range.
 func addressCases(key string) []networkCase {
-	shared := net.ParseIP("192.0.2.1")
+	var head [16]byte
+	copy(head[:], key)
 	return []networkCase{
 		{name: "key bytes as dial address ip", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IP(key), Port: 80}, Err: syscall.ECONNREFUSED}
@@ -304,15 +306,21 @@ func addressCases(key string) []networkCase {
 		{name: "key bytes as source ip", cause: func(*http.Request) error {
 			return &net.OpError{Op: "read", Net: "udp", Source: &net.UDPAddr{IP: net.IP(key), Port: 53}, Err: syscall.ECONNREFUSED}
 		}, check: wantNoKeyBytes(key)},
-		{name: "valid address kept as copy", cause: func(*http.Request) error {
-			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: shared, Port: 65535}, Err: syscall.ECONNREFUSED}
-		}, check: wantAddrCopy(shared, "192.0.2.1:65535")},
+		{name: "key bytes as valid ipv6 address", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IP(head[:]), Port: 443}, Err: syscall.ECONNREFUSED}
+		}, check: wantNoKeyBytes(string(head[:]))},
+		{name: "key bytes as valid dns server", cause: func(*http.Request) error {
+			return &net.DNSError{Err: "no such host", Name: "api.invalid", Server: netip.AddrPortFrom(netip.AddrFrom16(head), 53).String(), IsNotFound: true}
+		}, check: wantNoDNSServer},
+		{name: "valid address ip withheld", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 65535}, Err: syscall.ECONNREFUSED}
+		}, check: wantAddrText(":65535")},
 		{name: "key bytes as errno", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.Errno(0x6b6579)}}
 		}, check: wantNoErrno(0x6b6579)},
 		{name: "port above tcp range", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 65536}, Err: syscall.ECONNREFUSED}
-		}, check: wantAddrCopy(nil, "192.0.2.1:0")},
+		}, check: wantAddrText(":0")},
 	}
 }
 
@@ -347,20 +355,30 @@ func wantNoKeyBytes(key string) func(t *testing.T, err error) {
 	}
 }
 
-// wantAddrCopy returns a check that the rebuilt dial address reads want and, when shared is set, does not share its IP bytes with shared.
-func wantAddrCopy(shared net.IP, want string) func(t *testing.T, err error) {
+// wantAddrText returns a check that the rebuilt dial address keeps no IP and reads want.
+func wantAddrText(want string) func(t *testing.T, err error) {
 	return func(t *testing.T, err error) {
 		t.Helper()
 		var opErr *net.OpError
 		if !errors.As(err, &opErr) || opErr.Addr == nil {
 			t.Fatalf("error lost its dial address: %v", err)
 		}
+		if ip := addrIP(opErr.Addr); len(ip) > 0 {
+			t.Errorf("dial address keeps IP %v: %v", ip, err)
+		}
 		if got := opErr.Addr.String(); got != want {
 			t.Errorf("dial address = %q, want %q", got, want)
 		}
-		if ip := addrIP(opErr.Addr); len(ip) > 0 && len(shared) > 0 && &ip[0] == &shared[0] {
-			t.Errorf("dial address shares the transport's IP bytes: %v", err)
-		}
+	}
+}
+
+// wantNoDNSServer fails the test unless err still holds a not-found DNS error without a server address.
+func wantNoDNSServer(t *testing.T, err error) {
+	t.Helper()
+	wantDNSCause(t, err)
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.Server != "" {
+		t.Errorf("DNS error keeps server %q: %v", dnsErr.Server, err)
 	}
 }
 
