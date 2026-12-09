@@ -397,16 +397,18 @@ func rebuiltCause(tree []causeNode) error {
 		if opErr, ok := node.err.(*net.OpError); ok { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
 			op := knownWord(opErr.Op, "dial", "read", "write", "close", "proxyconnect", "local error", "remote error")
 			network := knownWord(opErr.Net, "tcp", "tcp4", "tcp6", "udp", "udp4", "udp6", "ip", "ip4", "ip6", "unix")
-			return &net.OpError{Op: op, Net: network, Source: portAddr(opErr.Source), Addr: portAddr(opErr.Addr), Err: netCause(below(tree, i))}
+			sub := below(tree, i)
+			// Why: errors.As hands callers this dial error, so its cause keeps the original's timeout answer.
+			return &net.OpError{Op: op, Net: network, Source: portAddr(opErr.Source), Addr: portAddr(opErr.Addr), Err: classified(netCause(sub), timeoutAnswer(tree, i), sub)}
 		}
 	}
 	return netCause(tree)
 }
 
-// classified returns cause, or a transportError around it when the original causes gave another timeout answer, through a Timeout method or through net.Error, or matched a context or EOF sentinel that cause does not.
+// classified returns cause, or a transportError around it when the original causes gave another timeout answer, through a Timeout method or through net.Error, or matched a keptSentinels entry that cause does not.
 func classified(cause error, timeout bool, original []causeNode) error {
-	missing := make([]error, 0, 4)
-	for _, known := range [...]error{context.DeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF, io.EOF} {
+	missing := make([]error, 0, 5)
+	for _, known := range keptSentinels() {
 		if treeMatches(original, known) && !errors.Is(cause, known) {
 			missing = append(missing, known)
 		}
@@ -417,7 +419,7 @@ func classified(cause error, timeout bool, original []causeNode) error {
 	return &transportError{cause: cause, timeout: timeout, sentinels: missing}
 }
 
-// transportError is a rebuilt cause that keeps the timeout answer and the context and EOF matches of the original cause.
+// transportError is a rebuilt cause that keeps the timeout answer and the sentinel matches of the original cause.
 type transportError struct {
 	cause     error
 	timeout   bool
@@ -436,34 +438,68 @@ func (e *transportError) Temporary() bool { return e.timeout }
 // Unwrap returns the rebuilt cause and the sentinels the original cause matched that the rebuilt cause does not.
 func (e *transportError) Unwrap() []error { return append([]error{e.cause}, e.sentinels...) }
 
-// netCause returns a DNS error without its host and server or a syscall error, rebuilt from known parts, or what errnoCause returns for tree.
+// netCause returns a DNS error without its host and server, joined with a syscall error or errno beside it, or else what sysCause or errnoCause returns for tree.
 func netCause(tree []causeNode) error {
 	for i, node := range tree {
 		if dnsErr, ok := node.err.(*net.DNSError); ok { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
 			text := knownWord(dnsErr.Err, "no such host", "server misbehaving", "i/o timeout", "lame referral", "no answer from DNS server", "cannot unmarshal DNS message", "invalid DNS response", "no suitable address found")
+			sub := below(tree, i)
 			// Why: classified keeps a wrapper's own timeout answer on the error it returns, so the DNS error keeps its own flag.
-			return &net.DNSError{Err: text, Name: "(host withheld)", IsTimeout: dnsErr.IsTimeout, IsTemporary: dnsErr.IsTemporary, IsNotFound: dnsErr.IsNotFound, UnwrapErr: sentinelCause(below(tree, i))}
+			dns := &net.DNSError{Err: text, Name: "(host withheld)", IsTimeout: dnsErr.IsTimeout, IsTemporary: dnsErr.IsTemporary, IsNotFound: dnsErr.IsNotFound, UnwrapErr: sentinelCause(sub)}
+			// Why: a custom transport can join a DNS error with a syscall error or errno; both stay matchable, in their original order.
+			rest := make([]causeNode, 0, len(tree)-len(sub)-1)
+			rest = append(append(rest, tree[:i]...), tree[i+1+len(sub):]...)
+			at, other := sysCause(rest)
+			switch {
+			case other == nil:
+				return dns
+			case at < i:
+				return errors.Join(other, dns)
+			default:
+				return errors.Join(dns, other)
+			}
 		}
 	}
-	for i, node := range tree {
-		if sysErr, ok := node.err.(*os.SyscallError); ok { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
-			name := knownWord(sysErr.Syscall, "connect", "connectex", "read", "write", "wsarecv", "wsasend", "recvfrom", "sendto", "socket", "setsockopt", "getsockopt")
-			return &os.SyscallError{Syscall: name, Err: errnoCause(below(tree, i))}
-		}
+	if _, other := sysCause(tree); other != nil {
+		return other
 	}
 	return errnoCause(tree)
 }
 
-// errnoCause returns the first errno in tree when it is below 1<<16, or the context and EOF sentinels that tree matches, or a withheldError that keeps its timeout signal.
-func errnoCause(tree []causeNode) error {
-	for _, node := range tree {
+// sysCause returns the index and rebuilt form of the first syscall error in tree, or else of the errno errnoAt finds, or -1 and nil.
+func sysCause(tree []causeNode) (int, error) {
+	for i, node := range tree {
+		if sysErr, ok := node.err.(*os.SyscallError); ok { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
+			name := knownWord(sysErr.Syscall, "connect", "connectex", "read", "write", "wsarecv", "wsasend", "recvfrom", "sendto", "socket", "setsockopt", "getsockopt")
+			sub := below(tree, i)
+			// Why: errors.As hands callers this syscall error, so its cause keeps the original's timeout answer.
+			return i, &os.SyscallError{Syscall: name, Err: classified(errnoCause(sub), timeoutAnswer(tree, i), sub)}
+		}
+	}
+	if i := errnoAt(tree); i >= 0 {
+		return i, tree[i].err
+	}
+	return -1, nil
+}
+
+// errnoAt returns the index of the first errno in tree when it is below 1<<16, else -1.
+func errnoAt(tree []causeNode) int {
+	for i, node := range tree {
 		if errno, ok := node.err.(syscall.Errno); ok { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
 			// Why: Linux and Windows errno values stay below 1<<16; a larger value can carry key bytes into the text and errors.As.
 			if errno < 1<<16 {
-				return errno
+				return i
 			}
-			break
+			return -1
 		}
+	}
+	return -1
+}
+
+// errnoCause returns the errno errnoAt finds in tree, or the sentinels that tree matches, or a withheldError that keeps its timeout signal.
+func errnoCause(tree []causeNode) error {
+	if i := errnoAt(tree); i >= 0 {
+		return tree[i].err
 	}
 	if known := sentinelCause(tree); known != nil {
 		return known
@@ -471,10 +507,15 @@ func errnoCause(tree []causeNode) error {
 	return withheldError{timeout: treeTimeout(tree)}
 }
 
-// sentinelCause returns the context and EOF sentinels that tree matches, joined when there are several, or nil.
+// keptSentinels returns the sentinels a rebuilt cause keeps matching: the context and OS deadlines, cancel and the EOF errors.
+func keptSentinels() [5]error {
+	return [...]error{context.DeadlineExceeded, os.ErrDeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF, io.EOF}
+}
+
+// sentinelCause returns the keptSentinels entries that tree matches, joined when there are several, or nil.
 func sentinelCause(tree []causeNode) error {
-	found := make([]error, 0, 4)
-	for _, known := range [...]error{context.DeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF, io.EOF} {
+	found := make([]error, 0, 5)
+	for _, known := range keptSentinels() {
 		if treeMatches(tree, known) {
 			found = append(found, known)
 		}
