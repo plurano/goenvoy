@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -14,13 +15,30 @@ import (
 	"github.com/golusoris/goenvoy/metadata/game/mobygames"
 )
 
-// assertNoKeyInChain fails the test when err or any error it wraps repeats key.
+// assertNoKeyInChain fails the test when err or any error it wraps, through either Unwrap form, repeats key or is a *url.Error, whose text repeats the request URL.
 func assertNoKeyInChain(t *testing.T, err error, key string) {
 	t.Helper()
-	for i, e := 0, err; e != nil && i < 32; i, e = i+1, errors.Unwrap(e) {
-		if strings.Contains(e.Error(), key) {
-			t.Errorf("error chain leaks the key at depth %d: %v", i, e)
+	stack := []error{err}
+	for seen := 0; len(stack) > 0 && seen < 256; seen++ {
+		e := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if e == nil {
+			continue
 		}
+		if strings.Contains(e.Error(), key) {
+			t.Errorf("error chain leaks the key at cause %d: %v", seen, e)
+		}
+		switch w := e.(type) { //nolint:errorlint // Why: reads one cause at a time; the loop walks the rest.
+		case *url.Error:
+			t.Errorf("error chain keeps a *url.Error at cause %d: %v", seen, w)
+		case interface{ Unwrap() error }:
+			stack = append(stack, w.Unwrap())
+		case interface{ Unwrap() []error }:
+			stack = append(stack, w.Unwrap()...)
+		}
+	}
+	if len(stack) > 0 {
+		t.Errorf("error chain has more than 256 causes: %v", err)
 	}
 }
 
