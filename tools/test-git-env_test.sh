@@ -84,6 +84,22 @@ if grep -E 'maintenance run|gc --auto' "$TRACE" >&2; then
 fi
 echo "ok   setup_runs_no_maintenance: the setup commit starts no auto maintenance"
 
+# Why: an exported template directory must not put a failing hook into the foreign repository.
+mkdir -p "$WORK/template/hooks"
+printf '#!/bin/sh\nexit 1\n' > "$WORK/template/hooks/pre-commit"
+chmod +x "$WORK/template/hooks/pre-commit"
+expect_pass template_dir_ignored env GIT_TEMPLATE_DIR="$WORK/template" "${SUT[@]}" "$WORK/no_git_test.sh"
+
+# Why: a test that ignores SIGTERM must still end; the check kills it after the grace period.
+printf '#!/usr/bin/env bash\ntrap "" TERM\nsleep 30\n' > "$WORK/stubborn_test.sh"
+started=$SECONDS
+expect_refusal kill_after 'stubborn_test.sh failed with a foreign repository exported (status 137)' \
+  env TEST_GIT_ENV_TIMEOUT=1 "${SUT[@]}" "$WORK/stubborn_test.sh"
+if (( SECONDS - started > 20 )); then
+  printf 'FAIL kill_after: the check took %s s for a 1 s deadline\n' "$((SECONDS - started))" >&2
+  exit 1
+fi
+
 for bad in 0 abc 10000 ' 5'; do
   expect_status "bad_timeout_${bad// /_}" 2 'invalid TEST_GIT_ENV_TIMEOUT' \
     env TEST_GIT_ENV_TIMEOUT="$bad" "${SUT[@]}" "$WORK/no_git_test.sh"
