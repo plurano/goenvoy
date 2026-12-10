@@ -71,6 +71,19 @@ case "$out" in
     ;;
 esac
 
+# Why: detached auto maintenance after the setup commit would change the foreign repository while a test runs.
+TRACE="$WORK/setup.trace"
+expect_pass setup_traced env GIT_TRACE="$TRACE" "${SUT[@]}" "$WORK/no_git_test.sh"
+if ! grep -q 'built-in: git commit' "$TRACE"; then
+  printf 'FAIL setup_runs_no_maintenance: the trace holds no setup commit\n' >&2
+  exit 1
+fi
+if grep -E 'maintenance run|gc --auto' "$TRACE" >&2; then
+  printf 'FAIL setup_runs_no_maintenance: the setup started auto maintenance\n' >&2
+  exit 1
+fi
+echo "ok   setup_runs_no_maintenance: the setup commit starts no auto maintenance"
+
 for bad in 0 abc 10000 ' 5'; do
   expect_status "bad_timeout_${bad// /_}" 2 'invalid TEST_GIT_ENV_TIMEOUT' \
     env TEST_GIT_ENV_TIMEOUT="$bad" "${SUT[@]}" "$WORK/no_git_test.sh"

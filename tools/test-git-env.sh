@@ -56,8 +56,10 @@ else
 fi
 
 # Why: the setup reads no user or system configuration, so a global hook or template cannot touch it.
+# Why: a commit otherwise starts detached auto maintenance, whose lock file in the foreign repository races the snapshot.
 setup=(env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 timeout "$deadline" git
-  -c init.defaultBranch=main -c user.name=test-git-env -c user.email=test-git-env@invalid -c commit.gpgsign=false)
+  -c init.defaultBranch=main -c user.name=test-git-env -c user.email=test-git-env@invalid -c commit.gpgsign=false
+  -c maintenance.auto=false -c gc.auto=0)
 
 # make_foreign DIR: build a repository with one tracked file and one commit in DIR.
 make_foreign() {
