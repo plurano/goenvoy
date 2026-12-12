@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.7.1](https://github.com/plurano/goenvoy/compare/arr/v2.7.0...arr/v2.7.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **arr:** return an error for a nil upload reader ([#459](https://github.com/plurano/goenvoy/issues/459)) ([5701342](https://github.com/plurano/goenvoy/commit/5701342483051abed07e4fe414c155fe2de7ee41))
+* keep base URLs and parse errors out of client errors ([1e52374](https://github.com/plurano/goenvoy/commit/1e5237465713552b9f081130c943c1c1025216e3))
+* keep request URLs out of request-builder errors ([#433](https://github.com/plurano/goenvoy/issues/433)) ([bed3683](https://github.com/plurano/goenvoy/commit/bed36835eb0443536351acaaa4a0f9767aa946a6))
+
+
+### Code Refactoring
+
+* **arr:** fold the sonarr and whisparr manual import queries ([74bf280](https://github.com/plurano/goenvoy/commit/74bf2808f3449de09a9ee29b673b1a6a475441a9))
+
 ## [2.7.0](https://github.com/plurano/goenvoy/compare/arr/v2.6.3...arr/v2.7.0) (2026-12-01)
 
 
