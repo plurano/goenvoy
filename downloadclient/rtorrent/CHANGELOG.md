@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.5](https://github.com/plurano/goenvoy/compare/downloadclient/rtorrent/v2.1.4...downloadclient/rtorrent/v2.1.5) (2026-12-12)
+
+
+### Bug Fixes
+
+* keep base URLs and parse errors out of client errors ([1e52374](https://github.com/plurano/goenvoy/commit/1e5237465713552b9f081130c943c1c1025216e3))
+
 ## [2.1.4](https://github.com/golusoris/goenvoy/compare/downloadclient/rtorrent/v2.1.3...downloadclient/rtorrent/v2.1.4) (2026-11-12)
 
 

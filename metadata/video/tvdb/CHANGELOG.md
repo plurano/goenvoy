@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.10](https://github.com/plurano/goenvoy/compare/metadata/video/tvdb/v1.3.9...metadata/video/tvdb/v1.3.10) (2026-12-12)
+
+
+### Bug Fixes
+
+* keep request URLs out of request-builder errors ([#433](https://github.com/plurano/goenvoy/issues/433)) ([bed3683](https://github.com/plurano/goenvoy/commit/bed36835eb0443536351acaaa4a0f9767aa946a6))
+* wrap goenvoy helper errors with module context ([#442](https://github.com/plurano/goenvoy/issues/442)) ([a6610fc](https://github.com/plurano/goenvoy/commit/a6610fc9c448427aeb6417d2c505515cef77d070))
+
 ## [1.3.9](https://github.com/plurano/goenvoy/compare/metadata/video/tvdb/v1.3.8...metadata/video/tvdb/v1.3.9) (2026-11-28)
 
 

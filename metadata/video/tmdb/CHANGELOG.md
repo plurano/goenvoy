@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.9](https://github.com/plurano/goenvoy/compare/metadata/video/tmdb/v1.3.8...metadata/video/tmdb/v1.3.9) (2026-12-12)
+
+
+### Bug Fixes
+
+* wrap goenvoy helper errors with module context ([#442](https://github.com/plurano/goenvoy/issues/442)) ([a6610fc](https://github.com/plurano/goenvoy/commit/a6610fc9c448427aeb6417d2c505515cef77d070))
+
 ## [1.3.8](https://github.com/plurano/goenvoy/compare/metadata/video/tmdb/v1.3.7...metadata/video/tmdb/v1.3.8) (2026-11-28)
 
 

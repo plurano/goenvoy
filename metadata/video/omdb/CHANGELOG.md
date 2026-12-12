@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.9](https://github.com/plurano/goenvoy/compare/metadata/video/omdb/v1.3.8...metadata/video/omdb/v1.3.9) (2026-12-12)
+
+
+### Bug Fixes
+
+* keep API keys out of transport errors ([#451](https://github.com/plurano/goenvoy/issues/451)) ([5df8092](https://github.com/plurano/goenvoy/commit/5df80924ea637cb229f78706e9e91f3bcd522043))
+* wrap goenvoy helper errors with module context ([#442](https://github.com/plurano/goenvoy/issues/442)) ([a6610fc](https://github.com/plurano/goenvoy/commit/a6610fc9c448427aeb6417d2c505515cef77d070))
+
 ## [1.3.8](https://github.com/plurano/goenvoy/compare/metadata/video/omdb/v1.3.7...metadata/video/omdb/v1.3.8) (2026-11-28)
 
 

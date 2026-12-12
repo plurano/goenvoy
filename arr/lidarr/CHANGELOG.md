@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.6](https://github.com/plurano/goenvoy/compare/arr/lidarr/v1.6.5...arr/lidarr/v1.6.6) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/golusoris/goenvoy/arr/v2 to v2.7.0 ([#421](https://github.com/plurano/goenvoy/issues/421)) ([247102e](https://github.com/plurano/goenvoy/commit/247102e1e9143eef206f70109c347a898929dd1a))
+* wrap goenvoy helper errors with module context ([#442](https://github.com/plurano/goenvoy/issues/442)) ([a6610fc](https://github.com/plurano/goenvoy/commit/a6610fc9c448427aeb6417d2c505515cef77d070))
+
 ## [1.6.5](https://github.com/golusoris/goenvoy/compare/arr/lidarr/v1.6.4...arr/lidarr/v1.6.5) (2026-11-20)
 
 
