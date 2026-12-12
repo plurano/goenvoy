@@ -197,6 +197,9 @@ jobs:
         env:
           BASE: origin/${{ github.base_ref || 'main' }}
         run: make wrapcheck-new
+      # Why: this job has Go and golangci-lint, which some shell tests need; each test reruns with a foreign repository exported.
+      - name: Shell tests leave an exported Git repository untouched
+        run: make git-env-check
 
   # gitleaks scans every commit, not only the tip; GitHub push protection is the
   # other barrier (#77). Pinned by version and sha256 in tools/tool-versions.env.
