@@ -6,7 +6,8 @@ on:
     branches: [main]
   # scorecard-action accepts the default branch and pull request events only.
   pull_request:
-    branches: [main]
+    # Why: praetor-main-protection ruleset targets main and lts-* branches.
+    branches: [main, 'lts-*']
     types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: '15 6 * * 1'

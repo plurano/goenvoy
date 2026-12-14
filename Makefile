@@ -147,6 +147,11 @@ badges-check: ## README workflow badges point at existing workflows: planted cas
 workflow-ready-check: ## Workflows with pull_request trigger have ready_for_review: planted cases, then the repository
 	bash tools/workflow-ready_test.sh
 
+.PHONY: required-triggers-check
+required-triggers-check: ## Required status checks run on pull requests into every ruleset branch: planted cases, then the repository
+	cd tools/go && go vet ./requiredtriggers/ && go test -count=1 ./requiredtriggers/
+	cd tools/go && go run ./requiredtriggers -root ../..
+
 .PHONY: semgrep-local
 semgrep-local: ## Repository Semgrep rules: planted fixtures, then the tree (registry packs run in CI)
 	@command -v semgrep >/dev/null 2>&1 || { echo "semgrep is required for semgrep-local"; exit 1; }
@@ -226,6 +231,7 @@ verify-all:
 	@$(MAKE) --no-print-directory hooks-test
 	@$(MAKE) --no-print-directory badges-check
 	@$(MAKE) --no-print-directory workflow-ready-check
+	@$(MAKE) --no-print-directory required-triggers-check
 	@$(MAKE) --no-print-directory semgrep-local
 	@$(MAKE) --no-print-directory release-config-check
 	@$(MAKE) --no-print-directory pr-body-check

@@ -1,0 +1,268 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+const (
+	rulesetPath = ".github/rulesets/main.json"
+	ciPath      = ".github/workflows/ci.yml"
+	mainAndLTS  = `"refs/heads/main","refs/heads/lts-*"`
+	ciCheck     = `{"context":"CI success"}`
+)
+
+// checkCase is one fixture tree with the error and output check expects for it.
+type checkCase struct {
+	name    string
+	files   map[string]string
+	wantErr string
+	want    string
+}
+
+// ruleset returns a ruleset JSON document protecting include and requiring checks; checks is a JSON array body.
+func ruleset(enforcement, include, checks string) string {
+	return `{"name":"p","target":"branch","enforcement":"` + enforcement + `",
+"conditions":{"ref_name":{"include":[` + include + `],"exclude":[]}},
+"rules":[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[` + checks + `]}}]}`
+}
+
+// protected returns the active ruleset that protects main and lts-* and requires CI success.
+func protected() string { return ruleset("active", mainAndLTS, ciCheck) }
+
+// workflow returns a workflow with the given on: block and one job named CI success.
+func workflow(on string) string {
+	return "name: CI\non:" + on + "\njobs:\n  status:\n    name: CI success\n    runs-on: ubuntu-26.04\n    steps:\n      - run: 'true'\n"
+}
+
+// withCI returns the protected ruleset plus one ci.yml workflow with the given on: block.
+func withCI(on string) map[string]string {
+	return map[string]string{rulesetPath: protected(), ciPath: workflow(on)}
+}
+
+// triggerCases are trigger forms that cover every protected branch.
+func triggerCases() []checkCase {
+	return []checkCase{
+		{
+			name: "covered", files: withCI("\n  pull_request:\n    branches: [main, 'lts-*']\n"),
+			want: "1 required check(s) run on pull requests into every protected branch (lts-*, main)",
+		},
+		{name: "no_branch_filter", files: withCI("\n  pull_request:\n    types: [opened, ready_for_review]\n"), want: "1 required check(s)"},
+		{name: "null_pull_request", files: withCI("\n  push:\n  pull_request:\n"), want: "1 required check(s)"},
+		{name: "scalar_on", files: withCI(" pull_request"), want: "1 required check(s)"},
+		{
+			name: "sequence_on", files: map[string]string{rulesetPath: protected(), ".github/workflows/ci.yaml": workflow(" [push, pull_request]")},
+			want: "1 required check(s)",
+		},
+		{name: "aliased_on", files: map[string]string{
+			rulesetPath: protected(),
+			ciPath:      "name: &t pull_request\non: *t\njobs:\n  s:\n    name: CI success\n",
+		}, want: "1 required check(s)"},
+		{name: "aliased_filter_covered", files: withCI("\n  push: &f\n    branches: [main, 'lts-*']\n  pull_request: *f\n"), want: "1 required check(s)"},
+	}
+}
+
+// findingCases are trigger forms that leave a protected pull request without a required check.
+func findingCases() []checkCase {
+	return []checkCase{
+		{
+			name: "main_only", files: withCI("\n  pull_request:\n    branches: [main]\n"), wantErr: "1 finding(s)",
+			want: "CI success: .github/workflows/ci.yml: pull_request.branches lacks lts-*, which .github/rulesets/main.json protects",
+		},
+		{
+			name: "aliased_filter_main_only", files: withCI("\n  push: &f\n    branches: [main]\n  pull_request: *f\n"),
+			wantErr: "1 finding(s)", want: "lacks lts-*",
+		},
+		{name: "branches_ignore", files: withCI("\n  pull_request:\n    branches-ignore: [dev]\n"), wantErr: "1 finding(s)", want: "branches-ignore set"},
+		{name: "paths_filter", files: withCI("\n  pull_request:\n    paths: [docs/**]\n"), wantErr: "1 finding(s)", want: "paths filter set"},
+		{
+			name: "paths_alias", files: withCI("\n  push:\n    paths: &p [docs/**]\n  pull_request:\n    paths: *p\n"),
+			wantErr: "1 finding(s)", want: "paths filter set",
+		},
+		{name: "paths_ignore", files: withCI("\n  pull_request:\n    paths-ignore: [docs/**]\n"), wantErr: "1 finding(s)", want: "paths filter set"},
+		{
+			name: "no_pr_trigger", files: withCI("\n  push:\n    branches: [main]\n"), wantErr: "1 finding(s)",
+			want: "CI success: .github/workflows/ci.yml: no pull_request trigger",
+		},
+		{name: "sequence_without_pr", files: withCI(" [push]"), wantErr: "1 finding(s)", want: "no pull_request trigger"},
+		{
+			name: "no_on_key", files: map[string]string{rulesetPath: protected(), ciPath: "jobs:\n  s:\n    name: CI success\n"},
+			wantErr: "1 finding(s)", want: "no pull_request trigger",
+		},
+		{
+			name: "actions_app", files: map[string]string{
+				rulesetPath: ruleset("active", mainAndLTS, `{"context":"CI success","integration_id":15368}`),
+				ciPath:      workflow("\n  pull_request:\n    branches: [main]\n"),
+			},
+			wantErr: "1 finding(s)", want: "lacks lts-*",
+		},
+	}
+}
+
+// producerCases cover how a job name maps to a required context.
+func producerCases() []checkCase {
+	reusable := "on: pull_request\njobs:\n  wc:\n    name: Workflow check\n    uses: org/repo/.github/workflows/x.yml@0123456789abcdef0123456789abcdef01234567\n"
+	return []checkCase{
+		{
+			name: "orphan_context", files: map[string]string{
+				rulesetPath: ruleset("active", mainAndLTS, ciCheck+`,{"context":"Gone"}`), ciPath: workflow(" pull_request"),
+			},
+			wantErr: "1 finding(s)", want: "Gone: .github/workflows: no workflow job produces this required check",
+		},
+		{
+			name: "other_app", files: map[string]string{
+				rulesetPath: ruleset("active", mainAndLTS, ciCheck+`,{"context":"Gone","integration_id":12345}`), ciPath: workflow(" pull_request"),
+			},
+			want: "1 required check(s)",
+		},
+		{
+			name: "reusable_prefix", files: map[string]string{
+				rulesetPath: ruleset("active", mainAndLTS, `{"context":"Workflow check / Workflow check"}`), ciPath: reusable,
+			},
+			want: "1 required check(s)",
+		},
+		{
+			name: "prefix_without_uses", files: map[string]string{
+				rulesetPath: ruleset("active", mainAndLTS, `{"context":"Workflow check / Workflow check"}`),
+				ciPath:      "on: pull_request\njobs:\n  wc:\n    name: Workflow check\n    runs-on: x\n",
+			},
+			wantErr: "1 finding(s)", want: "no workflow job produces",
+		},
+		{
+			name: "expression_name", files: map[string]string{
+				rulesetPath: ruleset("active", mainAndLTS, `{"context":"CI (${{ matrix.m }})"}`),
+				ciPath:      "on: pull_request\njobs:\n  ci:\n    name: CI (${{ matrix.m }})\n    runs-on: x\n",
+			},
+			wantErr: "1 finding(s)", want: "no workflow job produces",
+		},
+		{
+			name: "job_id_name", files: map[string]string{
+				rulesetPath: ruleset("active", mainAndLTS, `{"context":"build"}`), ciPath: "on: pull_request\njobs:\n  build:\n    runs-on: x\n",
+			},
+			want: "1 required check(s)",
+		},
+	}
+}
+
+// errorCases are inputs check refuses before it compares anything.
+func errorCases() []checkCase {
+	return []checkCase{
+		{
+			name: "unsupported_ref", files: map[string]string{
+				rulesetPath: ruleset("active", `"~DEFAULT_BRANCH"`, ciCheck), ciPath: workflow(" pull_request"),
+			},
+			wantErr: "unsupported ref pattern ~DEFAULT_BRANCH",
+		},
+		{
+			name: "disabled_ruleset", files: map[string]string{
+				rulesetPath: ruleset("disabled", mainAndLTS, ciCheck), ciPath: workflow(" pull_request"),
+			},
+			wantErr: "no required status checks under repo/.github/rulesets",
+		},
+		{name: "no_rulesets", files: map[string]string{ciPath: workflow(" pull_request")}, wantErr: "no required status checks"},
+		{
+			name: "bad_ruleset_json", files: map[string]string{rulesetPath: "{", ciPath: workflow(" pull_request")},
+			wantErr: "decode .github/rulesets/main.json",
+		},
+		{
+			name: "bad_workflow_yaml", files: map[string]string{rulesetPath: protected(), ciPath: "on: [\n"},
+			wantErr: "decode .github/workflows/ci.yml",
+		},
+		{name: "bad_filter", files: withCI("\n  pull_request:\n    branches: {a: b}\n"), wantErr: "decode on.pull_request"},
+	}
+}
+
+func TestCheck(t *testing.T) {
+	t.Parallel()
+	var cases []checkCase
+	for _, group := range [][]checkCase{triggerCases(), findingCases(), producerCases(), errorCases()} {
+		cases = append(cases, group...)
+	}
+	names := map[string]bool{}
+	for _, tc := range cases {
+		if names[tc.name] {
+			t.Fatalf("duplicate case name %q", tc.name)
+		}
+		names[tc.name] = true
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fsys := fstest.MapFS{}
+			for name, content := range tc.files {
+				fsys[name] = &fstest.MapFile{Data: []byte(content)}
+			}
+			var out bytes.Buffer
+			err := check(fsys, "repo", &out)
+			assertResult(t, err, tc.wantErr, out.String(), tc.want)
+		})
+	}
+}
+
+// assertResult checks err against wantErr (empty means no error) and that out holds want.
+func assertResult(t *testing.T, err error, wantErr, out, want string) {
+	t.Helper()
+	switch {
+	case wantErr == "" && err != nil:
+		t.Fatalf("unexpected error %v; output:\n%s", err, out)
+	case wantErr != "" && err == nil:
+		t.Fatalf("want error %q, got none; output:\n%s", wantErr, out)
+	case wantErr != "" && !strings.Contains(err.Error(), wantErr):
+		t.Fatalf("want error containing %q, got %v", wantErr, err)
+	}
+	if !strings.Contains(out, want) {
+		t.Fatalf("want output containing %q, got:\n%s", want, out)
+	}
+}
+
+func TestBounds(t *testing.T) {
+	t.Parallel()
+	big := fstest.MapFS{rulesetPath: &fstest.MapFile{Data: bytes.Repeat([]byte(" "), maxFileBytes+1)}}
+	if err := check(big, "repo", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("want size error, got %v", err)
+	}
+	many := fstest.MapFS{}
+	for i := 0; i <= maxRulesets; i++ {
+		many[fmt.Sprintf(".github/rulesets/r%03d.json", i)] = &fstest.MapFile{Data: []byte("{}")}
+	}
+	if err := check(many, "repo", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "rulesets, more than") {
+		t.Fatalf("want ruleset count error, got %v", err)
+	}
+	wfs := fstest.MapFS{rulesetPath: &fstest.MapFile{Data: []byte(protected())}}
+	for i := 0; i <= maxWorkflows; i++ {
+		wfs[fmt.Sprintf(".github/workflows/w%03d.yml", i)] = &fstest.MapFile{Data: []byte("on: push\n")}
+	}
+	if err := check(wfs, "repo", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "workflows, more than") {
+		t.Fatalf("want workflow count error, got %v", err)
+	}
+}
+
+func TestRun(t *testing.T) {
+	t.Parallel()
+	if err := run([]string{"-x"}, &bytes.Buffer{}); err == nil || err.Error() != "usage: requiredtriggers -root DIR" {
+		t.Fatalf("want usage error, got %v", err)
+	}
+	if err := run([]string{"-root", filepath.Join(t.TempDir(), "missing")}, &bytes.Buffer{}); err == nil {
+		t.Fatal("want open error for a missing root")
+	}
+	dir := t.TempDir()
+	for name, content := range withCI(" pull_request") {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	if err := run([]string{"-root", dir}, &out); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !strings.Contains(out.String(), "1 required check(s)") {
+		t.Fatalf("unexpected output %q", out.String())
+	}
+}
