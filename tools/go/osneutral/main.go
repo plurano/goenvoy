@@ -28,9 +28,20 @@ type platform struct {
 	ctx  build.Context
 }
 
+// target is one CI runner platform and the architecture feature tags its default feature level sets.
+type target struct {
+	goos, goarch string
+	features     []string
+}
+
 // targets returns the CI runner platforms; lint runs on the first one only (.github/workflows/ci.yml).
-func targets() [][2]string {
-	return [][2]string{{"linux", "amd64"}, {"darwin", "arm64"}, {"windows", "amd64"}}
+// Why: the feature tags are the defaults GOAMD64=v1 and GOARM64=v8.0 (internal/buildcfg gogoarchTags), which the runners keep.
+func targets() []target {
+	return []target{
+		{goos: "linux", goarch: "amd64", features: []string{"amd64.v1"}},
+		{goos: "darwin", goarch: "arm64", features: []string{"arm64.v8.0"}},
+		{goos: "windows", goarch: "amd64", features: []string{"amd64.v1"}},
+	}
 }
 
 // main runs osneutral on the command-line arguments and exits 1 on any finding or error.
@@ -59,7 +70,7 @@ func run(ctx context.Context, args []string, out io.Writer) (err error) {
 			err = fmt.Errorf("close %s: %w", args[1], closeErr)
 		}
 	}()
-	return check(platforms(root), files, out)
+	return check([][]platform{platforms(root, false), platforms(root, true)}, files, out)
 }
 
 // trackedGoFiles lists the Go files git tracks under dir, slash-separated and relative to dir.
@@ -79,46 +90,74 @@ func trackedGoFiles(ctx context.Context, dir string) ([]string, error) {
 	return files, nil
 }
 
-// platforms returns one build context per target, each reading files through root.
-func platforms(root *os.Root) []platform {
+// platforms returns one build context per target with cgo set to cgo, each reading files through root.
+func platforms(root *os.Root, cgo bool) []platform {
 	list := targets()
 	out := make([]platform, 0, len(list))
 	for _, t := range list {
 		ctx := build.Default
-		ctx.GOOS, ctx.GOARCH = t[0], t[1]
-		// Why: cgo stays off for every target so only GOOS and GOARCH change the result.
-		ctx.CgoEnabled = false
+		ctx.GOOS, ctx.GOARCH = t.goos, t.goarch
+		ctx.ToolTags = toolTags(build.Default.ToolTags, build.Default.GOARCH, t.features)
+		ctx.CgoEnabled = cgo
 		ctx.JoinPath = path.Join
 		ctx.OpenFile = func(name string) (io.ReadCloser, error) { return root.Open(name) }
-		out = append(out, platform{name: t[0] + "/" + t[1], ctx: ctx})
+		out = append(out, platform{name: t.goos + "/" + t.goarch, ctx: ctx})
 	}
 	return out
 }
 
-// check writes one line per file whose build result differs across platforms and returns an error when it found any.
-func check(platforms []platform, files []string, out io.Writer) error {
+// toolTags returns host with the host architecture's feature tags replaced by features; other tags, such as goexperiment ones, stay.
+func toolTags(host []string, hostArch string, features []string) []string {
+	out := make([]string, 0, len(host)+len(features))
+	for _, tag := range host {
+		if !strings.HasPrefix(tag, hostArch+".") {
+			out = append(out, tag)
+		}
+	}
+	return append(out, features...)
+}
+
+// check writes one line per file whose build result differs across the platforms of one set, cgo off first, and returns an error when it found any.
+func check(sets [][]platform, files []string, out io.Writer) error {
 	var findings int
 	for _, file := range files {
-		on, off, err := split(platforms, file)
+		line, err := differs(sets, file)
 		if err != nil {
 			return err
 		}
-		if len(on) == 0 || len(off) == 0 {
+		if line == "" {
 			continue
 		}
 		findings++
-		if _, err := fmt.Fprintf(out, "%s: builds on %s but not on %s; lint runs on Linux only (.github/workflows/ci.yml), so keep Go files OS- and architecture-neutral\n",
-			file, strings.Join(on, ", "), strings.Join(off, ", ")); err != nil {
+		if _, err := fmt.Fprintf(out, "%s: %s; lint runs on Linux only (.github/workflows/ci.yml), so keep Go files OS- and architecture-neutral\n", file, line); err != nil {
 			return fmt.Errorf("write report: %w", err)
 		}
 	}
 	if findings > 0 {
-		return fmt.Errorf("%d file(s) build differently across %s", findings, names(platforms))
+		return fmt.Errorf("%d file(s) build differently across %s", findings, names(sets[0]))
 	}
-	if _, err := fmt.Fprintf(out, "osneutral: %d Go file(s) build the same on %s\n", len(files), names(platforms)); err != nil {
+	if _, err := fmt.Fprintf(out, "osneutral: %d Go file(s) build the same on %s, cgo off and on\n", len(files), names(sets[0])); err != nil {
 		return fmt.Errorf("write report: %w", err)
 	}
 	return nil
+}
+
+// differs describes the first set in sets whose platforms disagree on file, or returns "" when every set agrees.
+func differs(sets [][]platform, file string) (string, error) {
+	for _, set := range sets {
+		on, off, err := split(set, file)
+		if err != nil {
+			return "", err
+		}
+		if len(on) > 0 && len(off) > 0 {
+			cgo := "off"
+			if set[0].ctx.CgoEnabled {
+				cgo = "on"
+			}
+			return fmt.Sprintf("builds on %s but not on %s (cgo %s)", strings.Join(on, ", "), strings.Join(off, ", "), cgo), nil
+		}
+	}
+	return "", nil
 }
 
 // split returns the platforms whose build includes file and those whose build leaves it out.

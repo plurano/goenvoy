@@ -145,3 +145,29 @@ func TestRunWriteErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestToolTags checks that the host architecture's feature tags are swapped for the target's and other tool tags stay.
+func TestToolTags(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		host     []string
+		hostArch string
+		features []string
+		want     string
+	}{
+		{name: "amd64_host", host: []string{"goexperiment.x", "amd64.v1", "amd64.v2"}, hostArch: "amd64", features: []string{"arm64.v8.0"}, want: "goexperiment.x arm64.v8.0"},
+		{name: "arm64_host", host: []string{"arm64.v8.0", "arm64.v8.1"}, hostArch: "arm64", features: []string{"amd64.v1"}, want: "amd64.v1"},
+		{name: "same_arch", host: []string{"amd64.v3", "amd64.v1"}, hostArch: "amd64", features: []string{"amd64.v1"}, want: "amd64.v1"},
+		{name: "no_tags", hostArch: "riscv64", features: []string{"amd64.v1"}, want: "amd64.v1"},
+		{name: "prefix_only", host: []string{"amd64x.v1", "amd64"}, hostArch: "amd64", want: "amd64x.v1 amd64"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := strings.Join(toolTags(tc.host, tc.hostArch, tc.features), " "); got != tc.want {
+				t.Errorf("toolTags = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
