@@ -58,14 +58,19 @@ func (c checker) fetch(ctx context.Context, p pin) ([]byte, error) {
 	// #nosec G107 G704 -- the address is the fixed base plus manifest fields matched against patterns
 	reply, err := c.client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("get %s: %w", source, err)
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// Why: url.Error repeats the request URL, which may hold a password or key.
+			err = urlErr.Err
+		}
+		return nil, fmt.Errorf("get %s: %w", p.Path, err)
 	}
 	data, err := body(reply)
 	if err != nil {
-		return nil, fmt.Errorf("get %s: %w", source, err)
+		return nil, fmt.Errorf("get %s: %w", p.Path, err)
 	}
 	if len(data) > maxSpecBytes {
-		return nil, fmt.Errorf("%s is larger than %d bytes", source, maxSpecBytes)
+		return nil, fmt.Errorf("%s is larger than %d bytes", p.Path, maxSpecBytes)
 	}
 	if got := digest(data); got != p.SHA256 {
 		return nil, fmt.Errorf("%s at commit %s has sha256 %s, the manifest pins %s", p.Path, p.Commit, got, p.SHA256)

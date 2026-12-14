@@ -1,0 +1,20 @@
+rules:
+  - id: request-url-in-later-error
+    message: This error text repeats the URL handed to the request constructor, which may hold a password or key; name the operation instead.
+    severity: ERROR
+    languages: [go]
+    paths:
+      exclude:
+        - "*_test.go"
+    patterns:
+      # Why: request-url-error-in-message reads only the constructor's own error branch; this rule covers the rest of the function. "=" also matches ":=" in a Semgrep Go pattern.
+      - pattern-either:
+          - pattern-inside: |
+              $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $URL, $BODY)
+              ...
+          - pattern-inside: |
+              $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $URL, $BODY)
+              ...
+      - pattern-either:
+          - pattern: fmt.Errorf(..., <... $URL ...>, ...)
+          - pattern: errors.New(<... $URL ...>)
