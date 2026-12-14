@@ -3,7 +3,7 @@
 // them. Kept out of the library modules so consumers never see these dependencies.
 module github.com/golusoris/goenvoy/tools/go
 
-go 1.26.11
+go 1.26.12
 
 tool (
 	github.com/daixiang0/gci
