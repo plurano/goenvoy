@@ -58,6 +58,16 @@ rules:
               - pattern: $REQ, $ERR = http.NewRequestWithContext(...)
               - pattern: $REQ, $ERR = newRequestWithContext(...)
           - focus-metavariable: [$ERR]
+      # Why: a length, a count or a yes-or-no answer does not repeat the URL.
+      - pattern: len(...)
+      - patterns:
+          - pattern: strings.$FUNC(...)
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: ^(Contains|ContainsAny|ContainsRune|HasPrefix|HasSuffix|EqualFold|Count|Compare|Index|IndexByte|LastIndex)$
+      - pattern-either:
+          - pattern: $A == $B
+          - pattern: $A != $B
     pattern-sinks:
       - pattern: fmt.Errorf(...)
       - pattern: errors.New(...)

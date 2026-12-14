@@ -319,41 +319,51 @@ func causeTree(err error) []causeNode {
 	return tree
 }
 
-// typedNil reports whether err holds a nil pointer, interface, map, slice, channel or function, itself or embedded in its struct at any depth, or embeds more values than it reads.
-// Why: a struct promotes the methods of an embedded nil, and they panic like those of a typed nil.
+// heldValue is a value typedNil reads, and whether it sits in an embedded field or below one.
+type heldValue struct {
+	value    reflect.Value
+	embedded bool
+}
+
+// typedNil reports whether err holds a nil pointer, interface, map, slice, channel or function, itself or embedded in its struct at any depth, whether an error embedded there has a typed nil cause, or whether it embeds more values than it reads.
+// Why: a struct promotes the methods of an embedded error, and they panic when that error or a cause they ask is a typed nil.
 func typedNil(err error) bool {
-	stack := []reflect.Value{reflect.ValueOf(err)}
+	stack := []heldValue{{value: reflect.ValueOf(err)}}
 	for visits := 0; len(stack) > 0 && visits < maxCauses; visits++ {
-		v := stack[len(stack)-1]
+		top := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		k := v.Kind()
-		if nilable(k) && v.IsNil() {
+		if nilable(top.value.Kind()) && top.value.IsNil() {
 			return true
 		}
-		if k == reflect.Pointer || k == reflect.Interface {
-			stack = append(stack, v.Elem())
-		}
-		if k == reflect.Struct {
-			stack = append(stack, embedded(v)...)
-		}
+		stack = append(stack, heldBelow(top)...)
 	}
 	return len(stack) > 0
+}
+
+// heldBelow returns the target of a pointer or interface h, or the embedded fields of a struct h and, when h is itself embedded, the causes it holds in error fields.
+func heldBelow(h heldValue) []heldValue {
+	k := h.value.Kind()
+	if k == reflect.Pointer || k == reflect.Interface {
+		return []heldValue{{value: h.value.Elem(), embedded: h.embedded}}
+	}
+	if k != reflect.Struct {
+		return nil
+	}
+	var below []heldValue
+	for i := range h.value.NumField() {
+		field := h.value.Type().Field(i)
+		// Why: an error without a cause is complete, so a nil error field is no typed nil.
+		cause := h.embedded && field.Type == reflect.TypeFor[error]() && !h.value.Field(i).IsNil()
+		if field.Anonymous || cause {
+			below = append(below, heldValue{value: h.value.Field(i), embedded: true})
+		}
+	}
+	return below
 }
 
 // nilable reports whether a value of kind k can be nil.
 func nilable(k reflect.Kind) bool {
 	return k == reflect.Pointer || k == reflect.Interface || k == reflect.Map || k == reflect.Slice || k == reflect.Chan || k == reflect.Func || k == reflect.UnsafePointer
-}
-
-// embedded returns the embedded fields of the struct v.
-func embedded(v reflect.Value) []reflect.Value {
-	var fields []reflect.Value
-	for i := range v.NumField() {
-		if v.Type().Field(i).Anonymous {
-			fields = append(fields, v.Field(i))
-		}
-	}
-	return fields
 }
 
 // markUnclean marks tree[i] and every cause above it as not clean; it stops at a cause already marked, whose causes above are marked too.

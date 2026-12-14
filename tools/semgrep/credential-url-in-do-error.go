@@ -240,6 +240,7 @@ func (c *keyClient) aliasWrapped(ctx context.Context) (*http.Response, error) {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		// ruleid: credential-url-in-do-error
 		wrapped := fmt.Errorf("request: %w", err)
 		// ruleid: credential-url-in-do-error
 		return nil, wrapped
@@ -295,6 +296,7 @@ func (c *keyClient) retried(ctx context.Context) error {
 		}
 		return resp.Body.Close()
 	}
+	// ruleid: credential-url-in-do-error
 	return last
 }
 
@@ -308,12 +310,12 @@ func (c *keyClient) retriedBare(ctx context.Context) error {
 		}
 		resp, err := c.http.Do(req)
 		if err != nil {
-			// ruleid: credential-url-in-do-error
 			last = err
 			continue
 		}
 		return resp.Body.Close()
 	}
+	// ruleid: credential-url-in-do-error
 	return last
 }
 
@@ -327,12 +329,12 @@ func (c *keyClient) retriedJoined(ctx context.Context) error {
 		}
 		resp, err := c.http.Do(req)
 		if err != nil {
-			// ruleid: credential-url-in-do-error
 			last = errors.Join(errors.New("attempt"), err)
 			continue
 		}
 		return resp.Body.Close()
 	}
+	// ruleid: credential-url-in-do-error
 	return last
 }
 
@@ -346,12 +348,12 @@ func (c *keyClient) retriedText(ctx context.Context) error {
 		}
 		resp, err := c.http.Do(req)
 		if err != nil {
-			// ruleid: credential-url-in-do-error
 			last = errors.New(err.Error())
 			continue
 		}
 		return resp.Body.Close()
 	}
+	// ruleid: credential-url-in-do-error
 	return last
 }
 
@@ -365,12 +367,12 @@ func (c *keyClient) retriedList(ctx context.Context) error {
 		}
 		resp, err := c.http.Do(req)
 		if err != nil {
-			// ruleid: credential-url-in-do-error
 			errs = append(errs, err)
 			continue
 		}
 		return resp.Body.Close()
 	}
+	// ruleid: credential-url-in-do-error
 	return errors.Join(errs...)
 }
 
@@ -390,5 +392,56 @@ func (c *keyClient) retriedRedacted(ctx context.Context) error {
 		}
 		return resp.Body.Close()
 	}
+	// ok: credential-url-in-do-error
 	return last
+}
+
+// retriedLater exercises a Do error that a retry loop stores and the return sanitizes.
+func (c *keyClient) retriedLater(ctx context.Context) error {
+	var last error
+	for range 3 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		if err != nil {
+			return errors.New("build: invalid request URL")
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			last = err
+			continue
+		}
+		return resp.Body.Close()
+	}
+	// ok: credential-url-in-do-error
+	return fmt.Errorf("request: %w", transportCause(last))
+}
+
+// logged exercises a wrapped Do error handed to a logger.
+func (c *keyClient) logged(ctx context.Context, logf func(args ...any)) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ruleid: credential-url-in-do-error
+		logf(fmt.Errorf("request: %w", err))
+		return
+	}
+	if err := resp.Body.Close(); err != nil {
+		logf("close response body")
+	}
+}
+
+// statusToken exercises a credential and a response that are returned without the Do error.
+func (c *keyClient) statusToken(ctx context.Context) (string, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return "", "", errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", "", transportCause(err)
+	}
+	// ok: credential-url-in-do-error
+	return c.accessToken, resp.Status, nil
 }

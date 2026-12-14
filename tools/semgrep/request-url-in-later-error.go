@@ -248,3 +248,21 @@ func otherField(l link) error {
 	// ok: request-url-in-later-error
 	return fmt.Errorf("link %s is dead", l.URL)
 }
+
+// measured exercises numbers and yes-or-no answers read from the URL, which do not repeat it.
+func measured(ctx context.Context, raw string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	size := len(raw)
+	secure := strings.HasPrefix(raw, "https://")
+	empty := raw == ""
+	set := raw != ""
+	if req.ContentLength > 0 {
+		// ruleid: request-url-in-later-error
+		return fmt.Errorf("get %s", strings.ToLower(raw))
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("url size %d, secure %t, empty %t, set %t", size, secure, empty, set)
+}

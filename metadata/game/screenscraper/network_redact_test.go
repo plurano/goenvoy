@@ -226,6 +226,18 @@ func (*loopError) Error() string { return "embedded loop" }
 // Timeout reports true.
 func (*loopError) Timeout() bool { return true }
 
+// netCause is a net.Error under a name that does not clash with its Error method.
+type netCause interface{ net.Error }
+
+// embedNetError embeds a net.Error, answers Error and Timeout itself and promotes Temporary.
+type embedNetError struct{ netCause }
+
+// Error returns a fixed text.
+func (embedNetError) Error() string { return "embedded net error" }
+
+// Timeout reports false.
+func (embedNetError) Timeout() bool { return false }
+
 // embedCases returns structs whose promoted methods panic on an embedded nil, which must not be called, one over a live dial error, whose cause must stay, and one that embeds itself, which must not be asked because it is never read to the end.
 func embedCases() []networkCase {
 	return []networkCase{
@@ -245,6 +257,17 @@ func embedCases() []networkCase {
 			var opErr *net.OpError
 			return embedTimeout{opErr}
 		}, check: wantNetAnswer(false)},
+		{name: "struct over dial error with typed nil syscall cause", cause: func(*http.Request) error {
+			var sysErr *os.SyscallError
+			return embedNetError{&net.OpError{Op: "dial", Net: "tcp", Err: sysErr}}
+		}, check: wantNetTemporary(false)},
+		{name: "struct over dial error with typed nil syscall cause in dial error", cause: func(*http.Request) error {
+			var sysErr *os.SyscallError
+			return &net.OpError{Op: "dial", Net: "tcp", Err: embedNetError{&net.OpError{Op: "dial", Net: "tcp", Err: sysErr}}}
+		}, check: allOf(wantNetTemporary(false), wantDialTemporary(false))},
+		{name: "struct over temporary dns error without a cause", cause: func(*http.Request) error {
+			return embedNetError{&net.DNSError{Err: "server misbehaving", IsTemporary: true}}
+		}, check: wantNetTemporary(true)},
 		{name: "struct over itself", cause: func(*http.Request) error {
 			loop := &loopError{}
 			loop.loopError = loop
