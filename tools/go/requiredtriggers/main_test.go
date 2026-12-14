@@ -52,7 +52,8 @@ func triggerCases() []checkCase {
 			name: "covered", files: withCI("\n  pull_request:\n    branches: [main, 'lts-*']\n"),
 			want: "1 required check(s) run on pull requests into every protected branch (lts-*, main)",
 		},
-		{name: "no_branch_filter", files: withCI("\n  pull_request:\n    types: [opened, ready_for_review]\n"), want: "1 required check(s)"},
+		{name: "no_branch_filter", files: withCI("\n  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n"), want: "1 required check(s)"},
+		{name: "null_types", files: withCI("\n  pull_request:\n    types:\n"), want: "1 required check(s)"},
 		{name: "null_pull_request", files: withCI("\n  push:\n  pull_request:\n"), want: "1 required check(s)"},
 		{name: "scalar_on", files: withCI(" pull_request"), want: "1 required check(s)"},
 		{
@@ -104,6 +105,24 @@ func findingCases() []checkCase {
 				ciPath:      workflow("\n  pull_request:\n    branches: [main]\n"),
 			},
 			wantErr: "1 finding(s)", want: "lacks lts-*",
+		},
+	}
+}
+
+// typesCases are explicit pull_request activity lists that miss a default type, and a filter key the check does not know.
+func typesCases() []checkCase {
+	lacks := func(kind string) string {
+		return "CI success: .github/workflows/ci.yml: pull_request.types lacks " + kind + "; "
+	}
+	on := func(types string) map[string]string { return withCI("\n  pull_request:\n    types: " + types + "\n") }
+	return []checkCase{
+		{name: "types_without_opened", files: on("[synchronize, reopened]"), wantErr: "1 finding(s)", want: lacks("opened")},
+		{name: "types_without_synchronize", files: on("[opened, reopened, ready_for_review]"), wantErr: "1 finding(s)", want: lacks("synchronize")},
+		{name: "types_without_reopened", files: on("[opened, synchronize]"), wantErr: "1 finding(s)", want: lacks("reopened")},
+		{name: "types_empty", files: on("[]"), wantErr: "3 finding(s)", want: lacks("opened")},
+		{
+			name: "unknown_filter_key", files: withCI("\n  pull_request:\n    tags: [v1]\n"),
+			wantErr: ".github/workflows/ci.yml: on.pull_request: unknown filter key tags",
 		},
 	}
 }
@@ -204,7 +223,7 @@ func errorCases() []checkCase {
 func TestCheck(t *testing.T) {
 	t.Parallel()
 	var cases []checkCase
-	for _, group := range [][]checkCase{triggerCases(), findingCases(), producerCases(), scopeCases(), errorCases()} {
+	for _, group := range [][]checkCase{triggerCases(), findingCases(), typesCases(), producerCases(), scopeCases(), errorCases()} {
 		cases = append(cases, group...)
 	}
 	names := map[string]bool{}
