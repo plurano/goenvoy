@@ -47,10 +47,9 @@ type rulesetFile struct {
 	} `json:"rules"`
 }
 
-// protection is what the active branch rulesets demand: branch patterns and required contexts, each mapped to the ruleset file naming it.
+// protection maps each required context to its branch scope: the branch patterns of the rulesets that require it, each mapped to the ruleset file protecting it.
 type protection struct {
-	branches map[string]string
-	contexts map[string]string
+	contexts map[string]map[string]string
 }
 
 // workflowFile holds the trigger and the job names of one workflow.
@@ -135,7 +134,7 @@ func check(fsys fs.FS, dir string, out io.Writer) error {
 		return fmt.Errorf("%d finding(s): required checks that do not run on pull requests into every protected branch", len(findings))
 	}
 	_, err = fmt.Fprintf(out, "requiredtriggers: %d required check(s) run on pull requests into every protected branch (%s)\n",
-		len(prot.contexts), strings.Join(sortedKeys(prot.branches), ", "))
+		len(prot.contexts), strings.Join(allBranches(prot), ", "))
 	if err != nil {
 		return fmt.Errorf("write summary: %w", err)
 	}
@@ -160,7 +159,7 @@ func readBounded(fsys fs.FS, name string) ([]byte, error) {
 
 // loadProtection reads every active branch ruleset and collects its branch patterns and required contexts.
 func loadProtection(fsys fs.FS) (protection, error) {
-	prot := protection{branches: map[string]string{}, contexts: map[string]string{}}
+	prot := protection{contexts: map[string]map[string]string{}}
 	names, err := fs.Glob(fsys, rulesetGlob)
 	if err != nil {
 		return prot, fmt.Errorf("glob %s: %w", rulesetGlob, err)
@@ -193,17 +192,46 @@ func addRuleset(fsys fs.FS, name string, prot protection) error {
 	if len(contexts) == 0 {
 		return nil
 	}
-	for _, ref := range rs.Conditions.RefName.Include {
-		branch, ok := strings.CutPrefix(ref, refHeadsPrefix)
-		if !ok || branch == "" {
-			return fmt.Errorf("%s: unsupported ref pattern %s", name, ref)
-		}
-		prot.branches[branch] = name
+	branches, err := refBranches(name, rs.Conditions.RefName.Include)
+	if err != nil {
+		return err
 	}
+	// Why: a context covers only the branches of the rulesets that require it; two rulesets requiring it merge their scopes.
 	for _, c := range contexts {
-		prot.contexts[c] = name
+		scope := prot.contexts[c]
+		if scope == nil {
+			scope = map[string]string{}
+			prot.contexts[c] = scope
+		}
+		for _, branch := range branches {
+			scope[branch] = name
+		}
 	}
 	return nil
+}
+
+// refBranches turns the refs/heads/ include patterns of ruleset file name into branch patterns.
+func refBranches(name string, include []string) ([]string, error) {
+	branches := make([]string, 0, len(include))
+	for _, ref := range include {
+		branch, ok := strings.CutPrefix(ref, refHeadsPrefix)
+		if !ok || branch == "" {
+			return nil, fmt.Errorf("%s: unsupported ref pattern %s", name, ref)
+		}
+		branches = append(branches, branch)
+	}
+	return branches, nil
+}
+
+// allBranches lists every branch pattern any required context's scope holds.
+func allBranches(prot protection) []string {
+	all := map[string]string{}
+	for _, scope := range prot.contexts {
+		for branch, file := range scope {
+			all[branch] = file
+		}
+	}
+	return sortedKeys(all)
 }
 
 // requiredContexts lists the contexts GitHub Actions must report for rs; a context bound to another app is that app's to report.
@@ -339,7 +367,7 @@ func evaluate(prot protection, producers []producer) []string {
 				continue
 			}
 			matched = true
-			for _, reason := range p.reasons(prot.branches) {
+			for _, reason := range p.reasons(prot.contexts[context]) {
 				findings = append(findings, fmt.Sprintf("%s: %s: %s", context, p.path, reason))
 			}
 		}
@@ -355,20 +383,33 @@ func (p producer) reasons(branches map[string]string) []string {
 	if !p.pr.present {
 		return []string{"no pull_request trigger"}
 	}
-	var out []string
 	f := p.pr.filter
-	if len(f.Branches) > 0 {
-		for _, branch := range sortedKeys(branches) {
-			if !contains(f.Branches, branch) {
-				out = append(out, fmt.Sprintf("pull_request.branches lacks %s, which %s protects", branch, path.Clean(branches[branch])))
-			}
-		}
-	}
+	out := branchReasons(f.Branches, branches)
 	if len(f.BranchesIgnore) > 0 {
 		out = append(out, "pull_request.branches-ignore set; list the protected branches in branches instead")
 	}
 	if len(f.Paths) > 0 || len(f.PathsIgnore) > 0 {
 		out = append(out, "pull_request.paths filter set; a required check must report on every pull request")
+	}
+	return out
+}
+
+// branchReasons lists why a pull_request.branches filter misses a protected branch; an empty filter matches every branch.
+func branchReasons(filter []string, branches map[string]string) []string {
+	if len(filter) == 0 {
+		return nil
+	}
+	var out []string
+	// Why: a '!' pattern after a positive one drops matching branches; this check reads no globs, so it refuses negatives.
+	for _, pattern := range filter {
+		if strings.HasPrefix(pattern, "!") {
+			out = append(out, fmt.Sprintf("pull_request.branches holds negative pattern %s; it can exclude a protected branch", pattern))
+		}
+	}
+	for _, branch := range sortedKeys(branches) {
+		if !contains(filter, branch) {
+			out = append(out, fmt.Sprintf("pull_request.branches lacks %s, which %s protects", branch, path.Clean(branches[branch])))
+		}
 	}
 	return out
 }
@@ -384,7 +425,7 @@ func contains(list []string, s string) bool {
 }
 
 // sortedKeys returns the keys of m in order.
-func sortedKeys(m map[string]string) []string {
+func sortedKeys[V any](m map[string]V) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
