@@ -6,7 +6,8 @@ on:
     branches: [main]
   # scorecard-action accepts the default branch and pull request events only.
   pull_request:
-    branches: [main]
+    # Why: praetor-main-protection ruleset targets main and lts-* branches.
+    branches: [main, 'lts-*']
     types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: '15 6 * * 1'
@@ -40,6 +41,6 @@ jobs:
           name: scorecard-sarif
           path: results.sarif
           retention-days: 5
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: results.sarif

@@ -124,6 +124,11 @@ examples-check: ## Godoc examples have a playable form on pkg.go.dev: planted ca
 	cd tools/go && go vet ./examplecheck/ && go test -count=1 ./examplecheck/
 	cd tools/go && go run ./examplecheck -root ../..
 
+.PHONY: os-neutral-check
+os-neutral-check: ## Go files build the same on Linux, macOS and Windows, so Linux-only lint covers them: planted cases, then every tracked Go file
+	cd tools/go && go vet ./osneutral/ && go test -count=1 ./osneutral/
+	cd tools/go && go run ./osneutral -root ../..
+
 lint-exceptions: ## Check lint exceptions and list repository exceptions expiring within 14 days
 # Why: Run the listing even when the check fails so the job summary still shows what is due, then exit with the check's status.
 	cd tools/go && { \
@@ -146,6 +151,11 @@ badges-check: ## README workflow badges point at existing workflows: planted cas
 .PHONY: workflow-ready-check
 workflow-ready-check: ## Workflows with pull_request trigger have ready_for_review: planted cases, then the repository
 	bash tools/workflow-ready_test.sh
+
+.PHONY: required-triggers-check
+required-triggers-check: ## Required status checks run on pull requests into every ruleset branch: planted cases, then the repository
+	cd tools/go && go vet ./requiredtriggers/ && go test -count=1 ./requiredtriggers/
+	cd tools/go && go run ./requiredtriggers -root ../..
 
 .PHONY: semgrep-local
 semgrep-local: ## Repository Semgrep rules: planted fixtures, then the tree (registry packs run in CI)
@@ -226,6 +236,7 @@ verify-all:
 	@$(MAKE) --no-print-directory hooks-test
 	@$(MAKE) --no-print-directory badges-check
 	@$(MAKE) --no-print-directory workflow-ready-check
+	@$(MAKE) --no-print-directory required-triggers-check
 	@$(MAKE) --no-print-directory semgrep-local
 	@$(MAKE) --no-print-directory release-config-check
 	@$(MAKE) --no-print-directory pr-body-check
@@ -233,6 +244,7 @@ verify-all:
 	@$(MAKE) --no-print-directory release-scripts-check
 	@$(MAKE) --no-print-directory tools-tidy-check
 	@$(MAKE) --no-print-directory examples-check
+	@$(MAKE) --no-print-directory os-neutral-check
 	@$(MAKE) --no-print-directory module-scripts-check
 	@$(MAKE) --no-print-directory git-env-check
 	@$(MAKE) --no-print-directory wrapcheck-new
