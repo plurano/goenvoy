@@ -158,6 +158,9 @@ jobs:
         run: make upstream-specs
       - name: Check that tools/go is tidy
         run: make tools-tidy-check
+      # Why: a required check that never runs on an lts-* pull request blocks it (PR 234 review lesson).
+      - name: Required checks run on pull requests into every protected branch
+        run: make required-triggers-check
       # Why: examplecheck reads Go source through go/parser and go/doc only, so
       # its result is the same on every OS and it runs on Linux with the other
       # tools checks. It runs unfiltered because a _test.go file in any module

@@ -7,7 +7,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # Why: praetor-main-protection ruleset targets main and lts-* branches.
+    branches: [main, 'lts-*']
     types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: '30 7 * * 1'
