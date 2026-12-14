@@ -64,13 +64,17 @@ type job struct {
 	Uses string `yaml:"uses"`
 }
 
-// prFilter is the filter block of a pull_request trigger.
+// prFilter is the filter block of a pull_request trigger; Types is nil when the trigger keeps GitHub's default activity types.
 type prFilter struct {
+	Types          []string `yaml:"types"`
 	Branches       []string `yaml:"branches"`
 	BranchesIgnore []string `yaml:"branches-ignore"`
 	Paths          []string `yaml:"paths"`
 	PathsIgnore    []string `yaml:"paths-ignore"`
 }
+
+// defaultTypes lists the activity types GitHub runs a pull_request workflow on when types is unset.
+func defaultTypes() []string { return []string{"opened", "synchronize", "reopened"} }
 
 // trigger is the pull_request trigger of a workflow: present, and its filter when it has one.
 type trigger struct {
@@ -341,12 +345,28 @@ func mappingTrigger(node *yaml.Node) (trigger, error) {
 		if value.Kind != yaml.MappingNode {
 			return pr, nil
 		}
+		if err := knownFilterKeys(value); err != nil {
+			return trigger{}, err
+		}
 		if err := value.Decode(&pr.filter); err != nil {
 			return trigger{}, fmt.Errorf("decode on.pull_request: %w", err)
 		}
 		return pr, nil
 	}
 	return trigger{}, nil
+}
+
+// knownFilterKeys refuses a pull_request filter key prFilter does not hold.
+func knownFilterKeys(filter *yaml.Node) error {
+	// Why: the decoder drops an unknown key, so a filter this check never reads would pass as full coverage.
+	for i := 0; i+1 < len(filter.Content); i += 2 {
+		switch key := filter.Content[i].Value; key {
+		case "types", "branches", "branches-ignore", "paths", "paths-ignore":
+		default:
+			return fmt.Errorf("on.pull_request: unknown filter key %s", key)
+		}
+	}
+	return nil
 }
 
 // produces reports whether p reports the status check named context.
@@ -384,12 +404,27 @@ func (p producer) reasons(branches map[string]string) []string {
 		return []string{"no pull_request trigger"}
 	}
 	f := p.pr.filter
-	out := branchReasons(f.Branches, branches)
+	out := typeReasons(f.Types)
+	out = append(out, branchReasons(f.Branches, branches)...)
 	if len(f.BranchesIgnore) > 0 {
 		out = append(out, "pull_request.branches-ignore set; list the protected branches in branches instead")
 	}
 	if len(f.Paths) > 0 || len(f.PathsIgnore) > 0 {
 		out = append(out, "pull_request.paths filter set; a required check must report on every pull request")
+	}
+	return out
+}
+
+// typeReasons lists the default activity types an explicit pull_request.types list misses; nil keeps the defaults.
+func typeReasons(types []string) []string {
+	if types == nil {
+		return nil
+	}
+	var out []string
+	for _, kind := range defaultTypes() {
+		if !contains(types, kind) {
+			out = append(out, fmt.Sprintf("pull_request.types lacks %s; the check does not run on that event", kind))
+		}
 	}
 	return out
 }
