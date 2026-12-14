@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -43,15 +44,25 @@ func assertNoKeyInChain(t *testing.T, err error, key string) {
 	}
 }
 
+// wantRedirectRead fails the test unless the client read the redirect response and err is no deadline, cancel or timeout.
+func wantRedirectRead(t *testing.T, answered bool, err error) {
+	t.Helper()
+	if !answered {
+		t.Fatalf("client never read the redirect response: %v", err)
+	}
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		t.Fatalf("request ended by a deadline, cancel or timeout: %v", err)
+	}
+}
+
 // TestRedirectErrorKeepsKeyOut checks that a malformed redirect Location repeating the request query never puts the key into the error chain.
 func TestRedirectErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const key = "redirect-probe-key-5c1e"
-	var redirected atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Why: an invalid percent escape makes the client fail to parse Location, and net/http quotes Location in that error.
 		w.Header().Set("Location", "/%zz?"+r.URL.RawQuery)
-		redirected.Add(1)
 		w.WriteHeader(http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
@@ -65,21 +76,19 @@ func TestRedirectErrorKeepsKeyOut(t *testing.T) {
 			return err
 		}},
 	}
-	t.Cleanup(func() {
-		// Why: an error before the redirect, such as a deadline, would pass the checks below without testing it.
-		if got := int(redirected.Load()); got < len(tests) {
-			t.Errorf("server sent %d redirects, want %d", got, len(tests))
-		}
-	})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
+			// Why: GotFirstResponseByte shows the client read the redirect, which a deadline or cancel before it would not.
+			var answered atomic.Bool
+			ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: func() { answered.Store(true) }})
 			err := tt.call(ctx)
 			if err == nil {
 				t.Fatal("expected a redirect error")
 			}
+			wantRedirectRead(t, answered.Load(), err)
 			assertNoKeyInChain(t, err, key)
 			if !strings.HasPrefix(err.Error(), "deezer: ") {
 				t.Errorf("error lacks the module prefix: %v", err)

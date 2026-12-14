@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -287,6 +288,7 @@ func allCases(key string) []networkCase {
 	cases = append(cases, methodCases()...)
 	cases = append(cases, siblingCases()...)
 	cases = append(cases, embedCases()...)
+	cases = append(cases, temporaryCases(key)...)
 	return append(cases, addressCases(key)...)
 }
 
@@ -772,12 +774,11 @@ func wantNoDNSServer(t *testing.T, err error) {
 	}
 }
 
-// wantNoErrno returns a check that err no longer holds errno value v, neither through errors.As nor in its text.
+// wantNoErrno returns a check that err no longer holds errno value v, neither through errors.Is, which reads every errno in the chain, nor in its text.
 func wantNoErrno(v syscall.Errno) func(t *testing.T, err error) {
 	return func(t *testing.T, err error) {
 		t.Helper()
-		var errno syscall.Errno
-		if errors.As(err, &errno) && errno == v {
+		if errors.Is(err, v) {
 			t.Errorf("error keeps errno %d: %v", uint64(v), err)
 		}
 		if bytes.Contains([]byte(err.Error()), []byte(strconv.FormatUint(uint64(v), 10))) {
@@ -785,3 +786,109 @@ func wantNoErrno(v syscall.Errno) func(t *testing.T, err error) {
 		}
 	}
 }
+
+// temporaryError is a temporary cause that is no timeout and whose text is withheld.
+type temporaryError struct{}
+
+// Error returns a fixed text.
+func (temporaryError) Error() string { return "try again" }
+
+// Timeout reports false.
+func (temporaryError) Timeout() bool { return false }
+
+// Temporary reports true.
+func (temporaryError) Temporary() bool { return true }
+
+// temporaryCases returns temporary DNS errors, bare and behind a plain wrapper, a withheld temporary error, alone and in a dial error, a wrapper over EOF that must unwrap one step at a time and a cancel beside a cause the rebuilt error adds it to.
+func temporaryCases(key string) []networkCase {
+	temporaryDNS := func() *net.DNSError {
+		return &net.DNSError{Err: "server misbehaving", Name: key + ".invalid", IsTemporary: true}
+	}
+	return []networkCase{
+		{name: "plain wrapper over temporary dns error", cause: func(*http.Request) error {
+			return fmt.Errorf("lookup: %w", temporaryDNS())
+		}, check: allOf(wantNetTemporary(false), wantNetAnswer(false), wantDNSTemporary)},
+		{name: "temporary dns error alone", cause: func(*http.Request) error {
+			return temporaryDNS()
+		}, check: allOf(wantNetTemporary(true), wantDNSTemporary)},
+		{name: "plain wrapper over temporary dns error in dial error", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: fmt.Errorf("lookup: %w", temporaryDNS())}
+		}, check: allOf(wantDialTemporary(false), wantDNSTemporary)},
+		{name: "temporary dns error in dial error", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: temporaryDNS()}
+		}, check: allOf(wantDialTemporary(true), wantDNSTemporary)},
+		{name: "withheld temporary error", cause: func(*http.Request) error {
+			return temporaryError{}
+		}, check: wantNetTemporary(true)},
+		{name: "withheld temporary error in dial error", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: temporaryError{}}
+		}, check: allOf(wantNetTemporary(true), wantDialTemporary(true))},
+		{name: "plain wrapper over eof", cause: func(*http.Request) error {
+			return fmt.Errorf("read: %w", io.EOF)
+		}, check: wantUnwrapReaches(io.EOF)},
+		{name: "cancel matcher beside refused errno", cause: func(*http.Request) error {
+			// Why: the matcher is not a kept cause, so the rebuilt error adds context.Canceled beside the errno.
+			return errors.Join(cancelMatcher{}, syscall.ECONNREFUSED)
+		}, check: wantRefusedAndCancel},
+	}
+}
+
+// temporaryAsker is the Temporary method of a net.Error, whose own interface marks it deprecated.
+type temporaryAsker interface{ Temporary() bool }
+
+// wantNetTemporary returns a check that the first net.Error in err answers Temporary as want and reports no timeout.
+func wantNetTemporary(want bool) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		var netErr net.Error
+		if !errors.As(err, &netErr) {
+			t.Fatalf("error holds no net.Error: %v", err)
+		}
+		var asker temporaryAsker = netErr
+		if got := asker.Temporary(); got != want {
+			t.Errorf("net.Error temporary = %v, want %v: %v", got, want, err)
+		}
+		if netErr.Timeout() {
+			t.Errorf("net.Error reports a timeout: %v", err)
+		}
+	}
+}
+
+// wantDialTemporary returns a check that the dial error in err answers Temporary as want.
+func wantDialTemporary(want bool) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		var opErr *net.OpError
+		if !errors.As(err, &opErr) {
+			t.Fatalf("error lost its dial cause: %v", err)
+		}
+		if got := opErr.Temporary(); got != want {
+			t.Errorf("dial temporary = %v, want %v: %v", got, want, err)
+		}
+	}
+}
+
+// wantDNSTemporary fails the test unless the DNS error in err keeps its own IsTemporary flag.
+func wantDNSTemporary(t *testing.T, err error) {
+	t.Helper()
+	var dnsErr *net.DNSError
+	if !errors.As(err, &dnsErr) || !dnsErr.IsTemporary {
+		t.Errorf("error lost the IsTemporary flag of its DNS cause: %v", err)
+	}
+}
+
+// wantUnwrapReaches returns a check that repeated errors.Unwrap calls from err reach target.
+func wantUnwrapReaches(target error) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		for e, steps := err, 0; e != nil && steps < maxUnwraps; e, steps = errors.Unwrap(e), steps+1 {
+			if e == target { //nolint:errorlint // Why: errors.Is also reads joins, which this check must not.
+				return
+			}
+		}
+		t.Errorf("errors.Unwrap from the error never reaches %v: %v", target, err)
+	}
+}
+
+// maxUnwraps bounds the errors.Unwrap steps wantUnwrapReaches takes.
+const maxUnwraps = 16

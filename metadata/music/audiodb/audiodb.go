@@ -219,7 +219,7 @@ func (e withheldError) Timeout() bool { return e.timeout }
 // Temporary reports the same as Timeout, as net/http timeout errors do.
 func (e withheldError) Temporary() bool { return e.timeout }
 
-// transportCause returns the cause of a failed request, rebuilt from parts that cannot repeat the request URL, with the timeout answer and the context and EOF matches of the original cause.
+// transportCause returns the cause of a failed request, rebuilt from parts that cannot repeat the request URL, with the timeout and temporary answers and the context and EOF matches of the original cause.
 // Why: url.Error repeats the request URL, whose query may hold an API key; a redirect or a custom transport can put it into other causes too, such as a malformed Location, the host of a failed lookup or any text field of a network error.
 func transportCause(err error) error {
 	tree := causeTree(err)
@@ -227,7 +227,8 @@ func transportCause(err error) error {
 		if _, ok := node.err.(*url.Error); ok { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
 			original := below(tree, i)
 			timeout := timeoutAnswer(tree, i)
-			return netAnswered(classified(rebuiltCause(original), timeout, original), timeout)
+			temporary := temporaryAnswer(node, timeout)
+			return netAnswered(classified(rebuiltCause(original), timeout, original), timeout, temporary)
 		}
 	}
 	return err
@@ -406,7 +407,7 @@ func classified(cause error, timeout bool, original []causeNode) error {
 	if timeout == timeoutOf(cause) && timeout == netTimeoutOf(cause) && len(missing) == 0 {
 		return cause
 	}
-	return &transportError{cause: cause, timeout: timeout, sentinels: missing}
+	return &transportError{cause: cause, timeout: timeout, temporary: timeout, sentinels: missing}
 }
 
 // levelCause returns cause, classified, for the Err field of a rebuilt dial or syscall error whose original answered timeout, wrapped once more when the rebuilt error, which reads only its immediate cause, would answer otherwise.
@@ -419,7 +420,7 @@ func levelCause(cause error, timeout bool, original []causeNode) error {
 	if immediate == timeout {
 		return kept
 	}
-	return &transportError{cause: kept, timeout: timeout}
+	return &transportError{cause: kept, timeout: timeout, temporary: timeout}
 }
 
 // missingSentinels returns the keptSentinels entries that original matches and cause, which may be nil, does not.
@@ -433,19 +434,33 @@ func missingSentinels(cause error, original []causeNode) []error {
 	return missing
 }
 
-// netAnswered returns cause, or a transportError around it when no net.Error in it answers the timeout question, as the url.Error it replaces does.
-func netAnswered(cause error, timeout bool) error {
+// netAnswered returns cause, or a transportError around it when the first net.Error in it does not answer the temporary question as the url.Error it replaces does.
+func netAnswered(cause error, timeout, temporary bool) error {
 	var netErr net.Error
-	if errors.As(cause, &netErr) {
+	if errors.As(cause, &netErr) && temporaryOf(netErr) == temporary {
 		return cause
 	}
-	return &transportError{cause: cause, timeout: timeout}
+	return &transportError{cause: cause, timeout: timeout, temporary: temporary}
 }
 
-// transportError is a rebuilt cause that keeps the timeout answer and the sentinel matches of the original cause.
+// temporaryAnswer returns what the Temporary method of node.err returns when node is clean, false when node is clean without the method, else timeout.
+func temporaryAnswer(node causeNode, timeout bool) bool {
+	if !node.clean {
+		// Why: a method of a cause that holds a typed nil can panic, so an unclean cause is never asked.
+		return timeout
+	}
+	asker, ok := node.err.(interface{ Temporary() bool })
+	return ok && asker.Temporary()
+}
+
+// temporaryOf returns the Temporary answer of asker, a net.Error whose own interface marks the method deprecated.
+func temporaryOf(asker interface{ Temporary() bool }) bool { return asker.Temporary() }
+
+// transportError is a rebuilt cause that keeps the timeout and temporary answers and the sentinel matches of the original cause.
 type transportError struct {
 	cause     error
 	timeout   bool
+	temporary bool
 	sentinels []error
 }
 
@@ -455,11 +470,17 @@ func (e *transportError) Error() string { return e.cause.Error() }
 // Timeout reports whether the original cause was a timeout.
 func (e *transportError) Timeout() bool { return e.timeout }
 
-// Temporary reports the same as Timeout, as net/http timeout errors do.
-func (e *transportError) Temporary() bool { return e.timeout }
+// Temporary reports whether the original cause was temporary.
+func (e *transportError) Temporary() bool { return e.temporary }
 
-// Unwrap returns the rebuilt cause and the sentinels the original cause matched that the rebuilt cause does not.
-func (e *transportError) Unwrap() []error { return append([]error{e.cause}, e.sentinels...) }
+// Unwrap returns the rebuilt cause alone, or a join of it and the sentinels the original cause matched that it does not.
+// Why: a lone cause behind an Unwrap() []error looks like a join, and errors.Unwrap stops before it.
+func (e *transportError) Unwrap() error {
+	if len(e.sentinels) == 0 {
+		return e.cause
+	}
+	return errors.Join(append([]error{e.cause}, e.sentinels...)...)
+}
 
 // keptBelow returns the rebuilt causes in built that are not nil, of the causes directly below tree[i], or of the top causes of tree when i is -1, in original order.
 func keptBelow(tree []causeNode, i int, built []error) []error {
@@ -526,13 +547,18 @@ func rebuiltOther(err error, kept []error) error {
 	return joined(kept)
 }
 
-// rebuiltDial returns opErr, the dial error at i in tree, with known words, port-only addresses and, as its cause, inner, classified against its own original causes.
+// rebuiltDial returns opErr, the dial error at i in tree, with known words, port-only addresses and, as its cause, inner, classified against its own original causes, answering Temporary as opErr does.
 func rebuiltDial(tree []causeNode, i int, opErr *net.OpError, inner error) error {
 	op := knownWord(opErr.Op, "dial", "read", "write", "close", "proxyconnect", "local error", "remote error")
 	network := knownWord(opErr.Net, "tcp", "tcp4", "tcp6", "udp", "udp4", "udp6", "ip", "ip4", "ip6", "unix")
 	sub := below(tree, i)
-	// Why: errors.As hands callers this dial error, so its cause keeps the original's timeout answer.
-	return &net.OpError{Op: op, Net: network, Source: portAddr(opErr.Source), Addr: portAddr(opErr.Addr), Err: levelCause(withheldOr(inner, sub), timeoutAnswer(tree, i), sub)}
+	timeout := timeoutAnswer(tree, i)
+	// Why: errors.As hands callers this dial error, so its cause keeps the original's timeout and temporary answers.
+	rebuilt := &net.OpError{Op: op, Net: network, Source: portAddr(opErr.Source), Addr: portAddr(opErr.Addr), Err: levelCause(withheldOr(inner, sub), timeout, sub)}
+	if want := temporaryAnswer(tree[i], timeout); rebuilt.Temporary() != want {
+		rebuilt.Err = &transportError{cause: rebuilt.Err, timeout: timeout, temporary: want}
+	}
+	return rebuilt
 }
 
 // rebuiltSyscall returns sysErr, the syscall error at i in tree, with a known name and, as its cause, inner, classified against its own original causes.
