@@ -123,6 +123,38 @@
       "groupName": "goenvoy modules"
     },
     {
+      "description": "Go patch releases carry the standard library security fixes govulncheck demands; one branch moves the go line of every module. The minor version is the oldest Go a consumer may use, so a person moves it.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepNames": [
+        "go"
+      ],
+      "matchDepTypes": [
+        "golang"
+      ],
+      "rangeStrategy": "bump",
+      "separateMinorPatch": true,
+      "groupName": "go directive"
+    },
+    {
+      "description": "See the go directive rule above: no proposal past the current Go minor version.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepNames": [
+        "go"
+      ],
+      "matchDepTypes": [
+        "golang"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Major bumps require review.",
       "matchUpdateTypes": [
         "major"
