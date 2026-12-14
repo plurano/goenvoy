@@ -79,3 +79,22 @@ func named(ctx context.Context, client *http.Client, base, path string) error {
 	}
 	return resp.Body.Close()
 }
+
+// urlField exercises error text built from the URL field of the request.
+func urlField(ctx context.Context, hc *http.Client, target string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		// ruleid: request-url-in-later-error
+		return fmt.Errorf("get %s: failed", req.URL)
+	}
+	if resp.StatusCode != http.StatusOK {
+		// ruleid: request-url-in-later-error
+		return errors.New("bad status from " + req.URL.String())
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("get %s: status %d", req.Method, resp.StatusCode)
+}

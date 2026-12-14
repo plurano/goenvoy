@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,9 +46,11 @@ func assertNoKeyInChain(t *testing.T, err error, key string) {
 func TestRedirectErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const key = "redirect-probe-key-5c1e"
+	var redirected atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Why: an invalid percent escape makes the client fail to parse Location, and net/http quotes Location in that error.
 		w.Header().Set("Location", "/%zz?"+r.URL.RawQuery)
+		redirected.Add(1)
 		w.WriteHeader(http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
@@ -62,6 +65,12 @@ func TestRedirectErrorKeepsKeyOut(t *testing.T) {
 			return err
 		}},
 	}
+	t.Cleanup(func() {
+		// Why: an error before the redirect, such as a deadline, would pass the checks below without testing it.
+		if got := int(redirected.Load()); got < len(tests) {
+			t.Errorf("server sent %d redirects, want %d", got, len(tests))
+		}
+	})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

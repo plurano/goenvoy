@@ -18,3 +18,5 @@ rules:
       - pattern-either:
           - pattern: fmt.Errorf(..., <... $URL ...>, ...)
           - pattern: errors.New(<... $URL ...>)
+          - pattern: fmt.Errorf(..., <... $REQ.URL ...>, ...)
+          - pattern: errors.New(<... $REQ.URL ...>)

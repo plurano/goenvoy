@@ -121,21 +121,38 @@ expect_refusal 'parse error in the exception' "$exception:4:" "${SUT[@]}"
 printf 'package standalone\n\n%s\n' "$wrapper_and_span" >"$exception"
 
 transport_source=$'// withheldError replaces a cause.\ntype withheldError struct{}\n\nfunc transportCause(err error) error { return err }\n\nfunc portOf(port int) int {\n\treturn port\n}'
-mkdir -p tone ttwo
+mkdir -p tone ttwo tools/semgrep
+# Why: a Semgrep rule fixture names the sanitizer without being a copy of it.
+printf 'package fixture\n\nfunc transportCause(err error) error { return err }\n' >tools/semgrep/rule.go
+timeout 60 git add tools
+network_tests=$'import (\n\t"testing"\n)\n\nfunc allCases() int { return 1 }\n\nfunc TestNetworkErrorKeepsKeyOut(t *testing.T) {\n\tCLIENT\n}\n\nfunc wantCause() int { return 2 }'
+printf 'package tone\n\n%s\n' "${network_tests/CLIENT/tone.New()}" >tone/network_redact_test.go
 printf 'package tone\n\n%s\n\nfunc after() {}\n' "$transport_source" >tone/client.go
 printf 'package tone\n\nvar _ = transportCause\n' >tone/client_test.go
 timeout 60 git add tone
 expect_refusal 'single transport sanitizer copy' 'found 1 transport sanitizer copies' "${SUT[@]}"
 printf 'package ttwo\n\n// Other header.\n%s\n' "$transport_source" >ttwo/client.go
 timeout 60 git add ttwo
-expect_output 'transport sanitizer copies match inside their region' $'redact-parity: 3 redaction copies match\nredact-parity: 2 transport sanitizer copies match' "${SUT[@]}"
+expect_refusal 'missing network tests of a transport sanitizer copy' 'ttwo/network_redact_test.go:1: missing file in git index' "${SUT[@]}"
+printf 'package ttwo\n\n%s\n' "${network_tests/CLIENT/ttwo.New()}" >ttwo/network_redact_test.go
+timeout 60 git add ttwo/network_redact_test.go
+expect_output 'transport sanitizer copies match inside their region' $'redact-parity: 3 redaction copies match\nredact-parity: 2 transport sanitizer copies and their network tests match' "${SUT[@]}"
+network_drift="${network_tests/return 1/return 0}"
+printf 'package ttwo\n\n%s\n' "${network_drift/CLIENT/ttwo.New()}" >ttwo/network_redact_test.go
+expect_refusal 'network test drift before the client test' 'ttwo/network_redact_test.go:7: network tests differ' "${SUT[@]}"
+network_drift="${network_tests/return 2/return 0}"
+printf 'package ttwo\n\n%s\n' "${network_drift/CLIENT/ttwo.New()}" >ttwo/network_redact_test.go
+expect_refusal 'network test drift after the client test' 'ttwo/network_redact_test.go:13: network tests differ' "${SUT[@]}"
+printf 'package ttwo\n\nfunc allCases() int { return 1 }\n' >ttwo/network_redact_test.go
+expect_refusal 'network tests without the client test' 'ttwo/network_redact_test.go:1: network tests without import block or TestNetworkErrorKeepsKeyOut' "${SUT[@]}"
+printf 'package ttwo\n\n%s\n' "${network_tests/CLIENT/ttwo.New()}" >ttwo/network_redact_test.go
 printf 'package ttwo\n\n%s\n' "${transport_source/return err/return nil}" >ttwo/client.go
 expect_refusal 'transport sanitizer drift' 'ttwo/client.go:6: transport sanitizer differs' "${SUT[@]}"
 printf 'package ttwo\n\n%s\n' "${transport_source/return port/return 0}" >ttwo/client.go
 expect_refusal 'transport sanitizer drift in its last function' 'ttwo/client.go:9: transport sanitizer differs' "${SUT[@]}"
 printf 'package ttwo\n\ntype withheldError struct{}\n' >ttwo/client.go
 expect_refusal 'transport sanitizer name outside a full copy' 'ttwo/client.go:1: transport sanitizer copy without withheldError comment' "${SUT[@]}"
-timeout 60 git rm -q -f tone/client.go tone/client_test.go ttwo/client.go
+timeout 60 git rm -q -f tone/client.go tone/client_test.go tone/network_redact_test.go ttwo/client.go ttwo/network_redact_test.go
 planted_rc=0
 
 printf 'package beta\n\n%s\n' "${shared_source//redactedError/otherError}" >second/redact.go

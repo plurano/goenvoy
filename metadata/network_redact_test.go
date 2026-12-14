@@ -201,6 +201,57 @@ func (e wrapError) Unwrap() error { return e.err }
 // Timeout returns the timeout result set for the wrapper.
 func (e wrapError) Timeout() bool { return e.timeout }
 
+// embedError embeds a dial error, which can be nil, and answers Error itself.
+type embedError struct{ *net.OpError }
+
+// Error returns a fixed text.
+func (embedError) Error() string { return "embedded dial error" }
+
+// timeouter answers the timeout question.
+type timeouter interface{ Timeout() bool }
+
+// embedTimeout embeds a timeouter, which can be nil, and answers Error itself.
+type embedTimeout struct{ timeouter }
+
+// Error returns a fixed text.
+func (embedTimeout) Error() string { return "embedded timeout answer" }
+
+// loopError can embed itself and reports a timeout.
+type loopError struct{ *loopError }
+
+// Error returns a fixed text.
+func (*loopError) Error() string { return "embedded loop" }
+
+// Timeout reports true.
+func (*loopError) Timeout() bool { return true }
+
+// embedCases returns structs whose promoted methods panic on an embedded nil, which must not be called, one over a live dial error, whose cause must stay, and one that embeds itself, which must not be asked because it is never read to the end.
+func embedCases() []networkCase {
+	return []networkCase{
+		{name: "struct over nil dial error", cause: func(*http.Request) error {
+			return embedError{}
+		}, check: wantNetAnswer(false)},
+		{name: "cancel beside pointer to struct over nil dial error", cause: func(*http.Request) error {
+			return errors.Join(context.Canceled, &embedError{})
+		}, check: wantCancelTimeout(false)},
+		{name: "struct over nil timeout answer in dial error", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: embedTimeout{}}
+		}, check: wantDialTimeout(false)},
+		{name: "cancel beside struct over live dial error", cause: func(*http.Request) error {
+			return errors.Join(context.Canceled, embedError{&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}})
+		}, check: wantRefusedAndCancel},
+		{name: "struct over interface that holds a nil dial error", cause: func(*http.Request) error {
+			var opErr *net.OpError
+			return embedTimeout{opErr}
+		}, check: wantNetAnswer(false)},
+		{name: "struct over itself", cause: func(*http.Request) error {
+			loop := &loopError{}
+			loop.loopError = loop
+			return loop
+		}, check: wantNetAnswer(false)},
+	}
+}
+
 // classCases returns network errors whose address, timeout or context classification the rebuilt cause must keep.
 func classCases(key string) []networkCase {
 	return []networkCase{
@@ -234,6 +285,7 @@ func allCases(key string) []networkCase {
 	cases = append(cases, nilAndWrapCases()...)
 	cases = append(cases, methodCases()...)
 	cases = append(cases, siblingCases()...)
+	cases = append(cases, embedCases()...)
 	return append(cases, addressCases(key)...)
 }
 
@@ -493,7 +545,7 @@ func wantDNSTimeout(request, dns bool) func(t *testing.T, err error) {
 	return func(t *testing.T, err error) {
 		t.Helper()
 		wantTimeout(request)(t, err)
-		wantNetTimeout(request)(t, err)
+		wantNetAnswer(request)(t, err)
 		var opErr *net.OpError
 		if !errors.As(err, &opErr) {
 			t.Fatalf("error lost its dial cause: %v", err)
@@ -536,7 +588,7 @@ func wantDialTimeout(want bool) func(t *testing.T, err error) {
 	return func(t *testing.T, err error) {
 		t.Helper()
 		wantTimeout(want)(t, err)
-		wantNetTimeout(want)(t, err)
+		wantNetAnswer(want)(t, err)
 		var opErr *net.OpError
 		if !errors.As(err, &opErr) {
 			t.Fatalf("error lost its dial cause: %v", err)
@@ -575,7 +627,7 @@ func allOf(checks ...func(t *testing.T, err error)) func(t *testing.T, err error
 func wantOSDeadline(t *testing.T, err error) {
 	t.Helper()
 	wantTimeout(true)(t, err)
-	wantNetTimeout(true)(t, err)
+	wantNetAnswer(true)(t, err)
 	osDeadline, ctxDeadline := errors.Is(err, os.ErrDeadlineExceeded), errors.Is(err, context.DeadlineExceeded)
 	if !osDeadline || ctxDeadline {
 		t.Errorf("deadline matches: os %v, context %v, want true, false: %v", osDeadline, ctxDeadline, err)
@@ -614,7 +666,7 @@ func wantCancelTimeout(want bool) func(t *testing.T, err error) {
 			t.Errorf("error lost its cancel cause: %v", err)
 		}
 		wantTimeout(want)(t, err)
-		wantNetTimeout(want)(t, err)
+		wantNetAnswer(want)(t, err)
 	}
 }
 
@@ -623,18 +675,7 @@ func wantDeadlineCancelNoTimeout(t *testing.T, err error) {
 	t.Helper()
 	wantDeadlineAndCancel(t, err)
 	wantTimeout(false)(t, err)
-	wantNetTimeout(false)(t, err)
-}
-
-// wantNetTimeout returns a check that the first net.Error in err reports a timeout exactly when want is true.
-func wantNetTimeout(want bool) func(t *testing.T, err error) {
-	return func(t *testing.T, err error) {
-		t.Helper()
-		var netErr net.Error
-		if got := errors.As(err, &netErr) && netErr.Timeout(); got != want {
-			t.Errorf("net.Error timeout = %v, want %v: %v", got, want, err)
-		}
-	}
+	wantNetAnswer(false)(t, err)
 }
 
 // addressCases returns dial and DNS errors whose TCP or UDP IP of any length, DNS server or errno holds key bytes, a valid address whose IP must be withheld and a port outside the TCP range.

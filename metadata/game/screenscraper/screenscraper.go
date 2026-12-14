@@ -333,11 +333,41 @@ func causeTree(err error) []causeNode {
 	return tree
 }
 
-// typedNil reports whether err holds a nil pointer, map, slice, channel or function.
+// typedNil reports whether err holds a nil pointer, interface, map, slice, channel or function, itself or embedded in its struct at any depth, or embeds more values than it reads.
+// Why: a struct promotes the methods of an embedded nil, and they panic like those of a typed nil.
 func typedNil(err error) bool {
-	v := reflect.ValueOf(err)
-	k := v.Kind()
-	return (k == reflect.Pointer || k == reflect.Map || k == reflect.Slice || k == reflect.Chan || k == reflect.Func || k == reflect.UnsafePointer) && v.IsNil()
+	stack := []reflect.Value{reflect.ValueOf(err)}
+	for visits := 0; len(stack) > 0 && visits < maxCauses; visits++ {
+		v := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		k := v.Kind()
+		if nilable(k) && v.IsNil() {
+			return true
+		}
+		if k == reflect.Pointer || k == reflect.Interface {
+			stack = append(stack, v.Elem())
+		}
+		if k == reflect.Struct {
+			stack = append(stack, embedded(v)...)
+		}
+	}
+	return len(stack) > 0
+}
+
+// nilable reports whether a value of kind k can be nil.
+func nilable(k reflect.Kind) bool {
+	return k == reflect.Pointer || k == reflect.Interface || k == reflect.Map || k == reflect.Slice || k == reflect.Chan || k == reflect.Func || k == reflect.UnsafePointer
+}
+
+// embedded returns the embedded fields of the struct v.
+func embedded(v reflect.Value) []reflect.Value {
+	var fields []reflect.Value
+	for i := range v.NumField() {
+		if v.Type().Field(i).Anonymous {
+			fields = append(fields, v.Field(i))
+		}
+	}
+	return fields
 }
 
 // markUnclean marks tree[i] and every cause above it as not clean; it stops at a cause already marked, whose causes above are marked too.
