@@ -188,6 +188,11 @@ func scopeCases() []checkCase {
 			".github/rulesets/lts.json":  strings.Replace(ltsOnly, `"context":"LTS"`, `"context":"Main"`, 1),
 			".github/workflows/main.yml": "on:\n  pull_request:\n    branches: [main]" + jobs("Main"),
 		}, wantErr: "1 finding(s)", want: "Main: .github/workflows/main.yml: pull_request.branches lacks lts-*, which .github/rulesets/lts.json protects"},
+		{name: "scope_shared_context_other_ruleset", files: map[string]string{
+			rulesetPath:                  mainOnly,
+			".github/rulesets/lts.json":  strings.Replace(ltsOnly, `"context":"LTS"`, `"context":"Main"`, 1),
+			".github/workflows/main.yml": "on:\n  pull_request:\n    branches: ['lts-*']" + jobs("Main"),
+		}, wantErr: "1 finding(s)", want: "Main: .github/workflows/main.yml: pull_request.branches lacks main, which .github/rulesets/main.json protects"},
 	}
 }
 
