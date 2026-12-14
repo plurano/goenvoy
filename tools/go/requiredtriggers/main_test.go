@@ -78,6 +78,10 @@ func findingCases() []checkCase {
 			name: "aliased_filter_main_only", files: withCI("\n  push: &f\n    branches: [main]\n  pull_request: *f\n"),
 			wantErr: "1 finding(s)", want: "lacks lts-*",
 		},
+		{
+			name: "negative_branch_pattern", files: withCI("\n  pull_request:\n    branches: [main, 'lts-*', '!lts-1']\n"),
+			wantErr: "1 finding(s)", want: "pull_request.branches holds negative pattern !lts-1",
+		},
 		{name: "branches_ignore", files: withCI("\n  pull_request:\n    branches-ignore: [dev]\n"), wantErr: "1 finding(s)", want: "branches-ignore set"},
 		{name: "paths_filter", files: withCI("\n  pull_request:\n    paths: [docs/**]\n"), wantErr: "1 finding(s)", want: "paths filter set"},
 		{
@@ -149,6 +153,25 @@ func producerCases() []checkCase {
 	}
 }
 
+// scopeCases cover rulesets that protect different branches with different required checks.
+func scopeCases() []checkCase {
+	mainOnly := ruleset("active", `"refs/heads/main"`, `{"context":"Main"}`)
+	ltsOnly := strings.Replace(ruleset("active", `"refs/heads/lts-*"`, `{"context":"LTS"}`), `"name":"p"`, `"name":"l"`, 1)
+	jobs := func(name string) string { return "\njobs:\n  j:\n    name: " + name + "\n" }
+	return []checkCase{
+		{name: "scope_per_ruleset", files: map[string]string{
+			rulesetPath: mainOnly, ".github/rulesets/lts.json": ltsOnly,
+			".github/workflows/main.yml": "on:\n  pull_request:\n    branches: [main]" + jobs("Main"),
+			".github/workflows/lts.yml":  "on:\n  pull_request:\n    branches: ['lts-*']" + jobs("LTS"),
+		}, want: "2 required check(s) run on pull requests into every protected branch (lts-*, main)"},
+		{name: "scope_shared_context", files: map[string]string{
+			rulesetPath:                  mainOnly,
+			".github/rulesets/lts.json":  strings.Replace(ltsOnly, `"context":"LTS"`, `"context":"Main"`, 1),
+			".github/workflows/main.yml": "on:\n  pull_request:\n    branches: [main]" + jobs("Main"),
+		}, wantErr: "1 finding(s)", want: "Main: .github/workflows/main.yml: pull_request.branches lacks lts-*, which .github/rulesets/lts.json protects"},
+	}
+}
+
 // errorCases are inputs check refuses before it compares anything.
 func errorCases() []checkCase {
 	return []checkCase{
@@ -177,10 +200,11 @@ func errorCases() []checkCase {
 	}
 }
 
+// TestCheck runs check on every fixture tree and compares its error and output.
 func TestCheck(t *testing.T) {
 	t.Parallel()
 	var cases []checkCase
-	for _, group := range [][]checkCase{triggerCases(), findingCases(), producerCases(), errorCases()} {
+	for _, group := range [][]checkCase{triggerCases(), findingCases(), producerCases(), scopeCases(), errorCases()} {
 		cases = append(cases, group...)
 	}
 	names := map[string]bool{}
@@ -218,6 +242,7 @@ func assertResult(t *testing.T, err error, wantErr, out, want string) {
 	}
 }
 
+// TestBounds checks the size and count limits on ruleset and workflow files.
 func TestBounds(t *testing.T) {
 	t.Parallel()
 	big := fstest.MapFS{rulesetPath: &fstest.MapFile{Data: bytes.Repeat([]byte(" "), maxFileBytes+1)}}
@@ -240,6 +265,7 @@ func TestBounds(t *testing.T) {
 	}
 }
 
+// TestRun checks the argument shape, a missing root and a passing tree read from disk.
 func TestRun(t *testing.T) {
 	t.Parallel()
 	if err := run([]string{"-x"}, &bytes.Buffer{}); err == nil || err.Error() != "usage: requiredtriggers -root DIR" {
