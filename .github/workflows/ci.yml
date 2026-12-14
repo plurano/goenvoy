@@ -164,11 +164,14 @@ jobs:
       # can add an example, and the step took about 1 s on #408.
       - name: Check that godoc examples have a playable form
         run: make examples-check
+      # Why: lint runs on Linux only; this keeps the reason stated at the Dated lint exceptions job true.
+      - name: Check that Go files build the same on every OS
+        run: make os-neutral-check
 
   # The complexity limits hold for every Go file; the dated per-file test
   # exceptions in .golangci.yml expire, and this job fails once one has (#141).
   # tools/go is linted here because the discover matrix holds only released modules.
-  # Linux only: no tools/go file has a GOOS or GOARCH build constraint or an OS file suffix, so one Linux run lints every file, as the module Lint jobs do.
+  # Linux only: no tools/go file has a GOOS or GOARCH build constraint or an OS file suffix, so one Linux run lints every file, as the module Lint jobs do. tools/go/osneutral (make os-neutral-check) fails when a Go file stops building the same on Linux, macOS and Windows.
   # .golangci.yml runs wrapcheck on every line, and tools/wrapcheck-new.sh adds
   # tools/go/genericwrap's generic-call check on error flows changed by the pull request.
   # The job keeps its required-check name.
