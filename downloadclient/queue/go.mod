@@ -1,6 +1,6 @@
 module github.com/golusoris/goenvoy/downloadclient/queue
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/golusoris/goenvoy/downloadclient/deluge/v2 v2.0.6
