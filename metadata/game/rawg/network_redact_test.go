@@ -394,6 +394,29 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	const defaultKey = "network-probe-key-2b6e"
 	cases := allCases(defaultKey)
 	cases = append(cases, bodyReadCase(defaultKey, "key", "rawg: read response: "), limitCase(1))
+	sentinel := errors.New("close failed")
+	closeCase := func(name string, cause error, class string, match bool) networkCase {
+		return networkCase{name: name, respond: func(*http.Request) (*http.Response, error) {
+			body := &closeErrBody{rc: io.NopCloser(&failedBody{err: io.ErrUnexpectedEOF}), err: cause}
+			return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+		}, check: func(t *testing.T, err error) {
+			t.Helper()
+			wantClass("close response body: "+class)(t, err)
+			if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, sentinel) != match {
+				t.Error("unexpected read or close sentinel match")
+			}
+			if match {
+				wantDNSCause(t, err)
+			}
+		}}
+	}
+	dns := &net.DNSError{Err: defaultKey, Name: defaultKey, IsTimeout: true, IsNotFound: true}
+	cases = append(cases,
+		closeCase("close quotes key", errors.Join(sentinel, dns), "timeout", true),
+		closeCase("close Is panic", (*cancelMatcher)(nil), "connection failed", false),
+		closeCase("close Unwrap panic", (*net.OpError)(nil), "connection failed", false),
+		closeCase("close unwrap cycle", errors.Join(sentinel, &singleCycle{}), "protocol error", false),
+	)
 	checkCaseNames(t, cases)
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {

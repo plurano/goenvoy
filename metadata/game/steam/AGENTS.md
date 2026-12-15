@@ -17,3 +17,4 @@ Store endpoints open; Web API endpoints take Steam Web API key as `key` query pa
   - Rebuilt dial and syscall errors use their own bounded causes (listed errno, OS deadline or timeout flag). DNS flags stay separately reachable. All text is fixed.
   - `Unwrap() error` returns nil, sole cause or fixed-order join. Each traversal visits at most 64 nodes.
   - Classifier: foreign method panic -> `recover`, `connection failed`, no causes.
+- Response body close errors: fixed class, rebuilt causes, bounded `errors.Is` for caller sentinels.

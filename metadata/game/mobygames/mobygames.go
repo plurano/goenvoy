@@ -67,7 +67,7 @@ func (c *Client) get(ctx context.Context, endpoint string, params url.Values, v 
 	}
 	defer func() {
 		if cerr := resp.Body.Close(); cerr != nil {
-			err = errors.Join(err, fmt.Errorf("mobygames: close response body: %w", cerr))
+			err = errors.Join(err, &bodyCloseError{module: "mobygames", original: cerr, cause: transportCause(cerr)})
 		}
 	}()
 
@@ -206,6 +206,32 @@ func (c *Client) GetGameCovers(ctx context.Context, gameID, platformID int) ([]C
 		return nil, err
 	}
 	return result.CoverGroups, nil
+}
+
+// bodyCloseError keeps the original close failure private for sentinel matching.
+type bodyCloseError struct {
+	module   string
+	original error
+	cause    error
+}
+
+// Error reports the module and the fixed transport class.
+func (e *bodyCloseError) Error() string {
+	return e.module + ": close response body: " + e.cause.Error()
+}
+
+// Unwrap exposes only the rebuilt transport cause.
+func (e *bodyCloseError) Unwrap() error { return e.cause }
+
+// Is matches caller sentinels only after a complete bounded walk.
+func (e *bodyCloseError) Is(target error) (match bool) {
+	defer func() {
+		if recover() != nil { //nolint:forbidigo // Why: foreign Unwrap and Is methods can panic.
+			match = false
+		}
+	}()
+	bounded, complete := boundedTransport(e.original)
+	return complete && errors.Is(bounded, target)
 }
 
 // withheldError replaces a foreign error with a fixed class and independently printable causes.
