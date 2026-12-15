@@ -245,6 +245,21 @@ func (*embedTimeoutField) Error() string { return "embedded timeout field" }
 // details is optional data without methods that an error can embed.
 type details struct{ code int }
 
+// namedDetails is optional data whose Is method has a signature errors.Is never calls.
+type namedDetails struct{ name string }
+
+// Is reports whether the name matches; errors.Is never calls it.
+func (d *namedDetails) Is(name string) bool { return d.name == name }
+
+// namedDetailedError embeds optional named details, which may be nil, and unwraps to context.Canceled.
+type namedDetailedError struct{ *namedDetails }
+
+// Error returns a fixed text.
+func (namedDetailedError) Error() string { return "named detailed error" }
+
+// Unwrap returns context.Canceled.
+func (namedDetailedError) Unwrap() error { return context.Canceled }
+
 // detailedError embeds optional details, which may be nil, and unwraps to context.Canceled.
 type detailedError struct{ *details }
 
@@ -303,6 +318,9 @@ func embedCases() []networkCase {
 		}, check: wantNetTemporary(true)},
 		{name: "struct over nil field without methods", cause: func(*http.Request) error {
 			return detailedError{}
+		}, check: wantCanceled},
+		{name: "struct over nil field with a method of another signature", cause: func(*http.Request) error {
+			return namedDetailedError{}
 		}, check: wantCanceled},
 		{name: "pointer to struct over value with typed nil cause", cause: func(*http.Request) error {
 			var dnsErr *net.DNSError

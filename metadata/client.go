@@ -424,8 +424,18 @@ func promotes(t reflect.Type) bool {
 	if t.Kind() != reflect.Interface && t.Kind() != reflect.Pointer {
 		t = reflect.PointerTo(t)
 	}
-	for _, name := range [...]string{"Error", "Unwrap", "Timeout", "Temporary", "Is", "As"} {
-		if _, ok := t.MethodByName(name); ok {
+	// Why: each interface carries one method with its full signature, so a method of that name with another signature does not count.
+	called := [...]reflect.Type{
+		reflect.TypeFor[interface{ Error() string }](),
+		reflect.TypeFor[interface{ Unwrap() error }](),
+		reflect.TypeFor[interface{ Unwrap() []error }](),
+		reflect.TypeFor[interface{ Timeout() bool }](),
+		reflect.TypeFor[interface{ Temporary() bool }](),
+		reflect.TypeFor[interface{ Is(error) bool }](),
+		reflect.TypeFor[interface{ As(any) bool }](),
+	}
+	for _, method := range called {
+		if t.Implements(method) {
 			return true
 		}
 	}
