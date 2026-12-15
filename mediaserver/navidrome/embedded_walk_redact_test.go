@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ func label(k int) string {
 	return "unset"
 }
 
-// causeFor returns no cause for k.
+// causeFor returns context.Canceled when k is positive and nil otherwise.
 func causeFor(k int) error {
 	if k > 0 {
 		return context.Canceled
@@ -31,7 +32,7 @@ func causeFor(k int) error {
 	return nil
 }
 
-// causesFor returns no causes for k.
+// causesFor returns a slice containing context.Canceled when k is positive and nil otherwise.
 func causesFor(k int) []error {
 	if k > 0 {
 		return []error{context.Canceled}
@@ -688,7 +689,9 @@ func TestEmbeddedFieldWalk(t *testing.T) {
 	for _, tt := range walkCases() {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			hc := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			var query url.Values
+			hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				query = r.URL.Query()
 				return nil, tt.err
 			})}
 			c, err := navidrome.New("http://api.invalid", key, "password", navidrome.WithHTTPClient(hc))
@@ -701,7 +704,7 @@ func TestEmbeddedFieldWalk(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected a transport error")
 			}
-			assertNoKeyInChain(t, err, key)
+			assertNoKeyInChain(t, err, key, query)
 			// Why: Error, errors.As and errors.Is call every method a kept cause promotes, so a nil field kept in the chain panics here.
 			_ = err.Error()
 			var dnsErr *net.DNSError

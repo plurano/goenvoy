@@ -9,13 +9,13 @@ import (
 	"github.com/golusoris/goenvoy/mediaserver/navidrome/v2"
 )
 
-// TestTransportErrorKeepsKeyOut checks that a failed connection never puts the API key into the error text.
+// TestTransportErrorKeepsKeyOut checks that a failed connection keeps the username, token and salt out of the error chain.
 func TestTransportErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const key = "transport-probe-key-7f3a"
 	// Why: port 0 never accepts a connection, while the port of a closed test server can be taken by a parallel test's server.
 	closed := "http://127.0.0.1:0"
-	c, err := navidrome.New(closed, key, "password")
+	c, err := navidrome.New(closed, key, "password", navidrome.WithHTTPClient(recordingClient(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,13 +33,13 @@ func TestTransportErrorKeepsKeyOut(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
+			var record requestRecord
+			ctx = context.WithValue(ctx, requestRecordKey{}, &record)
 			err := tt.call(ctx)
 			if err == nil {
 				t.Fatal("expected a transport error")
 			}
-			if strings.Contains(err.Error(), key) {
-				t.Errorf("error leaks the key: %v", err)
-			}
+			assertNoKeyInChain(t, err, key, record.query)
 			if !strings.HasPrefix(err.Error(), "navidrome: ") {
 				t.Errorf("error lacks the module prefix: %v", err)
 			}

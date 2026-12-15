@@ -347,12 +347,17 @@ func heldBelow(h heldValue) []heldValue {
 	for i := range h.value.NumField() {
 		field := h.value.Type().Field(i)
 		// Why: an error without a cause is complete, so a nil error field is no typed nil.
-		cause := h.embedded && field.Type == reflect.TypeFor[error]() && !h.value.Field(i).IsNil()
+		cause := h.embedded && hasCause(h.value.Field(i))
 		if field.Anonymous && promotes(field.Type) || cause {
 			below = append(below, heldValue{value: h.value.Field(i), embedded: true})
 		}
 	}
 	return below
+}
+
+// hasCause reports whether a field holds a non-nil error interface, including one that holds a typed nil.
+func hasCause(field reflect.Value) bool {
+	return field.Kind() == reflect.Interface && field.Type().Implements(reflect.TypeFor[error]()) && !field.IsNil()
 }
 
 // promotes reports whether a field of type t, when embedded, gives its struct a method the sanitizer or errors.Is and errors.As call.

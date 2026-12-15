@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"syscall"
@@ -97,6 +98,15 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const key = "network-probe-key-2b6e"
 	cases := allCases(key)
+	for _, param := range []string{"t", "s"} {
+		cases = append(cases, networkCase{
+			name: "timeout with only " + param,
+			cause: func(r *http.Request) error {
+				return timeoutError{text: r.URL.Query().Get(param)}
+			},
+			check: wantNetAnswer(true),
+		})
+	}
 	names := make(map[string]bool, len(cases))
 	for _, tt := range cases {
 		// Why: t.Run renames a repeated name silently, so a copied case would hide behind the first one.
@@ -108,7 +118,9 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			var query url.Values
 			hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				query = r.URL.Query()
 				return nil, tt.cause(r)
 			})}
 			c, err := navidrome.New("http://api.invalid", key, "password", navidrome.WithHTTPClient(hc))
@@ -124,7 +136,7 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected a transport error")
 			}
-			assertNoKeyInChain(t, err, key)
+			assertNoKeyInChain(t, err, key, query)
 			tt.check(t, err)
 		})
 	}
@@ -244,6 +256,18 @@ type embedTimeoutField struct{ timeoutField }
 // Error returns a fixed text.
 func (*embedTimeoutField) Error() string { return "embedded timeout field" }
 
+// netTimeoutField holds a network cause behind a narrower interface than error.
+type netTimeoutField struct{ cause net.Error }
+
+// Timeout delegates to the network cause, which can be a typed nil.
+func (f *netTimeoutField) Timeout() bool { return f.cause != nil && f.cause.Timeout() }
+
+// embedNetTimeoutField promotes the pointer method of its embedded value.
+type embedNetTimeoutField struct{ netTimeoutField }
+
+// Error returns a fixed text.
+func (*embedNetTimeoutField) Error() string { return "embedded network timeout field" }
+
 // details is optional data without methods that an error can embed.
 type details struct{ code int }
 
@@ -328,6 +352,13 @@ func embedCases() []networkCase {
 			var dnsErr *net.DNSError
 			return &embedTimeoutField{timeoutField{cause: dnsErr}}
 		}, check: wantNetAnswer(false)},
+		{name: "pointer to struct over value with typed nil net.Error cause", cause: func(*http.Request) error {
+			var dnsErr *net.DNSError
+			return &embedNetTimeoutField{netTimeoutField{cause: dnsErr}}
+		}, check: wantNetAnswer(false)},
+		{name: "pointer to struct over value with live net.Error cause", cause: func(*http.Request) error {
+			return &embedNetTimeoutField{netTimeoutField{cause: &net.DNSError{IsTimeout: true}}}
+		}, check: wantNetAnswer(true)},
 		{name: "struct over itself", cause: func(*http.Request) error {
 			loop := &loopError{}
 			loop.loopError = loop

@@ -9,16 +9,32 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/golusoris/goenvoy/mediaserver/navidrome/v2"
 )
 
-// assertNoKeyInChain fails the test when err or any error it wraps, through either Unwrap form, repeats key or is a *url.Error, whose text repeats the request URL.
-func assertNoKeyInChain(t *testing.T, err error, key string) {
+// assertNoAuthInText checks one cause for the username, token and salt sent with the request.
+func assertNoAuthInText(t *testing.T, text string, query url.Values, seen int) {
 	t.Helper()
+	for _, name := range []string{"u", "t", "s"} {
+		value := query.Get(name)
+		if value == "" {
+			t.Fatalf("request missing authentication parameter %s", name)
+		}
+		if strings.Contains(text, value) {
+			t.Errorf("error chain leaks parameter %s at cause %d", name, seen)
+		}
+	}
+}
+
+// assertNoKeyInChain checks both Unwrap forms for request credentials and *url.Error values.
+func assertNoKeyInChain(t *testing.T, err error, username string, query url.Values) {
+	t.Helper()
+	if query.Get("u") != username {
+		t.Fatal("request missing the expected username")
+	}
 	stack := []error{err}
 	for seen := 0; len(stack) > 0 && seen < 256; seen++ {
 		e := stack[len(stack)-1]
@@ -26,12 +42,10 @@ func assertNoKeyInChain(t *testing.T, err error, key string) {
 		if e == nil {
 			continue
 		}
-		if strings.Contains(e.Error(), key) {
-			t.Errorf("error chain leaks the key at cause %d: %v", seen, e)
-		}
+		assertNoAuthInText(t, e.Error(), query, seen)
 		switch w := e.(type) { //nolint:errorlint // Why: reads one cause at a time; the loop walks the rest.
 		case *url.Error:
-			t.Errorf("error chain keeps a *url.Error at cause %d: %v", seen, w)
+			t.Errorf("error chain keeps a *url.Error at cause %d", seen)
 		case interface{ Unwrap() error }:
 			stack = append(stack, w.Unwrap())
 		case interface{ Unwrap() []error }:
@@ -39,31 +53,40 @@ func assertNoKeyInChain(t *testing.T, err error, key string) {
 		}
 	}
 	if len(stack) > 0 {
-		t.Errorf("error chain has more than 256 causes: %v", err)
+		t.Error("error chain has more than 256 causes")
 	}
 }
 
-// redirectSeenKey keys the flag a redirectRecorder sets for one request.
-type redirectSeenKey struct{}
+// requestRecordKey identifies the record for a single request.
+type requestRecordKey struct{}
 
-// redirectRecorder passes each request to its base transport and flags the request when its response is the malformed redirect.
-type redirectRecorder struct{ base http.RoundTripper }
+// requestRecord holds the outgoing query and whether the client received the malformed redirect.
+type requestRecord struct {
+	query    url.Values
+	answered bool
+}
 
-// RoundTrip sends the request and sets the request's flag when the answer is a 302 whose Location carries the invalid escape.
-func (r redirectRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+// recordingTransport records the request query even when the connection fails.
+type recordingTransport struct{ base http.RoundTripper }
+
+// RoundTrip records the query before sending the request and checks the response for the malformed redirect.
+func (r recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	record, ok := req.Context().Value(requestRecordKey{}).(*requestRecord)
+	if ok {
+		record.query = req.URL.Query()
+	}
 	resp, err := r.base.RoundTrip(req)
 	if err != nil {
 		return nil, err
 	}
-	seen, ok := req.Context().Value(redirectSeenKey{}).(*atomic.Bool)
 	if ok && resp.StatusCode == http.StatusFound && strings.HasPrefix(resp.Header.Get("Location"), "/%zz") {
-		seen.Store(true)
+		record.answered = true
 	}
 	return resp, nil
 }
 
-// redirectClient returns an HTTP client over a clone of the default transport that records the malformed redirect.
-func redirectClient(t *testing.T) *http.Client {
+// recordingClient returns a client that records each request over a clone of the default transport.
+func recordingClient(t *testing.T) *http.Client {
 	t.Helper()
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
@@ -71,7 +94,7 @@ func redirectClient(t *testing.T) *http.Client {
 	}
 	transport := base.Clone()
 	t.Cleanup(transport.CloseIdleConnections)
-	return &http.Client{Transport: redirectRecorder{base: transport}}
+	return &http.Client{Transport: recordingTransport{base: transport}}
 }
 
 // wantRedirectRead fails the test unless the client read the redirect response and err is the withheld redirect error: no deadline, cancel, timeout, read error or EOF.
@@ -94,7 +117,7 @@ func wantRedirectRead(t *testing.T, answered bool, err error) {
 	}
 }
 
-// TestRedirectErrorKeepsKeyOut checks that a malformed redirect Location repeating the request query never puts the key into the error chain.
+// TestRedirectErrorKeepsKeyOut checks that a malformed redirect Location repeating the request query keeps the username, token and salt out of the error chain.
 func TestRedirectErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const key = "redirect-probe-key-5c1e"
@@ -104,7 +127,7 @@ func TestRedirectErrorKeepsKeyOut(t *testing.T) {
 		w.WriteHeader(http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
-	c, err := navidrome.New(srv.URL, key, "password", navidrome.WithHTTPClient(redirectClient(t)))
+	c, err := navidrome.New(srv.URL, key, "password", navidrome.WithHTTPClient(recordingClient(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,14 +146,14 @@ func TestRedirectErrorKeepsKeyOut(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			// Why: the transport sees the parsed 302 before the client follows it, so a deadline, a cancel or a truncated status line leaves the flag unset.
-			var answered atomic.Bool
-			ctx = context.WithValue(ctx, redirectSeenKey{}, &answered)
+			var record requestRecord
+			ctx = context.WithValue(ctx, requestRecordKey{}, &record)
 			err := tt.call(ctx)
 			if err == nil {
 				t.Fatal("expected a redirect error")
 			}
-			wantRedirectRead(t, answered.Load(), err)
-			assertNoKeyInChain(t, err, key)
+			wantRedirectRead(t, record.answered, err)
+			assertNoKeyInChain(t, err, key, record.query)
 			if !strings.HasPrefix(err.Error(), "navidrome: ") {
 				t.Errorf("error lacks the module prefix: %v", err)
 			}
@@ -144,12 +167,14 @@ func TestTransportErrorKeepsDialCause(t *testing.T) {
 	const key = "dial-probe-user"
 	// Why: port 0 never accepts a connection, while the port of a closed test server can be taken by a parallel test's server.
 	closed := "http://127.0.0.1:0"
-	c, err := navidrome.New(closed, key, "password")
+	c, err := navidrome.New(closed, key, "password", navidrome.WithHTTPClient(recordingClient(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	var record requestRecord
+	ctx = context.WithValue(ctx, requestRecordKey{}, &record)
 	err = func(ctx context.Context) error {
 		_, err := c.GetGenres(ctx)
 		return err
@@ -158,7 +183,7 @@ func TestTransportErrorKeepsDialCause(t *testing.T) {
 	if !errors.As(err, &opErr) {
 		t.Errorf("error lost its dial cause: %v", err)
 	}
-	assertNoKeyInChain(t, err, key)
+	assertNoKeyInChain(t, err, key, record.query)
 }
 
 // TestTransportErrorKeepsDeadline checks that a request cut off by its deadline still matches context.DeadlineExceeded and reports a timeout.
@@ -174,12 +199,14 @@ func TestTransportErrorKeepsDeadline(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(release) })
-	c, err := navidrome.New(srv.URL, key, "password")
+	c, err := navidrome.New(srv.URL, key, "password", navidrome.WithHTTPClient(recordingClient(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
+	var record requestRecord
+	ctx = context.WithValue(ctx, requestRecordKey{}, &record)
 	err = func(ctx context.Context) error {
 		_, err := c.GetGenres(ctx)
 		return err
@@ -191,5 +218,5 @@ func TestTransportErrorKeepsDeadline(t *testing.T) {
 	if !errors.As(err, &netErr) || !netErr.Timeout() {
 		t.Errorf("error lost its timeout signal: %v", err)
 	}
-	assertNoKeyInChain(t, err, key)
+	assertNoKeyInChain(t, err, key, record.query)
 }
