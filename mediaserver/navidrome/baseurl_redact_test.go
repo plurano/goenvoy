@@ -19,7 +19,7 @@ func TestBaseURLRedaction(t *testing.T) {
 	}
 	raw := "http://127.0.0.1"
 	if _, err := New(raw, "", ""); err != nil {
-		t.Fatal(err)
+		t.Fatal("client creation failed")
 	}
 }
 

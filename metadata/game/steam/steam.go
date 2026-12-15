@@ -253,14 +253,23 @@ type withheldError struct {
 // Error returns the failure class.
 func (e *withheldError) Error() string { return e.class }
 
-// Timeout reports the first network error's timeout answer.
+// Timeout reports the network error's answer or the first timeout-only answer.
 func (e *withheldError) Timeout() bool { return e.timeout }
 
 // Temporary reports the first network error's temporary answer.
 func (e *withheldError) Temporary() bool { return e.temporary }
 
-// Unwrap exposes only fixed sentinels and rebuilt network errors.
-func (e *withheldError) Unwrap() []error { return e.causes }
+// Unwrap exposes a single cause directly and joins independent causes in fixed order.
+func (e *withheldError) Unwrap() error {
+	switch len(e.causes) {
+	case 0:
+		return nil
+	case 1:
+		return e.causes[0]
+	default:
+		return errors.Join(e.causes...)
+	}
+}
 
 // transportCause classifies a request or response failure without formatting it.
 func transportCause(err error) error {
@@ -278,16 +287,24 @@ func (e *withheldError) classify(err error) {
 	}()
 
 	bounded, complete := boundedTransport(err)
-	var network net.Error
 	// Why: a network method may itself delegate around an unfinished cycle.
-	if complete && errors.As(bounded, &network) && network != nil {
-		e.timeout = network.Timeout()
-		var temporary interface{ Temporary() bool } = network
-		e.temporary = temporary.Temporary()
+	if complete {
+		e.timeout, e.temporary = networkAnswers(bounded)
 	}
 	e.keepMatches(bounded, context.Canceled, context.DeadlineExceeded, io.EOF, io.ErrUnexpectedEOF, os.ErrDeadlineExceeded)
 	connection := e.networkCauses(bounded)
 	e.class = transportClass(e.causes, e.timeout, connection)
+}
+
+// networkAnswers prefers a full network error over a timeout-only match.
+func networkAnswers(err error) (bool, bool) {
+	var network net.Error
+	if errors.As(err, &network) && network != nil {
+		var temporary interface{ Temporary() bool } = network
+		return network.Timeout(), temporary.Temporary()
+	}
+	var timeout interface{ Timeout() bool }
+	return errors.As(err, &timeout) && timeout != nil && timeout.Timeout(), false
 }
 
 // keepMatches retains the trusted targets in a fixed order.
@@ -302,19 +319,17 @@ func (e *withheldError) keepMatches(err error, targets ...error) {
 // networkCauses adds fixed errno values and fresh typed errors, reporting a connection failure.
 func (e *withheldError) networkCauses(err error) bool {
 	before := len(e.causes)
-	e.keepMatches(err, syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT)
-	// Why: both standard error formatters call Err.Error unconditionally.
-	inner := errors.New("connection failed")
-	var call *os.SyscallError
+	errnos := []error{syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT}
+	e.keepMatches(err, errnos...)
+	var call, rebuilt *os.SyscallError
 	if errors.As(err, &call) && call != nil {
-		if len(e.causes) > before {
-			inner = e.causes[before]
-		}
-		inner = &os.SyscallError{Syscall: "connect", Err: inner}
-		e.causes = append(e.causes, inner)
+		bounded, complete := boundedTransport(call.Err)
+		rebuilt = &os.SyscallError{Syscall: "connect", Err: fixedCause(call.Err, bounded, complete, errnos)}
+		e.causes = append(e.causes, rebuilt)
 	}
 	var op *net.OpError
 	if errors.As(err, &op) && op != nil {
+		inner := dialCause(op.Err, call, rebuilt, errnos)
 		e.causes = append(e.causes, &net.OpError{Op: "dial", Net: "tcp", Err: inner})
 	}
 	var dns *net.DNSError
@@ -323,6 +338,43 @@ func (e *withheldError) networkCauses(err error) bool {
 	}
 	return len(e.causes) > before
 }
+
+// dialCause nests a syscall only when it belongs to this dial.
+func dialCause(err error, call, rebuilt *os.SyscallError, errnos []error) error {
+	bounded, complete := boundedTransport(err)
+	var nested *os.SyscallError
+	if !errors.As(bounded, &nested) || nested == nil {
+		return fixedCause(err, bounded, complete, errnos)
+	}
+	if nested == call && rebuilt != nil {
+		return rebuilt
+	}
+	// Why: a different syscall matched first in the outer join, so use only the dial's bounded causes.
+	return &os.SyscallError{Syscall: "connect", Err: fixedCause(err, bounded, complete, errnos)}
+}
+
+// fixedCause selects a trusted value or preserves only the immediate cause's timeout answer.
+func fixedCause(err, bounded error, complete bool, errnos []error) error {
+	for _, errno := range errnos {
+		if errors.Is(bounded, errno) {
+			return errno
+		}
+	}
+	if errors.Is(bounded, os.ErrDeadlineExceeded) {
+		return os.ErrDeadlineExceeded
+	}
+	timeout, ok := err.(interface{ Timeout() bool })
+	return withheldTimeout(complete && ok && timeout.Timeout())
+}
+
+// withheldTimeout carries no foreign data beyond the timeout flag.
+type withheldTimeout bool
+
+// Error supplies fixed text for the enclosing network error.
+func (withheldTimeout) Error() string { return "connection failed" }
+
+// Timeout reports the original cause's timeout flag.
+func (e withheldTimeout) Timeout() bool { return bool(e) }
 
 // transportClass chooses a fixed message independently of the order of the input causes.
 func transportClass(causes []error, timeout, connection bool) string {
@@ -355,6 +407,8 @@ func (c shallowCause) As(target any) bool {
 	switch p := target.(type) {
 	case *net.Error:
 		*p, ok = c.error.(net.Error) //nolint:errorlint // Why: match only this wrapper.
+	case *interface{ Timeout() bool }:
+		*p, ok = c.error.(interface{ Timeout() bool })
 	case **net.DNSError:
 		*p, ok = c.error.(*net.DNSError) //nolint:errorlint // Why: match only this wrapper.
 	case **net.OpError:

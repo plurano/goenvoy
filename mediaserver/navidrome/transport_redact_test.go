@@ -17,7 +17,7 @@ func TestTransportErrorKeepsKeyOut(t *testing.T) {
 	closed := "http://127.0.0.1:0"
 	c, err := navidrome.New(closed, key, "password", navidrome.WithHTTPClient(recordingClient(t)))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("client creation failed")
 	}
 	tests := []struct {
 		name string

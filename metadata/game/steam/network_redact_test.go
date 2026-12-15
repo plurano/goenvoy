@@ -133,12 +133,172 @@ func (directTimeout) Error() string { return "network failure" }
 // Timeout asks the cause, which may be a typed nil.
 func (e directTimeout) Timeout() bool { return e.cause.Timeout() }
 
-// trailerFailure reports a malformed trailer quoting the request.
-type trailerFailure struct{ request string }
+// failedBody records whether the client read the response before returning an error.
+type failedBody struct {
+	err  error
+	read bool
+}
 
-// Read returns the protocol error instead of response data.
-func (e trailerFailure) Read([]byte) (int, error) {
-	return 0, errors.New("malformed trailer " + e.request)
+// Read reports the injected failure without returning data.
+func (b *failedBody) Read([]byte) (int, error) {
+	b.read = true
+	return 0, b.err
+}
+
+// bodyReadCase checks that the read failure quotes the request carrying the expected key.
+func bodyReadCase(key, param, prefix string) networkCase {
+	var body failedBody
+	var hasKey bool
+	return networkCase{name: "body read quotes request query", respond: func(r *http.Request) (*http.Response, error) {
+		hasKey = r.URL.Query().Get(param) == key
+		if param == "" {
+			hasKey = strings.HasPrefix(r.URL.Path, "/"+key+"/")
+		}
+		body.err = errors.New("malformed trailer " + r.URL.String())
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(&body)}, nil
+	}, check: func(t *testing.T, err error) {
+		t.Helper()
+		if !body.read {
+			t.Error("client did not read the response body")
+		}
+		if !hasKey {
+			t.Error("request missing the expected key")
+		}
+		if !strings.HasPrefix(err.Error(), prefix) {
+			t.Error("wrong operation for response read failure")
+		}
+		wantClass("protocol error")(t, err)
+	}}
+}
+
+// limitCase counts the client wrappers before placing EOF and unexpected EOF at nodes 64 and 65.
+func limitCase(clientWrappers int) networkCase {
+	return networkCase{name: "cause limit at node 64", cause: func(*http.Request) error {
+		err := errors.Join(io.EOF, io.ErrUnexpectedEOF)
+		for range 62 - clientWrappers {
+			err = wrapError{err: err}
+		}
+		return err
+	}, check: func(t *testing.T, err error) {
+		t.Helper()
+		wantEOF(t, err)
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Error("kept sentinel at node 65")
+		}
+	}}
+}
+
+// typedCases exercises timeout selection, independent typed causes and sequential unwrapping.
+func typedCases() []networkCase {
+	return []networkCase{
+		{name: "body timeout without temporary", respond: func(r *http.Request) (*http.Response, error) {
+			body := &failedBody{err: wrapError{err: errors.New(r.URL.String()), timeout: true}}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+		}, check: allOf(wantClass("timeout"), wantNetAnswer(true), wantNotTemporary)},
+		{name: "body prefers network error", respond: func(*http.Request) (*http.Response, error) {
+			body := &failedBody{err: wrapError{err: temporaryError{}, timeout: true}}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+		}, check: wantNetTemporary(true)},
+		{name: "separate dial and syscall errnos", cause: func(*http.Request) error {
+			return errors.Join(&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, &os.SyscallError{Syscall: "read", Err: syscall.ETIMEDOUT})
+		}, check: wantSeparateErrnos},
+		{name: "dial after unrelated syscall", cause: func(*http.Request) error {
+			other := &os.SyscallError{Syscall: "read", Err: syscall.ECONNRESET}
+			dial := &net.OpError{Op: "dial", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ETIMEDOUT}}
+			return errors.Join(other, dial)
+		}, check: wantNestedErrno},
+		{name: "dial and syscall keep dns timeout", cause: func(r *http.Request) error {
+			dns := &net.DNSError{Name: r.URL.String(), IsTimeout: true}
+			return &net.OpError{Op: "dial", Err: &os.SyscallError{Syscall: "connect", Err: dns}}
+		}, check: allOf(wantDNSTimeout(true, true), wantTypedTimeout)},
+		{name: "dial keeps os deadline", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}
+		}, check: wantDialDeadline},
+		{name: "unwrap joined sentinels", cause: func(*http.Request) error {
+			return errors.Join(io.EOF, context.Canceled)
+		}, check: allOf(wantCanceled, wantEOF, wantJoined)},
+	}
+}
+
+// wantNestedErrno checks that an earlier syscall cannot supply the dial errno.
+func wantNestedErrno(t *testing.T, err error) {
+	t.Helper()
+	var op *net.OpError
+	var call *os.SyscallError
+	if !errors.As(err, &op) || !errors.As(op, &call) || !errors.Is(call, syscall.ETIMEDOUT) || errors.Is(call, syscall.ECONNRESET) {
+		t.Error("dial lost its own nested syscall errno")
+	}
+}
+
+// wantDialDeadline checks the OS deadline on the extracted dial error.
+func wantDialDeadline(t *testing.T, err error) {
+	t.Helper()
+	var op *net.OpError
+	if !errors.As(err, &op) || !errors.Is(op, os.ErrDeadlineExceeded) || !op.Timeout() {
+		t.Error("dial lost its OS deadline")
+	}
+}
+
+// wantNotTemporary checks that a timeout alone does not imply a temporary failure.
+func wantNotTemporary(t *testing.T, err error) {
+	t.Helper()
+	var asker temporaryAsker
+	if !errors.As(err, &asker) || asker.Temporary() {
+		t.Error("expected a non-temporary failure")
+	}
+}
+
+// wantSeparateErrnos rejects cross-branch errno matches and unrelated syscall nesting.
+func wantSeparateErrnos(t *testing.T, err error) {
+	t.Helper()
+	var op *net.OpError
+	var call *os.SyscallError
+	if !errors.As(err, &op) || !errors.As(err, &call) {
+		t.Fatal("missing dial or syscall error")
+	}
+	var nested *os.SyscallError
+	if !errors.Is(op, syscall.ECONNREFUSED) || errors.Is(op, syscall.ETIMEDOUT) || errors.As(op, &nested) {
+		t.Error("dial borrowed a sibling cause")
+	}
+	if !errors.Is(call, syscall.ETIMEDOUT) || errors.Is(call, syscall.ECONNREFUSED) || !call.Timeout() {
+		t.Error("syscall lost its own timeout errno")
+	}
+}
+
+// wantTypedTimeout checks both parent timeouts while the DNS error remains a separate cause.
+func wantTypedTimeout(t *testing.T, err error) {
+	t.Helper()
+	var op *net.OpError
+	var call *os.SyscallError
+	if !errors.As(err, &op) || !errors.As(op, &call) {
+		t.Fatal("missing nested dial and syscall errors")
+	}
+	if !op.Timeout() {
+		t.Error("dial lost its timeout")
+	}
+	if !call.Timeout() {
+		t.Error("nested syscall lost its timeout")
+	}
+	if !errors.As(err, &call) || !call.Timeout() {
+		t.Error("outer syscall lost its timeout")
+	}
+	var dns *net.DNSError
+	if errors.As(op, &dns) {
+		t.Error("dial duplicated the DNS cause")
+	}
+}
+
+// wantJoined checks the fixed order of the causes exposed by a single unwrap.
+func wantJoined(t *testing.T, err error) {
+	t.Helper()
+	var joined interface{ Unwrap() []error }
+	if !errors.As(errors.Unwrap(errors.Unwrap(err)), &joined) {
+		t.Fatal("sequential unwrap missed the joined causes")
+	}
+	causes := joined.Unwrap()
+	if len(causes) != 2 || !errors.Is(causes[0], context.Canceled) || !errors.Is(causes[1], io.EOF) {
+		t.Error("unexpected joined cause order")
+	}
 }
 
 // refusedRedirect redirects to a credential-bearing port and simulates a refused dial there.
@@ -150,7 +310,7 @@ func refusedRedirect(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"http://" + host}}, Body: http.NoBody}, nil
 }
 
-// plantedCases exercises unsafe foreign methods, copied words, numeric credentials and body errors.
+// plantedCases exercises unsafe foreign methods, copied words and numeric credentials.
 func plantedCases() []networkCase {
 	return []networkCase{
 		{name: "direct typed nil network field", cause: func(*http.Request) error {
@@ -160,9 +320,6 @@ func plantedCases() []networkCase {
 			return &net.OpError{Op: "write", Net: "tcp", Err: syscall.ECONNREFUSED}
 		}, check: allOf(wantRefused, wantClass("connection failed"))},
 		{name: "redirect to numeric key port", key: "49321", respond: refusedRedirect, check: wantRefused},
-		{name: "body read quotes request query", respond: func(r *http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(trailerFailure{r.URL.String()})}, nil
-		}, check: wantClass("protocol error")},
 	}
 }
 
@@ -171,9 +328,9 @@ func wantFailure(t *testing.T, err error) {
 	t.Helper()
 	var failure interface {
 		net.Error
-		Unwrap() []error
+		Unwrap() error
 	}
-	if !errors.As(err, &failure) || failure.Error() != "connection failed" || len(failure.Unwrap()) != 0 {
+	if !errors.As(err, &failure) || failure.Error() != "connection failed" || failure.Unwrap() != nil {
 		t.Fatalf("expected a connection failure without causes: %v", err)
 	}
 	wantNetTemporary(false)(t, err)
@@ -236,6 +393,7 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const defaultKey = "network-probe-key-2b6e"
 	cases := allCases(defaultKey)
+	cases = append(cases, bodyReadCase(defaultKey, "key", "steam: read response: "), limitCase(1))
 	checkCaseNames(t, cases)
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -510,10 +668,11 @@ func classCases(key string) []networkCase {
 	}
 }
 
-// allCases returns every network case of TestNetworkErrorKeepsKeyOut.
+// allCases collects the network cases shared by every client.
 func allCases(key string) []networkCase {
 	cases := append(networkCases(key), plantedCases()...)
 	cases = append(cases, boundaryCases()...)
+	cases = append(cases, typedCases()...)
 	cases = append(cases, fieldCases()...)
 	cases = append(cases, classCases(key)...)
 	cases = append(cases, nilAndWrapCases()...)
@@ -914,7 +1073,7 @@ func temporaryCases(key string) []networkCase {
 		}, check: allOf(wantNetTemporary(true), wantDial)},
 		{name: "plain wrapper over eof", cause: func(*http.Request) error {
 			return fmt.Errorf("read: %w", io.EOF)
-		}, check: wantEOF},
+		}, check: allOf(wantEOF, wantSequentialEOF)},
 		{name: "cancel matcher beside refused errno", cause: func(*http.Request) error {
 			return errors.Join(cancelMatcher{}, syscall.ECONNREFUSED)
 		}, check: wantRefusedAndCancel},
@@ -948,6 +1107,14 @@ func wantDNSTemporary(t *testing.T, err error) {
 	var dnsErr *net.DNSError
 	if !errors.As(err, &dnsErr) || !dnsErr.IsTemporary {
 		t.Errorf("error lost the IsTemporary flag of its DNS cause: %v", err)
+	}
+}
+
+// wantSequentialEOF checks that successive single unwraps reach the exact sentinel.
+func wantSequentialEOF(t *testing.T, err error) {
+	t.Helper()
+	if errors.Unwrap(errors.Unwrap(err)) != io.EOF { //nolint:errorlint // Why: errors.Is also follows joins.
+		t.Error("sequential unwrap missed EOF")
 	}
 }
 
