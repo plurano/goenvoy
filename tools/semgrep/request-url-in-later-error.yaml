@@ -9,7 +9,7 @@ rules:
     mode: taint
     # Why: request-url-error-in-message reads only the constructor's own error branch; this rule covers the rest of the function and follows the URL through assignments.
     pattern-sources:
-      # Why: exact limits the mark to the URL variable or field, leaving the receiver clean and letting assignments replace the mark.
+      # Why: mark the URL until an assignment replaces it.
       - by-side-effect: true
         exact: true
         patterns:
@@ -21,7 +21,7 @@ rules:
           - focus-metavariable: $URL
           - metavariable-regex:
               metavariable: $URL
-              regex: &urlPlace ^\w+(\.\w+)*$
+              regex: ^\w+(\.\w+)*$
       # Why: mark the copied value at the earlier assignment so a later write to the copy can clear it.
       - exact: true
         patterns:
@@ -36,7 +36,7 @@ rules:
                   $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $URL, $BODY)
           - metavariable-regex:
               metavariable: $URL
-              regex: *urlPlace
+              regex: ^\w+(\.\w+)*$
           - focus-metavariable: $URL
       - patterns:
           - pattern-either:
@@ -61,6 +61,24 @@ rules:
               metavariable: $URL
               regex: ^(?!\w+(\.\w+)*$).*\W
     pattern-sanitizers:
+      # Why: ignore the URL field's owner as a method receiver while still tracking URL arguments to that method.
+      - exact: true
+        patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $OWNER.$FIELD, $BODY)
+                  ...
+              - pattern-inside: |
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $OWNER.$FIELD, $BODY)
+                  ...
+              - pattern-inside: |
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $OWNER.$FIELD.String(), $BODY)
+                  ...
+              - pattern-inside: |
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $OWNER.$FIELD.String(), $BODY)
+                  ...
+          - pattern: $OWNER.$CALL(...)
+          - focus-metavariable: $OWNER
       # Why: the request and its error carry the URL only in fields; without this the response and every later error would count as URL text.
       - by-side-effect: true
         patterns:
