@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -45,11 +44,42 @@ func assertNoKeyInChain(t *testing.T, err error, key string) {
 	}
 }
 
+// redirectSeenKey keys the flag a redirectRecorder sets for one request.
+type redirectSeenKey struct{}
+
+// redirectRecorder passes each request to its base transport and flags the request when its response is the malformed redirect.
+type redirectRecorder struct{ base http.RoundTripper }
+
+// RoundTrip sends the request and sets the request's flag when the answer is a 302 whose Location carries the invalid escape.
+func (r redirectRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := r.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	seen, ok := req.Context().Value(redirectSeenKey{}).(*atomic.Bool)
+	if ok && resp.StatusCode == http.StatusFound && strings.HasPrefix(resp.Header.Get("Location"), "/%zz") {
+		seen.Store(true)
+	}
+	return resp, nil
+}
+
+// redirectClient returns an HTTP client over a clone of the default transport that records the malformed redirect.
+func redirectClient(t *testing.T) *http.Client {
+	t.Helper()
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		t.Fatal("default transport is no *http.Transport")
+	}
+	transport := base.Clone()
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Transport: redirectRecorder{base: transport}}
+}
+
 // wantRedirectRead fails the test unless the client read the redirect response and err is the withheld redirect error: no deadline, cancel, timeout, read error or EOF.
 func wantRedirectRead(t *testing.T, answered bool, err error) {
 	t.Helper()
 	if !answered {
-		t.Fatalf("client never read the redirect response: %v", err)
+		t.Fatalf("client never received the malformed redirect response: %v", err)
 	}
 	var netErr net.Error
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || (errors.As(err, &netErr) && netErr.Timeout()) {
@@ -75,7 +105,7 @@ func TestRedirectErrorKeepsKeyOut(t *testing.T) {
 		w.WriteHeader(http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
-	c := googlebooks.New(key, metadata.WithBaseURL(srv.URL))
+	c := googlebooks.New(key, metadata.WithBaseURL(srv.URL), metadata.WithHTTPClient(redirectClient(t)))
 	tests := []struct {
 		name string
 		call func(ctx context.Context) error
@@ -93,9 +123,9 @@ func TestRedirectErrorKeepsKeyOut(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			// Why: GotFirstResponseByte shows the client read the redirect, which a deadline or cancel before it would not.
+			// Why: the transport sees the parsed 302 before the client follows it, so a deadline, a cancel or a truncated status line leaves the flag unset.
 			var answered atomic.Bool
-			ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: func() { answered.Store(true) }})
+			ctx = context.WithValue(ctx, redirectSeenKey{}, &answered)
 			err := tt.call(ctx)
 			if err == nil {
 				t.Fatal("expected a redirect error")
