@@ -176,6 +176,7 @@ func expression(ctx context.Context, client *http.Client, base, path string) err
 // authClient stands for a client that keeps its token URL in a field.
 type authClient struct {
 	authURL string
+	parsed  *url.URL
 	http    *http.Client
 }
 
@@ -313,4 +314,46 @@ func (c *authClient) fieldReassigned(ctx context.Context, other string) error {
 	c.authURL = other
 	// ruleid: request-url-in-later-error
 	return fmt.Errorf("%s %s failed", next.Method, c.authURL)
+}
+
+// describe returns a label for a client operation.
+func (c *authClient) describe(value string) string { return "send " + value }
+
+// helperFieldURL keeps a copy of the original URL when the client field changes.
+func (c *authClient) helperFieldURL(ctx context.Context, endpoint, operation string) error {
+	c.authURL = endpoint
+	req, err := newRequestWithContext(ctx, http.MethodPost, c.authURL, nil)
+	if err != nil {
+		return err
+	}
+	saved := c.authURL
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		// ok: request-url-in-later-error
+		return fmt.Errorf("send: %w", err)
+	}
+	c.authURL = operation
+	if err := resp.Body.Close(); err != nil {
+		// ok: request-url-in-later-error
+		return fmt.Errorf("%s: %w", c.describe(c.authURL), err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		// ruleid: request-url-in-later-error
+		return fmt.Errorf("%s failed", c.describe(saved))
+	}
+	return nil
+}
+
+// parsedFieldURL distinguishes a parsed URL field from a call on its owner.
+func (c *authClient) parsedFieldURL(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.parsed.String(), nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	if c.httpClient().Timeout <= 0 {
+		// ok: request-url-in-later-error
+		return fmt.Errorf("%s: invalid timeout %v", req.Method, c.httpClient().Timeout)
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("get %v failed", c.parsed)
 }
