@@ -9,8 +9,9 @@ rules:
     mode: taint
     # Why: request-url-error-in-message reads only the constructor's own error branch; this rule covers the rest of the function and follows the URL through assignments.
     pattern-sources:
-      # Why: by-side-effect marks the variable from the constructor on, until it gets another value.
+      # Why: exact limits the mark to the URL variable or field, leaving the receiver clean and letting assignments replace the mark.
       - by-side-effect: true
+        exact: true
         patterns:
           - pattern-either:
               - pattern: http.NewRequestWithContext($CTX, $METHOD, $URL, $BODY)
@@ -18,10 +19,25 @@ rules:
               - pattern: http.NewRequestWithContext($CTX, $METHOD, $URL.String(), $BODY)
               - pattern: newRequestWithContext($CTX, $METHOD, $URL.String(), $BODY)
           - focus-metavariable: $URL
-          # Why: marking a field such as c.authURL also marks c and every call on it.
           - metavariable-regex:
               metavariable: $URL
-              regex: \w+$
+              regex: &urlPlace ^\w+(\.\w+)*$
+      # Why: mark the copied value at the earlier assignment so a later write to the copy can clear it.
+      - exact: true
+        patterns:
+          - pattern-either:
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $URL, $BODY)
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $URL, $BODY)
+          - metavariable-regex:
+              metavariable: $URL
+              regex: *urlPlace
+          - focus-metavariable: $URL
       - patterns:
           - pattern-either:
               - pattern-inside: |
@@ -31,7 +47,7 @@ rules:
                   $REQ, $ERR = newRequestWithContext(...)
                   ...
           - pattern: $REQ.URL
-      # Why: a field or an expression is no variable to mark, so its repeated text is the source.
+      # Why: compound expressions have no storage to mark, so match their repeated text.
       - patterns:
           - pattern-either:
               - pattern-inside: |
@@ -43,7 +59,7 @@ rules:
           - pattern: $URL
           - metavariable-regex:
               metavariable: $URL
-              regex: .*\W
+              regex: ^(?!\w+(\.\w+)*$).*\W
     pattern-sanitizers:
       # Why: the request and its error carry the URL only in fields; without this the response and every later error would count as URL text.
       - by-side-effect: true
