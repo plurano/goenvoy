@@ -137,7 +137,7 @@ type trailerFailure struct{ request string }
 
 // Read returns the protocol error instead of response data.
 func (e trailerFailure) Read([]byte) (int, error) {
-	return 0, &http.ProtocolError{ErrorString: "malformed trailer " + e.request}
+	return 0, errors.New("malformed trailer " + e.request)
 }
 
 // refusedRedirect redirects to a credential-bearing port and simulates a refused dial there.
