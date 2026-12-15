@@ -229,6 +229,38 @@ func (*loopError) Error() string { return "embedded loop" }
 // Timeout reports true.
 func (*loopError) Timeout() bool { return true }
 
+// timeoutField holds a cause and answers Timeout from it through a pointer method, without an Unwrap method.
+type timeoutField struct{ cause error }
+
+// Timeout reports the timeout flag of the DNS error in the cause; it panics when that DNS error is a typed nil.
+func (f *timeoutField) Timeout() bool {
+	dnsErr, ok := f.cause.(*net.DNSError) //nolint:errorlint // Why: reads the cause itself, as a careless custom error does.
+	return ok && dnsErr.IsTimeout
+}
+
+// embedTimeoutField embeds a timeoutField by value, whose Timeout method only its pointer promotes.
+type embedTimeoutField struct{ timeoutField }
+
+// Error returns a fixed text.
+func (*embedTimeoutField) Error() string { return "embedded timeout field" }
+
+// details is optional data without methods that an error can embed.
+type details struct{ code int }
+
+// detailedError embeds optional details, which may be nil, and unwraps to context.Canceled.
+type detailedError struct{ *details }
+
+// Error returns a fixed text, with the code when details are set.
+func (e detailedError) Error() string {
+	if e.details == nil {
+		return "detailed error"
+	}
+	return fmt.Sprintf("detailed error %d", e.code)
+}
+
+// Unwrap returns context.Canceled.
+func (detailedError) Unwrap() error { return context.Canceled }
+
 // netCause is a net.Error under a name that does not clash with its Error method.
 type netCause interface{ net.Error }
 
@@ -271,6 +303,13 @@ func embedCases() []networkCase {
 		{name: "struct over temporary dns error without a cause", cause: func(*http.Request) error {
 			return embedNetError{&net.DNSError{Err: "server misbehaving", IsTemporary: true}}
 		}, check: wantNetTemporary(true)},
+		{name: "struct over nil field without methods", cause: func(*http.Request) error {
+			return detailedError{}
+		}, check: wantCanceled},
+		{name: "pointer to struct over value with typed nil cause", cause: func(*http.Request) error {
+			var dnsErr *net.DNSError
+			return &embedTimeoutField{timeoutField{cause: dnsErr}}
+		}, check: wantNetAnswer(false)},
 		{name: "struct over itself", cause: func(*http.Request) error {
 			loop := &loopError{}
 			loop.loopError = loop
@@ -917,3 +956,11 @@ func wantUnwrapReaches(target error) func(t *testing.T, err error) {
 
 // maxUnwraps bounds the errors.Unwrap steps wantUnwrapReaches takes.
 const maxUnwraps = 16
+
+// wantCanceled fails the test unless err still matches context.Canceled.
+func wantCanceled(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error lost its cancel cause: %v", err)
+	}
+}

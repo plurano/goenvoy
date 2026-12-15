@@ -445,3 +445,18 @@ func (c *keyClient) statusToken(ctx context.Context) (string, string, error) {
 	// ok: credential-url-in-do-error
 	return c.accessToken, resp.Status, nil
 }
+
+// headerToken exercises a credential in a header beside the Do error, which holds no credential.
+func (c *keyClient) headerToken(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	if err != nil {
+		return "", errors.New("build: invalid request URL")
+	}
+	req.Header.Set("Authorization", "Bearer "+c.accessToken)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ok: credential-url-in-do-error
+		return c.accessToken, err
+	}
+	return "", resp.Body.Close()
+}

@@ -316,11 +316,25 @@ func heldBelow(h heldValue) []heldValue {
 		field := h.value.Type().Field(i)
 		// Why: an error without a cause is complete, so a nil error field is no typed nil.
 		cause := h.embedded && field.Type == reflect.TypeFor[error]() && !h.value.Field(i).IsNil()
-		if field.Anonymous || cause {
+		if field.Anonymous && promotes(field.Type) || cause {
 			below = append(below, heldValue{value: h.value.Field(i), embedded: true})
 		}
 	}
 	return below
+}
+
+// promotes reports whether a field of type t, when embedded, gives its struct a method the sanitizer or errors.Is and errors.As call.
+// Why: a nil embedded field without such a method is never read, so the error around it stays readable.
+func promotes(t reflect.Type) bool {
+	if t.Kind() != reflect.Interface && t.Kind() != reflect.Pointer {
+		t = reflect.PointerTo(t)
+	}
+	for _, name := range [...]string{"Error", "Unwrap", "Timeout", "Temporary", "Is", "As"} {
+		if _, ok := t.MethodByName(name); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // nilable reports whether a value of kind k can be nil.
