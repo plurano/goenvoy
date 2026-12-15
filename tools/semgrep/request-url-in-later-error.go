@@ -266,3 +266,51 @@ func measured(ctx context.Context, raw string) error {
 	// ok: request-url-in-later-error
 	return fmt.Errorf("url size %d, secure %t, empty %t, set %t", size, secure, empty, set)
 }
+
+// savedBefore copies the URL before building the request.
+func savedBefore(ctx context.Context, raw string) error {
+	saved := raw
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	if req.ContentLength == 0 {
+		// ruleid: request-url-in-later-error
+		return fmt.Errorf("get %s", saved)
+	}
+	saved = "GET items"
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s failed", saved)
+}
+
+// helperSavedBefore copies the URL into an existing variable before the helper call.
+func helperSavedBefore(ctx context.Context, raw string) error {
+	var saved string
+	saved = raw
+	req, err := newRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return err
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("%s %s", req.Method, saved)
+}
+
+// fieldReassigned replaces a URL with an operation name or another request URL.
+func (c *authClient) fieldReassigned(ctx context.Context, other string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.authURL, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	if req.ContentLength == 0 {
+		c.authURL = "GET items"
+		// ok: request-url-in-later-error
+		return fmt.Errorf("%s failed", c.authURL)
+	}
+	next, err := newRequestWithContext(ctx, http.MethodGet, other, nil)
+	if err != nil {
+		return err
+	}
+	c.authURL = other
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("%s %s failed", next.Method, c.authURL)
+}

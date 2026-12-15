@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -459,4 +461,72 @@ func (c *keyClient) headerToken(ctx context.Context) (string, error) {
 		return c.accessToken, err
 	}
 	return "", resp.Body.Close()
+}
+
+// directDo returns the response and raw transport error together.
+func (c *keyClient) directDo(ctx context.Context) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	return c.http.Do(req)
+}
+
+// directDoContext copies the credential-bearing request before sending it.
+func (c *keyClient) directDoContext(ctx context.Context) (*http.Response, error) {
+	req, err := newRequestWithContext(ctx, http.MethodGet, c.base+"/"+c.apiKey, nil)
+	if err != nil {
+		return nil, err
+	}
+	// ruleid: credential-url-in-do-error
+	return c.http.Do(req.WithContext(ctx))
+}
+
+// directDoHeader keeps credentials out of the URL in both return forms.
+func (c *keyClient) directDoHeader(ctx context.Context, copyRequest bool) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	req.Header.Set("X-Api-Key", c.apiKey)
+	if copyRequest {
+		// ok: credential-url-in-do-error
+		return c.http.Do(req.WithContext(ctx))
+	}
+	// ok: credential-url-in-do-error
+	return c.http.Do(req)
+}
+
+// logDo exercises package functions and logger methods with raw and sanitized errors.
+func (c *keyClient) logDo(ctx context.Context, logger *log.Logger, structured *slog.Logger) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ruleid: credential-url-in-do-error
+		log.Printf("request failed: %v", err)
+		// ok: credential-url-in-do-error
+		log.Printf("request failed: %v", transportCause(err))
+		// ruleid: credential-url-in-do-error
+		logger.Println("request failed", err)
+		// ok: credential-url-in-do-error
+		logger.Println("request failed")
+		// ruleid: credential-url-in-do-error
+		slog.Error("request failed", "error", err)
+		// ok: credential-url-in-do-error
+		slog.Error("request failed", "error", transportCause(err))
+		// ruleid: credential-url-in-do-error
+		structured.WarnContext(ctx, "request failed", "error", err)
+		// ok: credential-url-in-do-error
+		structured.WarnContext(ctx, "request failed", "error", transportCause(err))
+		// ruleid: credential-url-in-do-error
+		slog.Log(ctx, slog.LevelDebug, "request failed", "error", err)
+		// ok: credential-url-in-do-error
+		slog.Log(ctx, slog.LevelDebug, "request failed", "error", transportCause(err))
+		return transportCause(err)
+	}
+	return resp.Body.Close()
 }
