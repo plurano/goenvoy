@@ -18,7 +18,7 @@ COMMENT_PREFIX = re.compile(rb"[ \t]*(/\*|//)")
 WRAPPER = re.compile(rb"\bredactedError\b")
 TRANSPORT = re.compile(rb"\b(?:transportCause|withheldError)\b")
 TRANSPORT_START = b"// withheldError replaces"
-TRANSPORT_LAST = re.compile(rb"func portOf\(")
+TRANSPORT_LAST = re.compile(rb"func boundedTransport\(")
 # Why: Semgrep rule fixtures stand in for the sanitizer and never ship.
 FIXTURES = Path("tools/semgrep")
 NETWORK_TEST = b"func TestNetworkErrorKeepsKeyOut("
@@ -122,14 +122,14 @@ def discover_copies(tracked):
 
 
 def transport_region(path, lines):
-    """Return the transport sanitizer lines of a copy: from the withheldError comment through the closing brace of portOf."""
+    """Return the transport sanitizer lines of a copy: from the withheldError comment through the closing brace of boundedTransport."""
     start = next((index for index, (_, line) in enumerate(lines) if line.startswith(TRANSPORT_START)), None)
     last = next((index for index, (_, line) in enumerate(lines) if TRANSPORT_LAST.match(line)), None)
     if start is None or last is None or last < start:
-        raise ValueError(f"{path}:1: transport sanitizer copy without withheldError comment before portOf")
+        raise ValueError(f"{path}:1: transport sanitizer copy without withheldError comment before boundedTransport")
     close = next((index for index in range(last, len(lines)) if lines[index][1].rstrip(b"\r\n") == b"}"), None)
     if close is None:
-        raise ValueError(f"{path}:{lines[last][0]}: portOf without closing brace")
+        raise ValueError(f"{path}:{lines[last][0]}: boundedTransport without closing brace")
     return lines[start:close + 1]
 
 

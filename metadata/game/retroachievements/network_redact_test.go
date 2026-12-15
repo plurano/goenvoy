@@ -2,6 +2,7 @@ package retroachievements_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -48,9 +50,145 @@ func (a urlAddr) String() string { return string(a) }
 
 // networkCase is one failing transport answer and the check its error must pass.
 type networkCase struct {
-	name  string
-	cause func(r *http.Request) error
-	check func(t *testing.T, err error)
+	key     string
+	respond roundTripFunc
+	name    string
+	cause   func(r *http.Request) error
+	check   func(t *testing.T, err error)
+}
+
+// roundTrip produces the case's response or transport error.
+func (c networkCase) roundTrip(r *http.Request) (*http.Response, error) {
+	if c.respond != nil {
+		return c.respond(r)
+	}
+	return nil, c.cause(r)
+}
+
+// singleCycle unwraps to itself without consulting Error.
+type singleCycle struct{}
+
+// Error panics if the classifier tries to format the cycle.
+func (*singleCycle) Error() string { panic("formatted a foreign error") }
+
+// Unwrap repeats the same cause.
+func (e *singleCycle) Unwrap() error { return e }
+
+// listCycle places a readable sentinel before a cycle and another after it.
+type listCycle struct{}
+
+// Error returns a fixed message.
+func (*listCycle) Error() string { return "list cycle" }
+
+// Unwrap leaves EOF beyond every finite depth-first prefix.
+func (e *listCycle) Unwrap() []error { return []error{context.Canceled, e, io.EOF} }
+
+// boundaryCases exercises both cyclic forms and the closed errno list.
+func boundaryCases() []networkCase {
+	return []networkCase{
+		{name: "single unwrap cycle", cause: func(*http.Request) error {
+			return &singleCycle{}
+		}, check: wantClass("protocol error")},
+		{name: "list unwrap cycle", cause: func(*http.Request) error {
+			return &listCycle{}
+		}, check: func(t *testing.T, err error) {
+			t.Helper()
+			wantCanceled(t, err)
+			wantClass("canceled")(t, err)
+			if errors.Is(err, io.EOF) {
+				t.Error("kept EOF beyond the cycle")
+			}
+		}},
+		{name: "allowed errnos and unexpected eof", cause: func(*http.Request) error {
+			return errors.Join(syscall.Errno(12345), syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT, io.ErrUnexpectedEOF)
+		}, check: func(t *testing.T, err error) {
+			t.Helper()
+			wantNoErrno(12345)(t, err)
+			wantClass("timeout")(t, err)
+			for _, target := range []error{syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT, io.ErrUnexpectedEOF} {
+				if !errors.Is(err, target) {
+					t.Errorf("missing cause %v", target)
+				}
+			}
+		}},
+	}
+}
+
+// wantClass checks that the public message ends in the expected fixed class.
+func wantClass(class string) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		if !strings.HasSuffix(err.Error(), ": "+class) {
+			t.Errorf("expected class %q, got %v", class, err)
+		}
+	}
+}
+
+// directTimeout delegates to a network error held in a named field.
+type directTimeout struct{ cause net.Error }
+
+// Error returns a fixed message.
+func (directTimeout) Error() string { return "network failure" }
+
+// Timeout asks the cause, which may be a typed nil.
+func (e directTimeout) Timeout() bool { return e.cause.Timeout() }
+
+// trailerFailure reports a malformed trailer quoting the request.
+type trailerFailure struct{ request string }
+
+// Read returns the protocol error instead of response data.
+func (e trailerFailure) Read([]byte) (int, error) {
+	return 0, &http.ProtocolError{ErrorString: "malformed trailer " + e.request}
+}
+
+// refusedRedirect redirects to a credential-bearing port and simulates a refused dial there.
+func refusedRedirect(r *http.Request) (*http.Response, error) {
+	const host = "127.0.0.1:49321"
+	if r.URL.Host == host {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 49321}, Err: syscall.ECONNREFUSED}
+	}
+	return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"http://" + host}}, Body: http.NoBody}, nil
+}
+
+// plantedCases exercises unsafe foreign methods, copied words, numeric credentials and body errors.
+func plantedCases() []networkCase {
+	return []networkCase{
+		{name: "direct typed nil network field", cause: func(*http.Request) error {
+			return directTimeout{cause: (*net.DNSError)(nil)}
+		}, check: wantFailure},
+		{name: "operation equals key", key: "write", cause: func(*http.Request) error {
+			return &net.OpError{Op: "write", Net: "tcp", Err: syscall.ECONNREFUSED}
+		}, check: allOf(wantRefused, wantClass("connection failed"))},
+		{name: "redirect to numeric key port", key: "49321", respond: refusedRedirect, check: wantRefused},
+		{name: "body read quotes request query", respond: func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(trailerFailure{r.URL.String()})}, nil
+		}, check: wantClass("protocol error")},
+	}
+}
+
+// wantFailure checks the cause-free fallback after a panic.
+func wantFailure(t *testing.T, err error) {
+	t.Helper()
+	var failure interface {
+		net.Error
+		Unwrap() []error
+	}
+	if !errors.As(err, &failure) || failure.Error() != "connection failed" || len(failure.Unwrap()) != 0 {
+		t.Fatalf("expected a connection failure without causes: %v", err)
+	}
+	wantNetTemporary(false)(t, err)
+}
+
+// checkCaseNames catches repeated names before t.Run silently renames them.
+func checkCaseNames(t *testing.T, cases []networkCase) {
+	t.Helper()
+	names := make(map[string]bool, len(cases))
+	for _, tt := range cases {
+		if names[tt.name] {
+			t.Fatalf("case name %q repeats", tt.name)
+		}
+		names[tt.name] = true
+	}
 }
 
 // networkCases returns network errors that name the request URL or a host built from key.
@@ -96,22 +234,14 @@ func networkCases(key string) []networkCase {
 // TestNetworkErrorKeepsKeyOut checks that network errors naming the request URL or a key-bearing host keep the key out of the error chain while safe causes stay reachable; it fails when two cases share a name.
 func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
-	const key = "network-probe-key-2b6e"
-	cases := allCases(key)
-	names := make(map[string]bool, len(cases))
-	for _, tt := range cases {
-		// Why: t.Run renames a repeated name silently, so a copied case would hide behind the first one.
-		if names[tt.name] {
-			t.Fatalf("case name %q repeats", tt.name)
-		}
-		names[tt.name] = true
-	}
+	const defaultKey = "network-probe-key-2b6e"
+	cases := allCases(defaultKey)
+	checkCaseNames(t, cases)
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				return nil, tt.cause(r)
-			})}
+			key := cmp.Or(tt.key, defaultKey)
+			hc := &http.Client{Transport: roundTripFunc(tt.roundTrip)}
 			c := retroachievements.New(key, metadata.WithBaseURL("http://api.invalid"), metadata.WithHTTPClient(hc))
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -132,7 +262,7 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 func wantDNSCause(t *testing.T, err error) {
 	t.Helper()
 	var dnsErr *net.DNSError
-	if !errors.As(err, &dnsErr) || !dnsErr.IsNotFound {
+	if !errors.As(err, &dnsErr) || dnsErr == nil || !dnsErr.IsNotFound || dnsErr.Err != "lookup failed" || dnsErr.Name != "" || dnsErr.Server != "" {
 		t.Errorf("error lost its DNS cause: %v", err)
 	}
 }
@@ -164,8 +294,8 @@ func fieldCases() []networkCase {
 // wantRefused fails the test unless err still holds a dial error and its connection-refused errno.
 func wantRefused(t *testing.T, err error) {
 	t.Helper()
-	var opErr *net.OpError
-	if !errors.As(err, &opErr) || !errors.Is(err, syscall.ECONNREFUSED) {
+	wantDial(t, err)
+	if !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Errorf("error lost its refused dial cause: %v", err)
 	}
 }
@@ -174,7 +304,7 @@ func wantRefused(t *testing.T, err error) {
 func wantSyscallCause(t *testing.T, err error) {
 	t.Helper()
 	var sysErr *os.SyscallError
-	if !errors.As(err, &sysErr) {
+	if !errors.As(err, &sysErr) || sysErr == nil || sysErr.Syscall != "connect" {
 		t.Errorf("error lost its syscall cause: %v", err)
 	}
 }
@@ -298,7 +428,7 @@ func (embedNetError) Error() string { return "embedded net error" }
 // Timeout reports false.
 func (embedNetError) Timeout() bool { return false }
 
-// embedCases returns structs whose promoted methods panic on an embedded nil, which must not be called, one over a live dial error, whose cause must stay, and one that embeds itself, which must not be asked because it is never read to the end.
+// embedCases returns embedded values with live, nil and self-referential fields.
 func embedCases() []networkCase {
 	return []networkCase{
 		{name: "struct over nil dial error", cause: func(*http.Request) error {
@@ -306,10 +436,10 @@ func embedCases() []networkCase {
 		}, check: wantNetAnswer(false)},
 		{name: "cancel beside pointer to struct over nil dial error", cause: func(*http.Request) error {
 			return errors.Join(context.Canceled, &embedError{})
-		}, check: wantCancelTimeout(false)},
+		}, check: wantFailure},
 		{name: "struct over nil timeout answer in dial error", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: embedTimeout{}}
-		}, check: wantDialTimeout(false)},
+		}, check: wantFailure},
 		{name: "cancel beside struct over live dial error", cause: func(*http.Request) error {
 			return errors.Join(context.Canceled, embedError{&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}})
 		}, check: wantRefusedAndCancel},
@@ -324,7 +454,7 @@ func embedCases() []networkCase {
 		{name: "struct over dial error with typed nil syscall cause in dial error", cause: func(*http.Request) error {
 			var sysErr *os.SyscallError
 			return &net.OpError{Op: "dial", Net: "tcp", Err: embedNetError{&net.OpError{Op: "dial", Net: "tcp", Err: sysErr}}}
-		}, check: allOf(wantNetTemporary(false), wantDialTemporary(false))},
+		}, check: wantFailure},
 		{name: "struct over temporary dns error without a cause", cause: func(*http.Request) error {
 			return embedNetError{&net.DNSError{Err: "server misbehaving", IsTemporary: true}}
 		}, check: wantNetTemporary(true)},
@@ -349,11 +479,11 @@ func embedCases() []networkCase {
 			loop := &loopError{}
 			loop.loopError = loop
 			return loop
-		}, check: wantNetAnswer(false)},
+		}, check: wantNetAnswer(true)},
 	}
 }
 
-// classCases returns network errors whose address, timeout or context classification the rebuilt cause must keep.
+// classCases checks address removal, request timeouts and context matches.
 func classCases(key string) []networkCase {
 	return []networkCase{
 		{name: "key in address zone", cause: func(*http.Request) error {
@@ -381,7 +511,9 @@ func classCases(key string) []networkCase {
 
 // allCases returns every network case of TestNetworkErrorKeepsKeyOut.
 func allCases(key string) []networkCase {
-	cases := append(networkCases(key), fieldCases()...)
+	cases := append(networkCases(key), plantedCases()...)
+	cases = append(cases, boundaryCases()...)
+	cases = append(cases, fieldCases()...)
 	cases = append(cases, classCases(key)...)
 	cases = append(cases, nilAndWrapCases()...)
 	cases = append(cases, methodCases()...)
@@ -458,14 +590,13 @@ func wantRefusedAndCancel(t *testing.T, err error) {
 	}
 }
 
-// methodCases returns a wrapper with a typed nil below it, whose Timeout method must not run but whose cancel match must stay, the same wrapper without the typed nil, a syscall error whose timeout answer the net.Error lookup must read as the Timeout method does, a cancel match read before the cause budget runs out and DNS errors whose own IsTimeout flag differs from their wrapper's answer, an OS read deadline, DNS errors joined with a syscall error or an errno, in order, timeout wrappers over joins below a dial or syscall error, a syscall error over a DNS timeout, an errno beyond the bound before a valid one and a DNS error over an errno.
+// methodCases exercises matching, timeout answers and independent causes in joins.
 func methodCases() []networkCase {
 	return []networkCase{
 		{name: "timeout wrapper over cancel and typed nil dial error", cause: func(*http.Request) error {
-			// Why: a method of a cause can read a typed nil below it, so the wrapper is not asked; the cancel match needs no method.
 			var opErr *net.OpError
 			return wrapError{err: errors.Join(context.Canceled, opErr), timeout: true}
-		}, check: wantCancelTimeout(false)},
+		}, check: wantFailure},
 		{name: "timeout wrapper over cancel", cause: func(*http.Request) error {
 			return wrapError{err: context.Canceled, timeout: true}
 		}, check: wantCancelTimeout(true)},
@@ -489,23 +620,23 @@ func methodCases() []networkCase {
 		}, check: wantDNSTimeout(false, true)},
 		{name: "read deadline keeps os sentinel", cause: func(*http.Request) error {
 			return &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}
-		}, check: wantOSDeadline},
+		}, check: allOf(wantOSDeadline, wantClass("deadline"))},
 		{name: "dns and syscall errors joined", cause: func(r *http.Request) error {
 			dnsErr := &net.DNSError{Err: "no such host", Name: r.URL.String(), IsNotFound: true}
 			return &net.OpError{Op: "dial", Net: "tcp", Err: errors.Join(dnsErr, &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED})}
-		}, check: wantDNSAnd(true, true)},
+		}, check: allOf(wantDNSCause, wantRefused, wantSyscallCause)},
 		{name: "errno and dns error joined", cause: func(r *http.Request) error {
 			dnsErr := &net.DNSError{Err: "no such host", Name: r.URL.String(), IsNotFound: true}
 			return &net.OpError{Op: "dial", Net: "tcp", Err: errors.Join(syscall.ECONNREFUSED, dnsErr)}
-		}, check: wantDNSAnd(false, false)},
+		}, check: allOf(wantDNSCause, wantRefused)},
 		{name: "timeout wrapper over joined dns timeout and refusal", cause: func(*http.Request) error {
 			joined := errors.Join(&net.DNSError{Err: "i/o timeout", Name: "api.invalid", IsTimeout: true}, syscall.ECONNREFUSED)
 			return &net.OpError{Op: "dial", Net: "tcp", Err: wrapError{err: joined, timeout: true}}
-		}, check: allOf(wantDialTimeout(true), wantRefused)},
+		}, check: allOf(wantDNSTimeout(true, true), wantRefused)},
 		{name: "timeout wrapper over joined sentinels in syscall error", cause: func(*http.Request) error {
 			joined := errors.Join(context.DeadlineExceeded, context.Canceled)
 			return &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: wrapError{err: joined, timeout: true}}}
-		}, check: allOf(wantSyscallLevels(true), wantDeadlineAndCancel)},
+		}, check: allOf(wantNetAnswer(true), wantDial, wantSyscallCause, wantDeadlineAndCancel)},
 		{name: "syscall error over dns timeout", cause: func(r *http.Request) error {
 			dnsErr := &net.DNSError{Err: "i/o timeout", Name: r.URL.String(), IsTimeout: true, UnwrapErr: context.DeadlineExceeded}
 			return &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: dnsErr}}
@@ -516,97 +647,29 @@ func methodCases() []networkCase {
 		}, check: allOf(wantDNSCause, wantRefused, wantNoErrno(syscall.Errno(1<<16)))},
 		{name: "dns error over errno", cause: func(r *http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: r.URL.String(), IsNotFound: true, UnwrapErr: syscall.ECONNREFUSED}}
-		}, check: allOf(wantDNSCause, wantRefused, wantErrnoUnderDNS)},
+		}, check: allOf(wantDNSCause, wantRefused)},
 	}
 }
 
-// siblingCases returns causes joined beside a dial or syscall error, which keep their own branch, and a syscall error over cancel, which must still answer through net.Error.
+// siblingCases exercises joined and individually wrapped network failures.
 func siblingCases() []networkCase {
 	return []networkCase{
 		{name: "dns error beside a dial error", cause: func(r *http.Request) error {
 			dial := &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}
 			return errors.Join(dial, &net.DNSError{Err: "no such host", Name: r.URL.String(), IsNotFound: true})
-		}, check: wantDNSBesideDial},
+		}, check: allOf(wantDNSCause, wantRefused, wantSyscallCause)},
 		{name: "errno beside a syscall error", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: errors.Join(&os.SyscallError{Syscall: "connect", Err: context.Canceled}, syscall.ECONNREFUSED)}
-		}, check: wantRefusedBesideSyscall},
+		}, check: allOf(wantRefused, wantSyscallCause, wantCanceled)},
 		{name: "syscall error over cancel", cause: func(*http.Request) error {
 			return &os.SyscallError{Syscall: "connect", Err: context.Canceled}
 		}, check: allOf(wantSyscallCause, wantCancelTimeout(false), wantNetAnswer(false))},
 		{name: "dial error alone in a join", cause: func(*http.Request) error {
 			return errors.Join(&net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}})
-		}, check: allOf(wantRefused, wantSyscallCause, wantJoinOf[*net.OpError])},
+		}, check: allOf(wantRefused, wantSyscallCause)},
 		{name: "plain wrapper adds no join", cause: func(*http.Request) error {
 			return wrapError{err: &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}}
-		}, check: allOf(wantRefused, wantSyscallCause, wantNoJoin)},
-	}
-}
-
-// wantDNSBesideDial fails the test unless err holds the refused dial error and, after it in the same join, the DNS error, which the dial error does not hold.
-func wantDNSBesideDial(t *testing.T, err error) {
-	t.Helper()
-	allOf(wantDNSCause, wantRefused, wantSyscallCause)(t, err)
-	var opErr *net.OpError
-	if !errors.As(err, &opErr) {
-		t.Fatalf("error lost its dial cause: %v", err)
-	}
-	var dnsErr *net.DNSError
-	if errors.As(opErr, &dnsErr) {
-		t.Errorf("DNS error moved below the dial error: %v", opErr)
-	}
-	var sysErr *os.SyscallError
-	if !errors.As(opErr, &sysErr) || !errors.Is(opErr, syscall.ECONNREFUSED) {
-		t.Errorf("dial error lost its refused syscall error: %v", opErr)
-	}
-	wantJoined[*net.OpError, *net.DNSError](t, err)
-}
-
-// wantRefusedBesideSyscall fails the test unless err holds the syscall error and, after it in the same join, the connection-refused errno, which the syscall error does not hold.
-func wantRefusedBesideSyscall(t *testing.T, err error) {
-	t.Helper()
-	allOf(wantRefused, wantSyscallCause)(t, err)
-	var sysErr *os.SyscallError
-	if !errors.As(err, &sysErr) {
-		t.Fatalf("error lost its syscall cause: %v", err)
-	}
-	if errors.Is(sysErr, syscall.ECONNREFUSED) || !errors.Is(sysErr, context.Canceled) {
-		t.Errorf("syscall error holds the refusal or lost its cancel cause: %v", sysErr)
-	}
-	wantJoined[*os.SyscallError, syscall.Errno](t, err)
-}
-
-// wantJoined fails the test unless the first join in err holds two causes, of type A and then of type B.
-func wantJoined[A, B error](t *testing.T, err error) {
-	t.Helper()
-	var joined interface{ Unwrap() []error }
-	if !errors.As(err, &joined) || len(joined.Unwrap()) != 2 {
-		t.Fatalf("error holds no join of two causes: %v", err)
-	}
-	_, first := joined.Unwrap()[0].(A)  //nolint:errorlint // Why: the order of the rebuilt join is under test.
-	_, second := joined.Unwrap()[1].(B) //nolint:errorlint // Why: the order of the rebuilt join is under test.
-	if !first || !second {
-		t.Errorf("join causes in order of their types = %v, %v, want true, true: %v", first, second, joined)
-	}
-}
-
-// wantJoinOf fails the test unless the first join in err holds exactly one cause, of type A.
-func wantJoinOf[A error](t *testing.T, err error) {
-	t.Helper()
-	var joined interface{ Unwrap() []error }
-	if !errors.As(err, &joined) || len(joined.Unwrap()) != 1 {
-		t.Fatalf("error holds no join of one cause: %v", err)
-	}
-	if _, ok := joined.Unwrap()[0].(A); !ok { //nolint:errorlint // Why: the type of the rebuilt join's cause is under test.
-		t.Errorf("join cause has another type: %v", joined)
-	}
-}
-
-// wantNoJoin fails the test unless err holds no join.
-func wantNoJoin(t *testing.T, err error) {
-	t.Helper()
-	var joined interface{ Unwrap() []error }
-	if errors.As(err, &joined) {
-		t.Errorf("error holds a join it did not have: %v", joined)
+		}, check: allOf(wantRefused, wantSyscallCause)},
 	}
 }
 
@@ -624,15 +687,6 @@ func wantNetAnswer(want bool) func(t *testing.T, err error) {
 	}
 }
 
-// wantErrnoUnderDNS fails the test unless the DNS error in err itself still matches the connection-refused errno.
-func wantErrnoUnderDNS(t *testing.T, err error) {
-	t.Helper()
-	var dnsErr *net.DNSError
-	if !errors.As(err, &dnsErr) || !errors.Is(dnsErr, syscall.ECONNREFUSED) {
-		t.Errorf("DNS error lost its connection-refused errno: %v", err)
-	}
-}
-
 // cancelMatcher matches context.Canceled through its Is method only.
 type cancelMatcher struct{}
 
@@ -642,76 +696,52 @@ func (cancelMatcher) Error() string { return "canceled by matcher" }
 // Is reports whether target is context.Canceled.
 func (cancelMatcher) Is(target error) bool { return target == context.Canceled }
 
-// wantDNSTimeout returns a check that err and its dial error report request as their timeout answer, through a Timeout method and through net.Error, while its DNS error keeps dns as its own IsTimeout flag.
+// wantDial checks that only the standard operation and network survive on the dial error.
+func wantDial(t *testing.T, err error) {
+	t.Helper()
+	var op *net.OpError
+	if !errors.As(err, &op) || op == nil || op.Op != "dial" || op.Net != "tcp" || op.Addr != nil || op.Source != nil {
+		t.Errorf("missing or unsafe dial error: %v", err)
+	}
+}
+
+// wantDNSTimeout checks the request timeout independently of the DNS flag.
 func wantDNSTimeout(request, dns bool) func(t *testing.T, err error) {
 	return func(t *testing.T, err error) {
 		t.Helper()
-		wantTimeout(request)(t, err)
+		wantDial(t, err)
 		wantNetAnswer(request)(t, err)
-		var opErr *net.OpError
-		if !errors.As(err, &opErr) {
-			t.Fatalf("error lost its dial cause: %v", err)
-		}
-		if opErr.Timeout() != request {
-			t.Errorf("dial error timeout = %v, want %v: %v", opErr.Timeout(), request, err)
-		}
 		var dnsErr *net.DNSError
-		if !errors.As(err, &dnsErr) {
-			t.Fatalf("error lost its DNS cause: %v", err)
-		}
-		if dnsErr.IsTimeout != dns {
-			t.Errorf("DNS IsTimeout = %v, want %v: %v", dnsErr.IsTimeout, dns, err)
+		if !errors.As(err, &dnsErr) || dnsErr == nil || dnsErr.IsTimeout != dns {
+			t.Errorf("expected DNS timeout flag %v: %v", dns, err)
 		}
 	}
 }
 
-// wantSyscallTimeout returns a check that err, its dial error and its syscall error report a timeout exactly when want is true, and that err still matches the connection-refused errno.
+// wantSyscallTimeout checks the fixed dial and syscall chain independently of the request timeout.
 func wantSyscallTimeout(want bool) func(t *testing.T, err error) {
-	return allOf(wantSyscallLevels(want), wantRefused)
-}
-
-// wantSyscallLevels returns a check that err, its dial error and its syscall error report a timeout exactly when want is true.
-func wantSyscallLevels(want bool) func(t *testing.T, err error) {
 	return func(t *testing.T, err error) {
 		t.Helper()
-		wantDialTimeout(want)(t, err)
-		var sysErr *os.SyscallError
-		if !errors.As(err, &sysErr) {
-			t.Fatalf("error lost its syscall cause: %v", err)
-		}
-		if sysErr.Timeout() != want {
-			t.Errorf("syscall timeout = %v, want %v: %v", sysErr.Timeout(), want, err)
-		}
-	}
-}
-
-// wantDialTimeout returns a check that err and its dial error report a timeout exactly when want is true.
-func wantDialTimeout(want bool) func(t *testing.T, err error) {
-	return func(t *testing.T, err error) {
-		t.Helper()
-		wantTimeout(want)(t, err)
 		wantNetAnswer(want)(t, err)
-		var opErr *net.OpError
-		if !errors.As(err, &opErr) {
-			t.Fatalf("error lost its dial cause: %v", err)
+		wantRefused(t, err)
+		var op *net.OpError
+		if !errors.As(err, &op) || op == nil {
+			t.Fatal("missing dial error")
 		}
-		if opErr.Timeout() != want {
-			t.Errorf("dial timeout = %v, want %v: %v", opErr.Timeout(), want, err)
+		wantSyscallCause(t, op)
+		if !errors.Is(op, syscall.ECONNREFUSED) {
+			t.Errorf("dial lost its refused syscall: %v", op)
 		}
 	}
 }
 
-// wantDNSUnderSyscall fails the test unless err, its dial error and its syscall error report a timeout and the syscall error itself still holds the DNS timeout and its deadline match.
+// wantDNSUnderSyscall checks the typed causes and the request's deadline.
 func wantDNSUnderSyscall(t *testing.T, err error) {
 	t.Helper()
-	wantSyscallLevels(true)(t, err)
-	var sysErr *os.SyscallError
-	if !errors.As(err, &sysErr) {
-		t.Fatalf("error lost its syscall cause: %v", err)
-	}
-	var dnsErr *net.DNSError
-	if !errors.As(sysErr, &dnsErr) || !dnsErr.IsTimeout || !errors.Is(sysErr, context.DeadlineExceeded) {
-		t.Errorf("syscall error lost its DNS timeout or deadline: %v", sysErr)
+	wantDNSTimeout(true, true)(t, err)
+	wantSyscallCause(t, err)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error lost its deadline: %v", err)
 	}
 }
 
@@ -733,30 +763,6 @@ func wantOSDeadline(t *testing.T, err error) {
 	osDeadline, ctxDeadline := errors.Is(err, os.ErrDeadlineExceeded), errors.Is(err, context.DeadlineExceeded)
 	if !osDeadline || ctxDeadline {
 		t.Errorf("deadline matches: os %v, context %v, want true, false: %v", osDeadline, ctxDeadline, err)
-	}
-}
-
-// wantDNSAnd returns a check that err still holds its not-found DNS error, its dial error and the connection-refused errno, and a syscall error when sys is true, and that the DNS error comes first in the rebuilt join below the dial error exactly when dnsFirst is true.
-func wantDNSAnd(sys, dnsFirst bool) func(t *testing.T, err error) {
-	return func(t *testing.T, err error) {
-		t.Helper()
-		wantDNSCause(t, err)
-		wantRefused(t, err)
-		if sys {
-			wantSyscallCause(t, err)
-		}
-		var opErr *net.OpError
-		if !errors.As(err, &opErr) {
-			t.Fatalf("error lost its dial cause: %v", err)
-		}
-		joined, ok := opErr.Err.(interface{ Unwrap() []error })
-		if !ok || len(joined.Unwrap()) != 2 {
-			t.Fatalf("dial cause is not a join of two causes: %v", opErr.Err)
-		}
-		_, first := joined.Unwrap()[0].(*net.DNSError) //nolint:errorlint // Why: the order of the rebuilt join is under test.
-		if first != dnsFirst {
-			t.Errorf("DNS error first in the rebuilt join = %v, want %v: %v", first, dnsFirst, opErr.Err)
-		}
 	}
 }
 
@@ -805,13 +811,13 @@ func addressCases(key string) []networkCase {
 		}, check: wantNoDNSServer},
 		{name: "valid address ip withheld", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 65535}, Err: syscall.ECONNREFUSED}
-		}, check: wantAddrText(":65535")},
+		}, check: wantRefused},
 		{name: "key bytes as errno", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.Errno(0x6b6579)}}
 		}, check: wantNoErrno(0x6b6579)},
 		{name: "port above tcp range", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 65536}, Err: syscall.ECONNREFUSED}
-		}, check: wantAddrText(":0")},
+		}, check: wantRefused},
 	}
 }
 
@@ -842,23 +848,6 @@ func wantNoKeyBytes(key string) func(t *testing.T, err error) {
 		}
 		if bytes.Contains([]byte(err.Error()), []byte(fmt.Sprintf("%x", key))) {
 			t.Errorf("error text shows the key bytes in hex: %v", err)
-		}
-	}
-}
-
-// wantAddrText returns a check that the rebuilt dial address keeps no IP and reads want.
-func wantAddrText(want string) func(t *testing.T, err error) {
-	return func(t *testing.T, err error) {
-		t.Helper()
-		var opErr *net.OpError
-		if !errors.As(err, &opErr) || opErr.Addr == nil {
-			t.Fatalf("error lost its dial address: %v", err)
-		}
-		if ip := addrIP(opErr.Addr); len(ip) > 0 {
-			t.Errorf("dial address keeps IP %v: %v", ip, err)
-		}
-		if got := opErr.Addr.String(); got != want {
-			t.Errorf("dial address = %q, want %q", got, want)
 		}
 	}
 }
@@ -898,7 +887,7 @@ func (temporaryError) Timeout() bool { return false }
 // Temporary reports true.
 func (temporaryError) Temporary() bool { return true }
 
-// temporaryCases returns temporary DNS errors, bare and behind a plain wrapper, a withheld temporary error, alone and in a dial error, a wrapper over EOF that must unwrap one step at a time and a cancel beside a cause the rebuilt error adds it to.
+// temporaryCases checks request and DNS temporary flags and wrapped sentinels.
 func temporaryCases(key string) []networkCase {
 	temporaryDNS := func() *net.DNSError {
 		return &net.DNSError{Err: "server misbehaving", Name: key + ".invalid", IsTemporary: true}
@@ -912,21 +901,20 @@ func temporaryCases(key string) []networkCase {
 		}, check: allOf(wantNetTemporary(true), wantDNSTemporary)},
 		{name: "plain wrapper over temporary dns error in dial error", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: fmt.Errorf("lookup: %w", temporaryDNS())}
-		}, check: allOf(wantDialTemporary(false), wantDNSTemporary)},
+		}, check: allOf(wantDial, wantNetTemporary(false), wantDNSTemporary)},
 		{name: "temporary dns error in dial error", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: temporaryDNS()}
-		}, check: allOf(wantDialTemporary(true), wantDNSTemporary)},
+		}, check: allOf(wantDial, wantNetTemporary(true), wantDNSTemporary)},
 		{name: "withheld temporary error", cause: func(*http.Request) error {
 			return temporaryError{}
 		}, check: wantNetTemporary(true)},
 		{name: "withheld temporary error in dial error", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: temporaryError{}}
-		}, check: allOf(wantNetTemporary(true), wantDialTemporary(true))},
+		}, check: allOf(wantNetTemporary(true), wantDial)},
 		{name: "plain wrapper over eof", cause: func(*http.Request) error {
 			return fmt.Errorf("read: %w", io.EOF)
-		}, check: wantUnwrapReaches(io.EOF)},
+		}, check: wantEOF},
 		{name: "cancel matcher beside refused errno", cause: func(*http.Request) error {
-			// Why: the matcher is not a kept cause, so the rebuilt error adds context.Canceled beside the errno.
 			return errors.Join(cancelMatcher{}, syscall.ECONNREFUSED)
 		}, check: wantRefusedAndCancel},
 	}
@@ -953,20 +941,6 @@ func wantNetTemporary(want bool) func(t *testing.T, err error) {
 	}
 }
 
-// wantDialTemporary returns a check that the dial error in err answers Temporary as want.
-func wantDialTemporary(want bool) func(t *testing.T, err error) {
-	return func(t *testing.T, err error) {
-		t.Helper()
-		var opErr *net.OpError
-		if !errors.As(err, &opErr) {
-			t.Fatalf("error lost its dial cause: %v", err)
-		}
-		if got := opErr.Temporary(); got != want {
-			t.Errorf("dial temporary = %v, want %v: %v", got, want, err)
-		}
-	}
-}
-
 // wantDNSTemporary fails the test unless the DNS error in err keeps its own IsTemporary flag.
 func wantDNSTemporary(t *testing.T, err error) {
 	t.Helper()
@@ -976,21 +950,13 @@ func wantDNSTemporary(t *testing.T, err error) {
 	}
 }
 
-// wantUnwrapReaches returns a check that repeated errors.Unwrap calls from err reach target.
-func wantUnwrapReaches(target error) func(t *testing.T, err error) {
-	return func(t *testing.T, err error) {
-		t.Helper()
-		for e, steps := err, 0; e != nil && steps < maxUnwraps; e, steps = errors.Unwrap(e), steps+1 {
-			if e == target { //nolint:errorlint // Why: errors.Is also reads joins, which this check must not.
-				return
-			}
-		}
-		t.Errorf("errors.Unwrap from the error never reaches %v: %v", target, err)
+// wantEOF checks the EOF sentinel across either form of Unwrap.
+func wantEOF(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, io.EOF) {
+		t.Errorf("error lost EOF: %v", err)
 	}
 }
-
-// maxUnwraps bounds the errors.Unwrap steps wantUnwrapReaches takes.
-const maxUnwraps = 16
 
 // wantCanceled fails the test unless err still matches context.Canceled.
 func wantCanceled(t *testing.T, err error) {

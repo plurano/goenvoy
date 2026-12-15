@@ -27,8 +27,8 @@ func assertNoKeyInChain(t *testing.T, err error, key string) {
 		if e == nil {
 			continue
 		}
-		if strings.Contains(e.Error(), key) {
-			t.Errorf("error chain leaks the key at cause %d: %v", seen, e)
+		if text := e.Error(); strings.Contains(text, key) || strings.Contains(text, "://") {
+			t.Errorf("error chain leaks the key or a URL at cause %d", seen)
 		}
 		switch w := e.(type) { //nolint:errorlint // Why: reads one cause at a time; the loop walks the rest.
 		case *url.Error:
@@ -75,7 +75,7 @@ func redirectClient(t *testing.T) *http.Client {
 	return &http.Client{Transport: redirectRecorder{base: transport}}
 }
 
-// wantRedirectRead fails the test unless the client read the redirect response and err is the withheld redirect error: no deadline, cancel, timeout, read error or EOF.
+// wantRedirectRead checks that a confirmed malformed redirect reports a protocol error.
 func wantRedirectRead(t *testing.T, answered bool, err error) {
 	t.Helper()
 	if !answered {
@@ -85,13 +85,12 @@ func wantRedirectRead(t *testing.T, answered bool, err error) {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || (errors.As(err, &netErr) && netErr.Timeout()) {
 		t.Fatalf("request ended by a deadline, cancel or timeout: %v", err)
 	}
-	// Why: a failed read after the first byte surfaces as a read error or EOF; only the malformed Location leaves the withheld error alone.
 	var opErr *net.OpError
 	if errors.As(err, &opErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("request failed while reading the response: %v", err)
 	}
-	if !strings.Contains(err.Error(), "cause withheld because it may repeat the request URL") {
-		t.Fatalf("error is not the withheld redirect error: %v", err)
+	if !strings.HasSuffix(err.Error(), ": protocol error") {
+		t.Fatalf("expected a redirect protocol error: %v", err)
 	}
 }
 

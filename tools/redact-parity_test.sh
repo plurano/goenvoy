@@ -120,7 +120,7 @@ expect_refusal 'parse error in the exception' "$exception:4:" "${SUT[@]}"
 
 printf 'package standalone\n\n%s\n' "$wrapper_and_span" >"$exception"
 
-transport_source=$'// withheldError replaces a cause.\ntype withheldError struct{}\n\nfunc transportCause(err error) error { return err }\n\nfunc portOf(port int) int {\n\treturn port\n}'
+transport_source=$'// withheldError replaces a cause.\ntype withheldError struct{}\n\nfunc transportCause(err error) error { return err }\n\nfunc boundedTransport(err error) (error, bool) {\n\treturn err, true\n}'
 mkdir -p tone ttwo tools/semgrep
 # Why: a Semgrep rule fixture names the sanitizer without being a copy of it.
 printf 'package fixture\n\nfunc transportCause(err error) error { return err }\n' >tools/semgrep/rule.go
@@ -148,7 +148,7 @@ expect_refusal 'network tests without the client test' 'ttwo/network_redact_test
 printf 'package ttwo\n\n%s\n' "${network_tests/CLIENT/ttwo.New()}" >ttwo/network_redact_test.go
 printf 'package ttwo\n\n%s\n' "${transport_source/return err/return nil}" >ttwo/client.go
 expect_refusal 'transport sanitizer drift' 'ttwo/client.go:6: transport sanitizer differs' "${SUT[@]}"
-printf 'package ttwo\n\n%s\n' "${transport_source/return port/return 0}" >ttwo/client.go
+printf 'package ttwo\n\n%s\n' "${transport_source/return err, true/return err, false}" >ttwo/client.go
 expect_refusal 'transport sanitizer drift in its last function' 'ttwo/client.go:9: transport sanitizer differs' "${SUT[@]}"
 printf 'package ttwo\n\ntype withheldError struct{}\n' >ttwo/client.go
 expect_refusal 'transport sanitizer name outside a full copy' 'ttwo/client.go:1: transport sanitizer copy without withheldError comment' "${SUT[@]}"
