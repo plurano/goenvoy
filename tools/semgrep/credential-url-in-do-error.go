@@ -1,0 +1,462 @@
+package fixture
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+// keyClient stands for a client that holds credentials.
+type keyClient struct {
+	base         string
+	apiKey       string
+	userPassword string
+	clientSecret string
+	accessToken  string
+	http         *http.Client
+}
+
+// authParams returns the credential query parameters.
+func (c *keyClient) authParams() url.Values { return url.Values{"t": {c.userPassword}} }
+
+// redactError stands for a module redactor.
+func (c *keyClient) redactError(error) error { return errors.New("withheld") }
+
+// querySet exercises a credential set under a parameter name no list guesses.
+func (c *keyClient) querySet(ctx context.Context, params url.Values) error {
+	params.Set("y", c.apiKey)
+	u := c.base + "/x?" + params.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ruleid: credential-url-in-do-error
+		return fmt.Errorf("request: %w", err)
+	}
+	return resp.Body.Close()
+}
+
+// queryAdd exercises url.Values.Add, the assignment form and a bare return.
+func (c *keyClient) queryAdd(ctx context.Context) (*http.Response, error) {
+	params := url.Values{}
+	params.Add("pw", c.userPassword)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?"+params.Encode(), http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	var resp *http.Response
+	resp, err = c.http.Do(req)
+	if err != nil {
+		// ruleid: credential-url-in-do-error
+		return nil, err
+	}
+	return resp, nil
+}
+
+// pathKey exercises a credential in the URL path.
+func (c *keyClient) pathKey(ctx context.Context, endpoint string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/"+c.apiKey+"/"+endpoint, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ruleid: credential-url-in-do-error
+		return errors.Join(errors.New("request"), err)
+	}
+	return resp.Body.Close()
+}
+
+// appended exercises a credential appended under a condition and the error text.
+func (c *keyClient) appended(ctx context.Context, path string) error {
+	u := c.base + path
+	if c.accessToken != "" {
+		u += "?access_token=" + url.QueryEscape(c.accessToken)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ruleid: credential-url-in-do-error
+		return errors.New("request: " + err.Error())
+	}
+	return resp.Body.Close()
+}
+
+// helperParams exercises credentials from the authParams helper and an error-only return.
+func (c *keyClient) helperParams(ctx context.Context) error {
+	u := c.base + "?" + c.authParams().Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ruleid: credential-url-in-do-error
+		return err
+	}
+	return resp.Body.Close()
+}
+
+// redacted exercises an error that passes through the module redactor, and a later error that holds no URL.
+func (c *keyClient) redacted(ctx context.Context, params url.Values) ([]byte, error) {
+	params.Set("apikey", c.apiKey)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?"+params.Encode(), http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ok: credential-url-in-do-error
+		return nil, fmt.Errorf("request: %w", c.redactError(err))
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		// ok: credential-url-in-do-error
+		return nil, fmt.Errorf("read: %w", err)
+	}
+	return body, nil
+}
+
+// headerKey exercises credentials in headers, which a transport error does not repeat.
+func (c *keyClient) headerKey(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	req.Header.Set("X-Api-Key", c.apiKey)
+	req.Header.Add("Authorization", "Bearer "+c.accessToken)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ok: credential-url-in-do-error
+		return fmt.Errorf("request: %w", err)
+	}
+	return resp.Body.Close()
+}
+
+// formBody exercises a credential in a form body.
+func (c *keyClient) formBody(ctx context.Context) error {
+	form := url.Values{}
+	form.Set("client_secret", c.clientSecret)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base, strings.NewReader(form.Encode()))
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ok: credential-url-in-do-error
+		return fmt.Errorf("token request: %w", err)
+	}
+	return resp.Body.Close()
+}
+
+// bytesBody exercises a credential in a byte body.
+func (c *keyClient) bytesBody(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base, bytes.NewReader([]byte(c.userPassword)))
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ok: credential-url-in-do-error
+		return fmt.Errorf("login: %w", err)
+	}
+	return resp.Body.Close()
+}
+
+// bufferBody exercises a credential in a buffer body.
+func (c *keyClient) bufferBody(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base, bytes.NewBufferString(c.userPassword))
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ok: credential-url-in-do-error
+		return fmt.Errorf("login: %w", err)
+	}
+	return resp.Body.Close()
+}
+
+// newBufferBody exercises a credential in a body built with bytes.NewBuffer before the request.
+func (c *keyClient) newBufferBody(ctx context.Context) error {
+	body := bytes.NewBuffer([]byte(c.userPassword))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base, body)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ok: credential-url-in-do-error
+		return fmt.Errorf("login: %w", err)
+	}
+	return resp.Body.Close()
+}
+
+// bufferedURL exercises a credential that passes through a buffer into the URL.
+func (c *keyClient) bufferedURL(ctx context.Context) error {
+	u := c.base + "/" + bytes.NewBufferString(c.apiKey).String()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ruleid: credential-url-in-do-error
+		return fmt.Errorf("request: %w", err)
+	}
+	return resp.Body.Close()
+}
+
+// aliasReturned exercises a Do error returned through another variable.
+func (c *keyClient) aliasReturned(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		saved := err
+		// ruleid: credential-url-in-do-error
+		return saved
+	}
+	return resp.Body.Close()
+}
+
+// aliasWrapped exercises an alias that is wrapped beside a nil result.
+func (c *keyClient) aliasWrapped(ctx context.Context) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ruleid: credential-url-in-do-error
+		wrapped := fmt.Errorf("request: %w", err)
+		// ruleid: credential-url-in-do-error
+		return nil, wrapped
+	}
+	return resp, nil
+}
+
+// transportCause stands for the transport sanitizer.
+func transportCause(error) error { return errors.New("withheld") }
+
+// aliasRedacted exercises an alias of the sanitized error.
+func (c *keyClient) aliasRedacted(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		cause := transportCause(err)
+		// ok: credential-url-in-do-error
+		return fmt.Errorf("request: %w", cause)
+	}
+	return resp.Body.Close()
+}
+
+// wrapperBody exercises a credential in the body argument of the request helper that redacts URL errors.
+func (c *keyClient) wrapperBody(ctx context.Context) error {
+	req, err := newRequestWithContext(ctx, http.MethodPost, c.base, bytes.NewReader([]byte(c.apiKey)))
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ok: credential-url-in-do-error
+		return fmt.Errorf("login: %w", err)
+	}
+	return resp.Body.Close()
+}
+
+// retried exercises a wrapped Do error that a retry loop stores and returns after the loop.
+func (c *keyClient) retried(ctx context.Context) error {
+	var last error
+	for range 3 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		if err != nil {
+			return errors.New("build: invalid request URL")
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			// ruleid: credential-url-in-do-error
+			last = fmt.Errorf("attempt: %w", err)
+			continue
+		}
+		return resp.Body.Close()
+	}
+	// ruleid: credential-url-in-do-error
+	return last
+}
+
+// retriedBare exercises a bare Do error stored in a retry loop.
+func (c *keyClient) retriedBare(ctx context.Context) error {
+	var last error
+	for range 3 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		if err != nil {
+			return errors.New("build: invalid request URL")
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			last = err
+			continue
+		}
+		return resp.Body.Close()
+	}
+	// ruleid: credential-url-in-do-error
+	return last
+}
+
+// retriedJoined exercises a Do error joined and stored in a retry loop.
+func (c *keyClient) retriedJoined(ctx context.Context) error {
+	var last error
+	for range 3 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		if err != nil {
+			return errors.New("build: invalid request URL")
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			last = errors.Join(errors.New("attempt"), err)
+			continue
+		}
+		return resp.Body.Close()
+	}
+	// ruleid: credential-url-in-do-error
+	return last
+}
+
+// retriedText exercises the text of a Do error stored in a retry loop.
+func (c *keyClient) retriedText(ctx context.Context) error {
+	var last error
+	for range 3 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		if err != nil {
+			return errors.New("build: invalid request URL")
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			last = errors.New(err.Error())
+			continue
+		}
+		return resp.Body.Close()
+	}
+	// ruleid: credential-url-in-do-error
+	return last
+}
+
+// retriedList exercises Do errors collected in a retry loop.
+func (c *keyClient) retriedList(ctx context.Context) error {
+	var errs []error
+	for range 3 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		if err != nil {
+			return errors.New("build: invalid request URL")
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		return resp.Body.Close()
+	}
+	// ruleid: credential-url-in-do-error
+	return errors.Join(errs...)
+}
+
+// retriedRedacted exercises a sanitized Do error stored in a retry loop.
+func (c *keyClient) retriedRedacted(ctx context.Context) error {
+	var last error
+	for range 3 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		if err != nil {
+			return errors.New("build: invalid request URL")
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			// ok: credential-url-in-do-error
+			last = fmt.Errorf("attempt: %w", transportCause(err))
+			continue
+		}
+		return resp.Body.Close()
+	}
+	// ok: credential-url-in-do-error
+	return last
+}
+
+// retriedLater exercises a Do error that a retry loop stores and the return sanitizes.
+func (c *keyClient) retriedLater(ctx context.Context) error {
+	var last error
+	for range 3 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		if err != nil {
+			return errors.New("build: invalid request URL")
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			last = err
+			continue
+		}
+		return resp.Body.Close()
+	}
+	// ok: credential-url-in-do-error
+	return fmt.Errorf("request: %w", transportCause(last))
+}
+
+// logged exercises a wrapped Do error handed to a logger.
+func (c *keyClient) logged(ctx context.Context, logf func(args ...any)) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ruleid: credential-url-in-do-error
+		logf(fmt.Errorf("request: %w", err))
+		return
+	}
+	if err := resp.Body.Close(); err != nil {
+		logf("close response body")
+	}
+}
+
+// statusToken exercises a credential and a response that are returned without the Do error.
+func (c *keyClient) statusToken(ctx context.Context) (string, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return "", "", errors.New("build: invalid request URL")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", "", transportCause(err)
+	}
+	// ok: credential-url-in-do-error
+	return c.accessToken, resp.Status, nil
+}
+
+// headerToken exercises a credential in a header beside the Do error, which holds no credential.
+func (c *keyClient) headerToken(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	if err != nil {
+		return "", errors.New("build: invalid request URL")
+	}
+	req.Header.Set("Authorization", "Bearer "+c.accessToken)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ok: credential-url-in-do-error
+		return c.accessToken, err
+	}
+	return "", resp.Body.Close()
+}
