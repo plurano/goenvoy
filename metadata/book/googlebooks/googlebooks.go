@@ -439,8 +439,9 @@ func dialCause(err error, call, rebuilt *os.SyscallError, errnos []error) error 
 	if nested == call && rebuilt != nil {
 		return rebuilt
 	}
-	// Why: a different syscall matched first in the outer join, so use only the dial's bounded causes.
-	return &os.SyscallError{Syscall: "connect", Err: fixedCause(err, bounded, complete, errnos)}
+	// Why: sibling errnos in the dial do not belong to this syscall.
+	bounded, complete = boundedTransport(nested.Err)
+	return &os.SyscallError{Syscall: "connect", Err: fixedCause(nested.Err, bounded, complete, errnos)}
 }
 
 // fixedCause selects a trusted value or preserves only the immediate cause's timeout answer.
@@ -452,6 +453,9 @@ func fixedCause(err, bounded error, complete bool, errnos []error) error {
 	}
 	if errors.Is(bounded, os.ErrDeadlineExceeded) {
 		return os.ErrDeadlineExceeded
+	}
+	if errors.Is(bounded, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
 	}
 	timeout, ok := err.(interface{ Timeout() bool })
 	return withheldTimeout(complete && ok && timeout.Timeout())
@@ -485,10 +489,23 @@ func transportClass(causes []error, timeout, connection bool) string {
 // shallowCause hides Unwrap so a foreign method cannot change the tree between searches.
 type shallowCause struct{ error }
 
-// Is forwards a wrapper's own match without following its children again.
+// Is checks wrapper identity and custom matches without revisiting children.
 func (c shallowCause) Is(target error) bool {
+	if sameError(c.error, target) {
+		return true
+	}
 	m, ok := c.error.(interface{ Is(error) bool })
 	return ok && m.Is(target)
+}
+
+// sameError compares one node and treats uncomparable values as unequal.
+func sameError(node, target error) (equal bool) {
+	defer func() {
+		if recover() != nil { //nolint:forbidigo // Why: foreign errors can contain slices or other uncomparable fields.
+			equal = false
+		}
+	}()
+	return node == target //nolint:errorlint // Why: errors.Is would traverse the original children again.
 }
 
 // As checks direct assignability before consulting a wrapper's custom match.

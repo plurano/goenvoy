@@ -203,7 +203,8 @@ func typedCases() []networkCase {
 		}, check: wantSeparateErrnos},
 		{name: "dial after unrelated syscall", cause: func(*http.Request) error {
 			other := &os.SyscallError{Syscall: "read", Err: syscall.ECONNRESET}
-			dial := &net.OpError{Op: "dial", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ETIMEDOUT}}
+			nested := &os.SyscallError{Syscall: "connect", Err: syscall.ETIMEDOUT}
+			dial := &net.OpError{Op: "dial", Err: errors.Join(nested, syscall.ECONNREFUSED)}
 			return errors.Join(other, dial)
 		}, check: wantNestedErrno},
 		{name: "dial and syscall keep dns timeout", cause: func(r *http.Request) error {
@@ -212,29 +213,50 @@ func typedCases() []networkCase {
 		}, check: allOf(wantDNSTimeout(true, true), wantTypedTimeout)},
 		{name: "dial keeps os deadline", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}
-		}, check: wantDialDeadline},
+		}, check: wantDialDeadline(os.ErrDeadlineExceeded)},
+		{name: "dial with expired context", cause: func(r *http.Request) error {
+			ctx, cancel := context.WithDeadline(r.Context(), time.Unix(0, 0))
+			defer cancel()
+			var dialer net.Dialer
+			conn, err := dialer.DialContext(ctx, "tcp", "127.0.0.1:1")
+			if err == nil {
+				return errors.Join(errors.New("unexpected successful dial"), conn.Close())
+			}
+			return err
+		}, check: wantDialDeadline(context.DeadlineExceeded)},
 		{name: "unwrap joined sentinels", cause: func(*http.Request) error {
 			return errors.Join(io.EOF, context.Canceled)
 		}, check: allOf(wantCanceled, wantEOF, wantJoined)},
 	}
 }
 
-// wantNestedErrno checks that an earlier syscall cannot supply the dial errno.
+// wantNestedErrno checks the first syscall and the dial's nested syscall independently.
 func wantNestedErrno(t *testing.T, err error) {
 	t.Helper()
+	var first, nested *os.SyscallError
+	if !errors.As(err, &first) || !errors.Is(first, syscall.ECONNRESET) || errors.Is(first, syscall.ETIMEDOUT) {
+		t.Error("first syscall lost its reset errno or borrowed the dial timeout")
+	}
 	var op *net.OpError
-	var call *os.SyscallError
-	if !errors.As(err, &op) || !errors.As(op, &call) || !errors.Is(call, syscall.ETIMEDOUT) || errors.Is(call, syscall.ECONNRESET) {
-		t.Error("dial lost its own nested syscall errno")
+	if !errors.As(err, &op) || !errors.As(op, &nested) {
+		t.Fatal("missing dial or nested syscall")
+	}
+	if !errors.Is(nested, syscall.ETIMEDOUT) || errors.Is(nested, syscall.ECONNRESET) || errors.Is(nested, syscall.ECONNREFUSED) {
+		t.Error("nested syscall lost its timeout errno or borrowed a sibling errno")
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Error("request lost the sibling refusal")
 	}
 }
 
-// wantDialDeadline checks the OS deadline on the extracted dial error.
-func wantDialDeadline(t *testing.T, err error) {
-	t.Helper()
-	var op *net.OpError
-	if !errors.As(err, &op) || !errors.Is(op, os.ErrDeadlineExceeded) || !op.Timeout() {
-		t.Error("dial lost its OS deadline")
+// wantDialDeadline checks the deadline sentinel and timeout on the extracted dial error.
+func wantDialDeadline(deadline error) func(*testing.T, error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		var op *net.OpError
+		if !errors.As(err, &op) || !errors.Is(op, deadline) || !op.Timeout() {
+			t.Errorf("dial lost deadline %v or its timeout", deadline)
+		}
 	}
 }
 
@@ -287,15 +309,15 @@ func wantTypedTimeout(t *testing.T, err error) {
 	}
 }
 
-// wantJoined checks the fixed order of the causes exposed by a single unwrap.
+// wantJoined checks the join and its immediate children after two single unwraps.
 func wantJoined(t *testing.T, err error) {
 	t.Helper()
-	var joined interface{ Unwrap() []error }
-	if !errors.As(errors.Unwrap(errors.Unwrap(err)), &joined) {
+	joined, ok := errors.Unwrap(errors.Unwrap(err)).(interface{ Unwrap() []error })
+	if !ok {
 		t.Fatal("sequential unwrap missed the joined causes")
 	}
 	causes := joined.Unwrap()
-	if len(causes) != 2 || !errors.Is(causes[0], context.Canceled) || !errors.Is(causes[1], io.EOF) {
+	if len(causes) != 2 || causes[0] != context.Canceled || causes[1] != io.EOF { //nolint:errorlint // Why: require the exact children in order.
 		t.Error("unexpected joined cause order")
 	}
 }
@@ -325,11 +347,11 @@ func plantedCases() []networkCase {
 // wantFailure checks the cause-free fallback after a panic.
 func wantFailure(t *testing.T, err error) {
 	t.Helper()
-	var failure interface {
+	failure, ok := errors.Unwrap(err).(interface { //nolint:errorlint // Why: require the direct cause of the public operation.
 		net.Error
 		Unwrap() error
-	}
-	if !errors.As(err, &failure) || failure.Error() != "connection failed" || failure.Unwrap() != nil {
+	})
+	if !ok || failure.Error() != "connection failed" || failure.Unwrap() != nil {
 		t.Fatalf("expected a connection failure without causes: %v", err)
 	}
 	wantNetTemporary(false)(t, err)
