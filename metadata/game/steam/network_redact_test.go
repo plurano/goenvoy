@@ -549,12 +549,14 @@ func wantRefused(t *testing.T, err error) {
 	}
 }
 
-// wantSyscallCause fails the test unless err still holds a syscall error.
+// wantSyscallCause checks for a connect syscall without the request context deadline.
 func wantSyscallCause(t *testing.T, err error) {
 	t.Helper()
 	var sysErr *os.SyscallError
 	if !errors.As(err, &sysErr) || sysErr == nil || sysErr.Syscall != "connect" {
 		t.Errorf("error lost its syscall cause: %v", err)
+	} else if errors.Is(sysErr, context.DeadlineExceeded) {
+		t.Error("rebuilt syscall kept context deadline")
 	}
 }
 
@@ -946,12 +948,14 @@ func (cancelMatcher) Error() string { return "canceled by matcher" }
 // Is reports whether target is context.Canceled.
 func (cancelMatcher) Is(target error) bool { return target == context.Canceled }
 
-// wantDial checks that only the standard operation and network survive on the dial error.
+// wantDial checks the fixed dial fields and excludes the request context deadline.
 func wantDial(t *testing.T, err error) {
 	t.Helper()
 	var op *net.OpError
 	if !errors.As(err, &op) || op == nil || op.Op != "dial" || op.Net != "tcp" || op.Addr != nil || op.Source != nil {
 		t.Errorf("missing or unsafe dial error: %v", err)
+	} else if errors.Is(op, context.DeadlineExceeded) {
+		t.Error("rebuilt dial kept context deadline")
 	}
 }
 
@@ -1028,11 +1032,17 @@ func wantCancelTimeout(want bool) func(t *testing.T, err error) {
 	}
 }
 
-// wantNoSyscallTimeout checks that a join wrapping a deadline gives no syscall timeout.
+// wantNoSyscallTimeout checks that the syscall retains neither the joined context deadline nor a timeout.
 func wantNoSyscallTimeout(t *testing.T, err error) {
 	t.Helper()
 	var call *os.SyscallError
-	if !errors.As(err, &call) || call.Timeout() {
+	if !errors.As(err, &call) || call == nil {
+		t.Fatal("missing syscall error")
+	}
+	if errors.Is(call, context.DeadlineExceeded) {
+		t.Error("rebuilt syscall kept context deadline")
+	}
+	if call.Timeout() {
 		t.Error("expected a syscall without a timeout")
 	}
 }
