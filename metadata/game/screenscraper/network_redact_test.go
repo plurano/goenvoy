@@ -182,12 +182,12 @@ func failedRead(err error) roundTripFunc {
 	}
 }
 
-// wantMatch checks that a trusted sentinel survives sanitization.
+// wantMatch checks that a target still matches after sanitization.
 func wantMatch(target error) func(*testing.T, error) {
 	return func(t *testing.T, err error) {
 		t.Helper()
 		if !errors.Is(err, target) {
-			t.Errorf("missing cause %v", target)
+			t.Errorf("missing match for %T", target)
 		}
 	}
 }
@@ -220,6 +220,46 @@ func responseCases(key string) []networkCase {
 		{name: "body closed pipe", respond: failedRead(io.ErrClosedPipe), check: wantMatch(io.ErrClosedPipe)},
 		{name: "transport scheme mismatch", cause: func(*http.Request) error { return http.ErrSchemeMismatch }, check: wantMatch(http.ErrSchemeMismatch)},
 	}
+}
+
+// identityCases exercises caller errors and standard matches outside the rebuilt causes.
+func identityCases(key string) []networkCase {
+	stop := errors.New("caller stopped request")
+	private := timeoutError{text: key}
+	return []networkCase{
+		{name: "transport caller cancel cause", respond: func(r *http.Request) (*http.Response, error) {
+			ctx, cancel := context.WithCancelCause(r.Context())
+			cancel(stop)
+			return (&http.Transport{}).RoundTrip(r.WithContext(ctx))
+		}, check: wantMatch(stop)},
+		dialErrnoCase("dial EACCES", syscall.EACCES, wantMatch(os.ErrPermission)),
+		dialErrnoCase("dial EPIPE", syscall.EPIPE),
+		dialErrnoCase("dial EADDRNOTAVAIL", syscall.EADDRNOTAVAIL),
+		{name: "body line too long", respond: failedRead(http.ErrLineTooLong), check: wantMatch(http.ErrLineTooLong)},
+		{name: "body custom Is", respond: failedRead(http.ErrNotSupported), check: wantMatch(errors.ErrUnsupported)},
+		{name: "body private identity", respond: failedRead(prefixJoin{private, &private}), check: func(t *testing.T, err error) {
+			t.Helper()
+			wantMatch(private)(t, err)
+			if !errors.Is(err, &private) || errors.Is(err, &timeoutError{text: key}) {
+				t.Error("expected only the original pointer to match")
+			}
+			cause := errors.Unwrap(err)
+			if errors.As(err, new(timeoutError)) || errors.As(err, new(*timeoutError)) || errors.Unwrap(cause) != nil {
+				t.Error("exposed the private cause")
+			}
+			if strings.Contains(fmt.Sprintf("%#v", cause), key) {
+				t.Error("formatted the private cause")
+			}
+		}},
+	}
+}
+
+// dialErrnoCase checks the request match independently of the rebuilt dial and syscall.
+func dialErrnoCase(name string, errno syscall.Errno, checks ...func(*testing.T, error)) networkCase {
+	checks = append(checks, wantDial, wantSyscallCause, wantPrivateErrno(errno))
+	return networkCase{name: name, cause: func(*http.Request) error {
+		return &net.OpError{Op: "dial", Err: &os.SyscallError{Syscall: "connect", Err: errno}}
+	}, check: allOf(checks...)}
 }
 
 // singleCycle unwraps to itself without consulting Error.
@@ -283,7 +323,25 @@ func prefixCases(t *testing.T) []networkCase {
 	cut := func(leaf error) roundTripFunc {
 		return failedRead(prefixJoin{foreign, leaf, &singleCycle{}})
 	}
+	call := &os.SyscallError{Syscall: "connect", Err: syscall.EACCES}
+	dial := &net.OpError{Op: "dial", Err: call}
+	visited := errors.New("visited")
+	unseen := errors.New("unseen")
+	wide := make(prefixJoin, 64)
+	for i := range wide {
+		wide[i] = io.EOF
+	}
+	wide[0], wide[1], wide[63] = foreign, visited, unseen
+	aliases := prefixJoin{syscall.EEXIST, syscall.ENOENT, syscall.ENOSYS}
 	return []networkCase{
+		{name: "cut with errno aliases", respond: cut(aliases), check: allOf(wantMatch(os.ErrExist), wantMatch(os.ErrNotExist), wantMatch(errors.ErrUnsupported))},
+		{name: "cut with dial identity", respond: cut(dial), check: allOf(wantMatch(dial), wantMatch(call), wantMatch(syscall.EACCES), wantMatch(os.ErrPermission), wantNoCustomCancel)},
+		{name: "cut with caller identity", respond: failedRead(wide), check: func(t *testing.T, err error) {
+			t.Helper()
+			if !errors.Is(err, visited) || errors.Is(err, unseen) {
+				t.Error("caller match crossed the visit limit")
+			}
+		}},
 		{name: "cut before foreign methods", respond: cut(io.EOF), check: allOf(wantEOF, wantNetTemporary(false))},
 		{name: "cut with errno", respond: cut(syscall.ETIMEDOUT), check: wantBothFlags},
 		{name: "cut with dns", respond: cut(&net.DNSError{IsTemporary: true}), check: allOf(wantNetTemporary(true), wantDNSTemporary)},
@@ -293,7 +351,7 @@ func prefixCases(t *testing.T) []networkCase {
 	}
 }
 
-// boundaryCases exercises both cyclic forms and the closed errno list.
+// boundaryCases exercises both cyclic forms and the separation of matching from exposure.
 func boundaryCases() []networkCase {
 	return []networkCase{
 		{name: "timeout leaf with slice field", respond: func(*http.Request) (*http.Response, error) {
@@ -317,7 +375,7 @@ func boundaryCases() []networkCase {
 			return errors.Join(syscall.Errno(12345), syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT, io.ErrUnexpectedEOF)
 		}, check: func(t *testing.T, err error) {
 			t.Helper()
-			wantNoErrno(12345)(t, err)
+			wantPrivateErrno(12345)(t, err)
 			wantClass("timeout")(t, err)
 			for _, target := range []error{syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT, io.ErrUnexpectedEOF} {
 				if !errors.Is(err, target) {
@@ -968,6 +1026,7 @@ func allCases(key string) []networkCase {
 	cases := append(networkCases(key), plantedCases()...)
 	cases = append(cases, suppliedCases(key)...)
 	cases = append(cases, responseCases(key)...)
+	cases = append(cases, identityCases(key)...)
 	cases = append(cases, boundaryCases()...)
 	cases = append(cases, typedCases()...)
 	cases = append(cases, fieldCases()...)
@@ -1104,7 +1163,7 @@ func methodCases() []networkCase {
 		{name: "errno beyond the bound before a valid one", cause: func(r *http.Request) error {
 			dnsErr := &net.DNSError{Err: "no such host", Name: r.URL.String(), IsNotFound: true}
 			return &net.OpError{Op: "dial", Net: "tcp", Err: errors.Join(dnsErr, syscall.Errno(1<<16), syscall.ECONNREFUSED)}
-		}, check: allOf(wantDNSCause, wantRefused, wantNoErrno(syscall.Errno(1<<16)))},
+		}, check: allOf(wantDNSCause, wantRefused, wantPrivateErrno(syscall.Errno(1<<16)))},
 		{name: "dns error over errno", cause: func(r *http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: r.URL.String(), IsNotFound: true, UnwrapErr: syscall.ECONNREFUSED}}
 		}, check: allOf(wantDNSCause, wantRefused)},
@@ -1300,7 +1359,7 @@ func addressCases(key string) []networkCase {
 		}, check: wantRefused},
 		{name: "key bytes as errno", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.Errno(0x6b6579)}}
-		}, check: wantNoErrno(0x6b6579)},
+		}, check: wantPrivateErrno(0x6b6579)},
 		{name: "port above tcp range", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 65536}, Err: syscall.ECONNREFUSED}
 		}, check: wantRefused},
@@ -1348,12 +1407,13 @@ func wantNoDNSServer(t *testing.T, err error) {
 	}
 }
 
-// wantNoErrno returns a check that err no longer holds errno value v, neither through errors.Is, which reads every errno in the chain, nor in its text.
-func wantNoErrno(v syscall.Errno) func(t *testing.T, err error) {
+// wantPrivateErrno requires identity matching without exposing the number in rebuilt causes or text.
+func wantPrivateErrno(v syscall.Errno) func(*testing.T, error) {
 	return func(t *testing.T, err error) {
 		t.Helper()
-		if errors.Is(err, v) {
-			t.Errorf("error keeps errno %d: %v", uint64(v), err)
+		wantMatch(v)(t, err)
+		if errors.Is(errors.Unwrap(errors.Unwrap(err)), v) {
+			t.Error("rebuilt cause exposes a private errno")
 		}
 		if bytes.Contains([]byte(err.Error()), []byte(strconv.FormatUint(uint64(v), 10))) {
 			t.Errorf("error text shows errno %d: %v", uint64(v), err)

@@ -1,7 +1,6 @@
 package navidrome
 
 import (
-	"compress/gzip"
 	"context"
 	"crypto/md5" // #nosec G501 -- required by the Subsonic authentication protocol.
 	"crypto/rand"
@@ -407,6 +406,7 @@ func (c *Client) GetStarred2(ctx context.Context) (*Starred2, error) {
 type withheldError struct {
 	class              string
 	causes             []error
+	match              func(error) bool
 	timeout, temporary bool
 }
 
@@ -418,6 +418,16 @@ func (e *withheldError) Timeout() bool { return e.timeout }
 
 // Temporary reports the first network answer or the trusted temporary flag after truncation.
 func (e *withheldError) Temporary() bool { return e.temporary }
+
+// Is consults the private snapshot without exposing its nodes to formatting, As or Unwrap.
+func (e *withheldError) Is(target error) (match bool) {
+	defer func() {
+		if recover() != nil { //nolint:forbidigo // Why: a foreign Is method can panic on the caller's target.
+			match = false
+		}
+	}()
+	return e.match != nil && e.match(target)
+}
 
 // Unwrap exposes a single cause directly and joins independent causes in fixed order.
 func (e *withheldError) Unwrap() error {
@@ -438,29 +448,35 @@ func transportCause(err error) error {
 	return &failure
 }
 
-// classify discards all partial results if a foreign method panics.
+// classify discards partial flags and public causes on panic but retains visited identities.
 func (e *withheldError) classify(err error) {
+	var walk transportWalk
+	e.match = walk.matches
 	defer func() {
 		if recover() != nil { //nolint:forbidigo // Why: foreign methods can dereference typed nils (principles rule 1).
-			*e = withheldError{class: "connection failed"}
+			*e = withheldError{class: "connection failed", match: e.match}
 		}
 	}()
 
-	walk := boundedTransport(err)
+	walk.visit(err)
 	e.timeout, e.temporary = walk.networkAnswers()
-	e.keepMatches(walk.bounded, context.Canceled, context.DeadlineExceeded, io.EOF, io.ErrUnexpectedEOF, os.ErrDeadlineExceeded)
-	e.keepMatches(walk.bounded, net.ErrClosed, http.ErrBodyReadAfterClose, io.ErrClosedPipe, http.ErrSchemeMismatch)
-	e.keepMatches(walk.bounded, os.ErrClosed, gzip.ErrHeader, gzip.ErrChecksum)
-	connection := e.networkCauses(walk.bounded)
-	e.class = transportClass(e.causes, e.timeout, connection)
+	// Why: sequential Unwrap callers expect cancellation before EOF when both are present.
+	if walk.matches(context.Canceled) {
+		e.causes = append(e.causes, context.Canceled)
+	}
+	if walk.matches(io.EOF) {
+		e.causes = append(e.causes, io.EOF)
+	}
+	connection := e.networkCauses(&walk)
+	e.class = walk.transportClass(e.causes, e.timeout, connection)
 }
 
 // transportLimit bounds each walk of foreign errors.
 const transportLimit = 64
 
-// transportWalk holds shallow matches and trusted flags for an unfinished traversal.
+// transportWalk records visited nodes in depth-first order and trusted flags on truncation.
 type transportWalk struct {
-	bounded                      error
+	nodes                        []error
 	complete, timeout, temporary bool
 }
 
@@ -470,21 +486,17 @@ func (w *transportWalk) networkAnswers() (bool, bool) {
 		return w.timeout, w.temporary
 	}
 	var network net.Error
-	if errors.As(w.bounded, &network) && network != nil {
+	if w.as(&network) && network != nil {
 		var temporary interface{ Temporary() bool } = network
 		return network.Timeout(), temporary.Temporary()
 	}
 	var timeout interface{ Timeout() bool }
-	return errors.As(w.bounded, &timeout) && timeout != nil && timeout.Timeout(), false
+	return w.as(&timeout) && timeout != nil && timeout.Timeout(), false
 }
 
-// prefixNode collects only standard flags and cuts links that would restart an unfinished walk.
-func (w *transportWalk) prefixNode(err error) error {
+// keepLeafFlags collects only standard flags after an incomplete walk.
+func (w *transportWalk) keepLeafFlags(err error) {
 	switch node := err.(type) { //nolint:errorlint // Why: inspect only this visited node without invoking foreign methods.
-	case *net.OpError:
-		return &net.OpError{}
-	case *os.SyscallError:
-		return &os.SyscallError{}
 	case syscall.Errno:
 		w.keepFlags(node.Timeout(), node.Temporary())
 	case *net.DNSError:
@@ -494,7 +506,6 @@ func (w *transportWalk) prefixNode(err error) error {
 			w.timeout, w.temporary = true, true
 		}
 	}
-	return err
 }
 
 // keepFlags accumulates independent answers from visited standard library leaves.
@@ -503,32 +514,27 @@ func (w *transportWalk) keepFlags(timeout, temporary bool) {
 	w.temporary = w.temporary || temporary
 }
 
-// keepMatches retains the trusted targets in a fixed order.
-func (e *withheldError) keepMatches(err error, targets ...error) {
-	for _, target := range targets {
-		if errors.Is(err, target) {
-			e.causes = append(e.causes, target)
-		}
-	}
-}
-
 // networkCauses adds fixed errno values and fresh typed errors, reporting a connection failure.
-func (e *withheldError) networkCauses(err error) bool {
+func (e *withheldError) networkCauses(walk *transportWalk) bool {
 	before := len(e.causes)
 	errnos := []error{syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT}
-	e.keepMatches(err, errnos...)
+	for _, errno := range errnos {
+		if walk.matches(errno) {
+			e.causes = append(e.causes, errno)
+		}
+	}
 	var call, rebuilt *os.SyscallError
-	if errors.As(err, &call) && call != nil {
+	if walk.as(&call) && call != nil {
 		rebuilt = &os.SyscallError{Syscall: "connect", Err: fixedCause(call.Err, boundedTransport(call.Err), errnos)}
 		e.causes = append(e.causes, rebuilt)
 	}
 	var op *net.OpError
-	if errors.As(err, &op) && op != nil {
+	if walk.as(&op) && op != nil {
 		inner := dialCause(op.Err, call, rebuilt, errnos)
 		e.causes = append(e.causes, &net.OpError{Op: "dial", Net: "tcp", Err: inner})
 	}
 	var dns *net.DNSError
-	if errors.As(err, &dns) && dns != nil {
+	if walk.as(&dns) && dns != nil {
 		e.causes = append(e.causes, &net.DNSError{Err: "lookup failed", IsNotFound: dns.IsNotFound, IsTimeout: dns.IsTimeout, IsTemporary: dns.IsTemporary})
 	}
 	return len(e.causes) > before
@@ -538,7 +544,7 @@ func (e *withheldError) networkCauses(err error) bool {
 func dialCause(err error, call, rebuilt *os.SyscallError, errnos []error) error {
 	walk := boundedTransport(err)
 	var nested *os.SyscallError
-	if !errors.As(walk.bounded, &nested) || nested == nil {
+	if !walk.as(&nested) || nested == nil {
 		return fixedCause(err, walk, errnos)
 	}
 	if nested == call && rebuilt != nil {
@@ -551,11 +557,11 @@ func dialCause(err error, call, rebuilt *os.SyscallError, errnos []error) error 
 // fixedCause selects a trusted value or preserves only the immediate cause's timeout answer.
 func fixedCause(err error, walk transportWalk, errnos []error) error {
 	for _, errno := range errnos {
-		if errors.Is(walk.bounded, errno) {
+		if walk.matches(errno) {
 			return errno
 		}
 	}
-	if errors.Is(walk.bounded, os.ErrDeadlineExceeded) {
+	if walk.matches(os.ErrDeadlineExceeded) {
 		return os.ErrDeadlineExceeded
 	}
 	if !walk.complete {
@@ -575,11 +581,11 @@ func (withheldTimeout) Error() string { return "connection failed" }
 func (e withheldTimeout) Timeout() bool { return bool(e) }
 
 // transportClass chooses a fixed message independently of the order of the input causes.
-func transportClass(causes []error, timeout, connection bool) string {
+func (w *transportWalk) transportClass(causes []error, timeout, connection bool) string {
 	switch {
 	case slices.Contains(causes, context.Canceled):
 		return "canceled"
-	case slices.Contains(causes, context.DeadlineExceeded), slices.Contains(causes, os.ErrDeadlineExceeded):
+	case w.matches(context.DeadlineExceeded), w.matches(os.ErrDeadlineExceeded):
 		return "deadline"
 	case timeout, slices.Contains(causes, error(syscall.ETIMEDOUT)):
 		return "timeout"
@@ -590,19 +596,25 @@ func transportClass(causes []error, timeout, connection bool) string {
 	}
 }
 
-// shallowCause hides Unwrap so a foreign method cannot change the tree between searches.
-type shallowCause struct {
-	error
-	complete bool
-}
-
-// Is checks wrapper identity and custom matches without revisiting children.
-func (c shallowCause) Is(target error) bool {
-	if sameError(c.error, target) {
-		return true
+// matches checks every identity and errno alias before consulting foreign methods.
+func (w *transportWalk) matches(target error) bool {
+	for _, node := range w.nodes {
+		if sameError(node, target) {
+			return true
+		}
+		if errno, ok := node.(syscall.Errno); ok && errno.Is(target) { //nolint:errorlint // Why: only a visited errno can safely match after truncation.
+			return true
+		}
 	}
-	m, ok := c.error.(interface{ Is(error) bool })
-	return c.complete && ok && m.Is(target)
+	if !w.complete {
+		return false
+	}
+	for _, node := range w.nodes {
+		if m, ok := node.(interface{ Is(error) bool }); ok && m.Is(target) {
+			return true
+		}
+	}
+	return false
 }
 
 // sameError compares one node and treats uncomparable values as unequal.
@@ -615,27 +627,43 @@ func sameError(node, target error) (equal bool) {
 	return node == target //nolint:errorlint // Why: errors.Is would traverse the original children again.
 }
 
-// As checks direct assignability before consulting a wrapper's custom match.
-func (c shallowCause) As(target any) bool {
+// as checks each node directly before allowing custom matches on a complete walk.
+func (w *transportWalk) as(target any) bool {
+	for _, node := range w.nodes {
+		if assignNode(node, target, w.complete) || w.complete && customAs(node, target) {
+			return true
+		}
+	}
+	return false
+}
+
+// assignNode cuts links from dial and syscall errors that would restart an incomplete walk.
+func assignNode(node error, target any, complete bool) bool {
 	var ok bool
 	switch p := target.(type) {
 	case *net.Error:
-		*p, ok = c.error.(net.Error) //nolint:errorlint // Why: match only this wrapper.
+		*p, ok = node.(net.Error) //nolint:errorlint // Why: match only this wrapper.
 	case *interface{ Timeout() bool }:
-		*p, ok = c.error.(interface{ Timeout() bool })
+		*p, ok = node.(interface{ Timeout() bool })
 	case **net.DNSError:
-		*p, ok = c.error.(*net.DNSError) //nolint:errorlint // Why: match only this wrapper.
+		*p, ok = node.(*net.DNSError) //nolint:errorlint // Why: match only this wrapper.
 	case **net.OpError:
-		*p, ok = c.error.(*net.OpError) //nolint:errorlint // Why: match only this wrapper.
+		*p, ok = node.(*net.OpError) //nolint:errorlint // Why: match only this wrapper.
+		if ok && !complete {
+			*p = &net.OpError{}
+		}
 	case **os.SyscallError:
-		*p, ok = c.error.(*os.SyscallError) //nolint:errorlint // Why: match only this wrapper.
+		*p, ok = node.(*os.SyscallError) //nolint:errorlint // Why: match only this wrapper.
+		if ok && !complete {
+			*p = &os.SyscallError{}
+		}
 	}
-	return ok || c.complete && c.customAs(target)
+	return ok
 }
 
 // customAs checks the independent chain a foreign As may supply outside the original walk.
-func (c shallowCause) customAs(target any) bool {
-	m, custom := c.error.(interface{ As(any) bool })
+func customAs(node error, target any) bool {
+	m, custom := node.(interface{ As(any) bool })
 	if !custom || !m.As(target) {
 		return false
 	}
@@ -674,17 +702,14 @@ func incompleteAnswers(value interface{ Timeout() bool }) *withheldError {
 	return &withheldError{class: "connection failed", timeout: walk.timeout, temporary: walk.temporary}
 }
 
-// transportPrefix bounds visits and pending children, stopping before Unwrap on target identity.
-func transportPrefix(current any, target error) (transportWalk, bool) {
-	nodes := make([]error, 0, transportLimit)
+// visit records each identity before Unwrap and bounds both visits and pending children.
+func (w *transportWalk) visit(current any) {
+	w.nodes = make([]error, 0, transportLimit)
 	var pending []error
 	for steps := range transportLimit {
 		// Why: a supplied timeout-only value can promote Unwrap without implementing error.
 		if node, ok := current.(error); ok {
-			if target != nil && sameError(node, target) {
-				return transportWalk{}, true
-			}
-			nodes = append(nodes, node)
+			w.nodes = append(w.nodes, node)
 		}
 		if children := transportChildren(current); len(children) > 0 {
 			// Why: one extra pending element records truncation without copying a wide join.
@@ -693,11 +718,14 @@ func transportPrefix(current any, target error) (transportWalk, bool) {
 			pending = slices.Concat(prefix, pending[:min(len(pending), remaining-len(prefix))])
 		}
 		if len(pending) == 0 {
-			return finishWalk(nodes, true), false
+			w.complete = true
+			return
 		}
 		current, pending = pending[0], pending[1:]
 	}
-	return finishWalk(nodes, false), false
+	for _, node := range w.nodes {
+		w.keepLeafFlags(node)
+	}
 }
 
 // transportChildren unwraps a single node without consulting its other methods.
@@ -713,21 +741,9 @@ func transportChildren(current any) []error {
 	return nil
 }
 
-// finishWalk enables foreign matches only when every pending branch was visited.
-func finishWalk(nodes []error, complete bool) transportWalk {
-	walk := transportWalk{complete: complete}
-	for i, node := range nodes {
-		if !complete {
-			node = walk.prefixNode(node)
-		}
-		nodes[i] = shallowCause{error: node, complete: complete}
-	}
-	walk.bounded = errors.Join(nodes...)
-	return walk
-}
-
-// boundedTransport returns the shallow causes in depth-first order for classification.
+// boundedTransport visits a separate cause supplied by a network error or custom As.
 func boundedTransport(value any) transportWalk {
-	walk, _ := transportPrefix(value, nil)
+	var walk transportWalk
+	walk.visit(value)
 	return walk
 }
