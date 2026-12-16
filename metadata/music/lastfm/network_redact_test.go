@@ -230,13 +230,114 @@ func wantJSONMismatch(t *testing.T, err error, kind, marker string) *json.Unmars
 	if !errors.As(err, &mismatch) || mismatch == nil {
 		t.Fatal("missing JSON type error")
 	}
-	if mismatch.Value != kind || mismatch.Field != "" {
-		t.Errorf("expected JSON kind %q and empty Field, got %q and %q", kind, mismatch.Value, mismatch.Field)
+	if mismatch.Value != kind || mismatch.Struct != "" || mismatch.Field != "" {
+		t.Errorf("expected JSON kind %q and empty Struct and Field", kind)
 	}
 	if strings.Contains(mismatch.Error(), marker) || strings.Contains(err.Error(), marker) {
 		t.Error("JSON error text retained response data")
 	}
 	return mismatch
+}
+
+// echoTarget simulates a custom decoder echoing response data in both field names.
+type echoTarget struct{}
+
+// UnmarshalJSON returns a type mismatch with untrusted names.
+func (*echoTarget) UnmarshalJSON(body []byte) error {
+	err := json.Unmarshal(body, new(int))
+	var mismatch *json.UnmarshalTypeError
+	if errors.As(err, &mismatch) {
+		mismatch.Struct, mismatch.Field = string(body), string(body)
+	}
+	return err
+}
+
+// checkJSONTargets exercises destinations unavailable through typed service endpoints.
+func checkJSONTargets(t *testing.T, decode func(string, any) error) {
+	t.Helper()
+	t.Run("JSON custom destination", func(t *testing.T) {
+		t.Parallel()
+		const marker = "response-marker"
+		err := decode(`{"`+marker+`":1}`, &echoTarget{})
+		got := wantJSONMismatch(t, err, "object", marker)
+		if got.Type == nil || got.Type.String() != "int" || got.Offset != 1 {
+			t.Error("lost custom decoder type or offset")
+		}
+	})
+	t.Run("JSON invalid destination", func(t *testing.T) {
+		t.Parallel()
+		err := decode("{}", 42)
+		var invalid *json.InvalidUnmarshalError
+		if !errors.As(err, &invalid) || invalid == nil {
+			t.Fatal("missing invalid destination error")
+		}
+		if invalid.Type == nil || invalid.Type.String() != "int" {
+			t.Error("lost invalid destination type")
+		}
+	})
+}
+
+// jsonMismatch obtains a real destination type from the decoder.
+func jsonMismatch(t *testing.T) *json.UnmarshalTypeError {
+	t.Helper()
+	var mismatch *json.UnmarshalTypeError
+	if !errors.As(json.Unmarshal([]byte("{}"), new(int)), &mismatch) {
+		t.Fatal("expected JSON type mismatch")
+	}
+	return mismatch
+}
+
+// wantRebuiltMismatch checks that the original type error was copied without its text.
+func wantRebuiltMismatch(t *testing.T, err error, raw *json.UnmarshalTypeError, kind, marker string) {
+	t.Helper()
+	got := wantJSONMismatch(t, err, kind, marker)
+	if got == raw || got.Type != raw.Type || got.Offset != raw.Offset {
+		t.Error("expected rebuilt type error with original type and offset")
+	}
+}
+
+// jsonKinds checks exact kind matches, including values containing a literal.
+func jsonKinds(decode func(error) error) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		mismatch := jsonMismatch(t)
+		for _, kind := range []string{"bool", "number", "string", "array", "object", "null", "number marker", "marker"} {
+			t.Run(kind, func(t *testing.T) {
+				t.Parallel()
+				raw := &json.UnmarshalTypeError{Value: kind, Type: mismatch.Type, Offset: 9}
+				want := kind
+				if strings.Contains(kind, "marker") {
+					want = ""
+				}
+				wantRebuiltMismatch(t, decode(raw), raw, want, "marker")
+			})
+		}
+	}
+}
+
+// joinedJSONErrors checks the closed set of public causes independently of identity matching.
+func joinedJSONErrors(decode func(error) error) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		const marker = "response-marker"
+		mismatch := jsonMismatch(t)
+		mismatch.Value = "number " + marker
+		field := &json.UnmarshalFieldError{Key: marker, Type: mismatch.Type} //nolint:staticcheck // Why: simulate a legacy custom decoder.
+		field.Field.Name = marker
+		dns := &net.DNSError{Name: marker}
+		err := decode(errors.Join(dns, mismatch, field))
+		if !errors.Is(err, dns) || errors.As(err, new(*net.DNSError)) {
+			t.Error("non-JSON cause must match privately")
+		}
+		var rebuilt *json.UnmarshalFieldError //nolint:staticcheck // Why: verify compatibility with legacy decoders.
+		if !errors.As(err, &rebuilt) || rebuilt == nil {
+			t.Fatal("missing JSON field error")
+		}
+		if rebuilt == field || rebuilt.Type != field.Type || rebuilt.Key != "" || rebuilt.Field.Name != "" || strings.Contains(rebuilt.Error(), marker) {
+			t.Error("expected only the JSON field type")
+		}
+		wantRebuiltMismatch(t, err, mismatch, "", marker)
+	}
 }
 
 // mapKeyMismatch checks that a server-chosen map key cannot escape through a JSON field path.
@@ -253,8 +354,8 @@ func mapKeyMismatch(decode func(error) error) func(*testing.T) {
 			t.Fatal("expected JSON type mismatch")
 		}
 		mismatch := wantJSONMismatch(t, decode(err), "string", marker)
-		if mismatch.Struct != "result" || mismatch.Type == nil || mismatch.Type.String() != "int" {
-			t.Error("lost JSON destination struct or type")
+		if mismatch.Type == nil || mismatch.Type.String() != "int" {
+			t.Error("lost JSON map value type")
 		}
 	}
 }
@@ -266,7 +367,12 @@ func decodeCases(prefix, suffix, fieldType string) []networkCase {
 		{name: "JSON syntax", body: "{", check: wantSyntaxOffset},
 		{name: "JSON number mismatch", body: prefix + marker + suffix, check: func(t *testing.T, err error) {
 			t.Helper()
-			mismatch := wantJSONMismatch(t, err, "number", marker)
+			kind := "number"
+			if fieldType == "int" {
+				// Why: integer overflow includes the rejected literal in Value.
+				kind = ""
+			}
+			mismatch := wantJSONMismatch(t, err, kind, marker)
 			if mismatch.Type == nil || mismatch.Type.String() != fieldType {
 				t.Fatal("lost JSON destination type")
 			}
@@ -793,6 +899,11 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	const defaultKey = "network-probe-key-2b6e"
 	cases := allCases(defaultKey)
 	t.Run("JSON map key mismatch", mapKeyMismatch(lastfm.DecodeCauseForTest))
+	t.Run("JSON joined errors", joinedJSONErrors(lastfm.DecodeCauseForTest))
+	t.Run("JSON kinds", jsonKinds(lastfm.DecodeCauseForTest))
+	checkJSONTargets(t, func(body string, dst any) error {
+		return lastfm.DecodeCauseForTest(json.Unmarshal([]byte(body), dst))
+	})
 	cases = append(cases, decodeCases(`{"artist":{"name":`, `}}`, "string")...)
 	cases = append(cases, prefixCases(t)...)
 	cases = append(cases, bodyReadCase(defaultKey, "api_key", "lastfm: read response: "), limitCase(1))
@@ -1225,6 +1336,14 @@ func siblingCases() []networkCase {
 	slow := &net.DNSError{IsTimeout: true}
 	failed := &net.DNSError{IsNotFound: true}
 	return []networkCase{
+		{name: "body EAGAIN first", respond: failedRead(errors.Join(syscall.EAGAIN, syscall.ECONNREFUSED)), check: allOf(wantClass("timeout"), wantNetAnswer(true))},
+		{name: "body EAGAIN last", respond: failedRead(errors.Join(syscall.ECONNREFUSED, syscall.EAGAIN)), check: allOf(wantClass("timeout"), wantNetAnswer(false))},
+		{name: "body deadline first", respond: failedRead(errors.Join(context.DeadlineExceeded, syscall.ECONNREFUSED)), check: allOf(wantClass("deadline"), wantNetAnswer(true))},
+		{name: "body deadline last", respond: failedRead(errors.Join(syscall.ECONNREFUSED, context.DeadlineExceeded)), check: allOf(wantClass("deadline"), wantNetAnswer(false))},
+		{name: "body caller timeout first", respond: failedRead(errors.Join(timeoutError{}, syscall.ECONNREFUSED)), check: allOf(wantClass("timeout"), wantNetAnswer(true))},
+		{name: "body caller timeout last", respond: failedRead(errors.Join(syscall.ECONNREFUSED, timeoutError{})), check: allOf(wantClass("timeout"), wantNetAnswer(false))},
+		{name: "body supplied timeout first", respond: failedRead(errors.Join(suppliedError{cause: timeoutError{}}, syscall.ECONNREFUSED)), check: allOf(wantClass("timeout"), wantNetAnswer(true))},
+		{name: "body supplied timeout last", respond: failedRead(errors.Join(syscall.ECONNREFUSED, suppliedError{cause: timeoutError{}})), check: allOf(wantClass("timeout"), wantNetAnswer(false))},
 		{name: "body DNS timeout first", respond: failedRead(errors.Join(slow, failed)), check: allOf(wantClass("timeout"), wantNetAnswer(true))},
 		{name: "body DNS timeout last", respond: failedRead(errors.Join(failed, slow)), check: allOf(wantClass("timeout"), wantNetAnswer(false))},
 		{name: "dns error beside a dial error", cause: func(r *http.Request) error {

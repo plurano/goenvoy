@@ -15,7 +15,7 @@ Subsonic-style token auth: `u`, `t` = md5(password+salt), `s` = salt, `v`, `c`, 
 - Transport errors (`http.Client.Do`), response read/decode errors: fixed text, class word `canceled`, `deadline`, `timeout`, `connection failed`, `protocol error`.
   - `errors.Is` matches any value identical to any visited node, plus `syscall.Errno.Is` aliases of visited errnos.
   - Private matcher hides foreign nodes from formatting, `Unwrap` and `errors.As`. Public causes may retain `context.Canceled`, `io.EOF`, selected errnos and nested `os.ErrDeadlineExceeded`.
-  - Rebuilt JSON errors omit syntax messages and trim `Value` to JSON kind. Offsets, destination type and struct preserved. `Field` left empty to omit server-chosen map keys.
+  - Decode causes via `errors.As`: rebuilt `*json.SyntaxError` keeps `Offset`. `*json.UnmarshalTypeError` keeps `Offset`, `Type`, exact `Value` only (`bool`, `number`, `string`, `array`, `object`, `null`). Other values, `Struct`, `Field` empty. `*json.UnmarshalFieldError` and `*json.InvalidUnmarshalError` keep only `Type`. No other decode causes exposed.
   - Complete walk allows custom `Is` matches. Caller's first `net.Error` supplies `Timeout` and `Temporary` flags, with `Timeout`-only fallback.
   - Custom `As` results get independent bounded walks before delegation.
   - Cyclic or over-bound walk skips foreign methods after traversal. Flags only from visited standard leaves (errno, DNS, OS or context deadline).

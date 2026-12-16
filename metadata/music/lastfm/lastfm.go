@@ -12,7 +12,6 @@ import (
 	"os"
 	"slices"
 	"strconv"
-	"strings"
 	"syscall"
 
 	"github.com/golusoris/goenvoy/metadata"
@@ -361,35 +360,53 @@ func (e *withheldError) Unwrap() error {
 // transportCause classifies a request or response failure without formatting it.
 func transportCause(err error) *withheldError {
 	var failure withheldError
-	failure.classify(err)
+	failure.classify(err, false)
 	return &failure
 }
 
-// decodeCause strips syntax messages and value literals from direct JSON errors.
+// decodeCause exposes only rebuilt JSON errors from the bounded walk.
 func decodeCause(err error) error {
-	failure := transportCause(err)
-	switch orig := err.(type) { //nolint:errorlint // Why: custom As methods and wrapped errors cannot supply decoder fields.
+	var failure withheldError
+	failure.classify(err, true)
+	return &failure
+}
+
+// jsonCause rebuilds one decoder error without consulting foreign As methods.
+func jsonCause(node error) error {
+	switch orig := node.(type) { //nolint:errorlint // Why: only concrete visited nodes can supply decoder fields.
 	case *json.SyntaxError:
 		if orig != nil {
-			failure.causes = append(failure.causes, &json.SyntaxError{Offset: orig.Offset})
+			return &json.SyntaxError{Offset: orig.Offset}
 		}
 	case *json.UnmarshalTypeError:
-		if orig == nil || orig.Type == nil {
-			return failure
+		return jsonTypeCause(orig)
+	case *json.UnmarshalFieldError: //nolint:staticcheck // Why: custom decoders can still return this deprecated error.
+		if orig != nil && orig.Type != nil {
+			return &json.UnmarshalFieldError{Type: orig.Type} //nolint:staticcheck // Why: preserve errors.As compatibility without response fields.
 		}
-		kind, _, _ := strings.Cut(orig.Value, " ")
-		switch kind {
-		case "bool", "number", "string", "array", "object", "null":
-			failure.causes = append(failure.causes, &json.UnmarshalTypeError{
-				Value: kind, Type: orig.Type, Offset: orig.Offset, Struct: orig.Struct,
-			})
+	case *json.InvalidUnmarshalError:
+		if orig != nil {
+			return &json.InvalidUnmarshalError{Type: orig.Type}
 		}
 	}
-	return failure
+	return nil
+}
+
+// jsonTypeCause keeps exact kind names and omits literals and field paths.
+func jsonTypeCause(orig *json.UnmarshalTypeError) error {
+	if orig == nil || orig.Type == nil {
+		return nil
+	}
+	cause := &json.UnmarshalTypeError{Type: orig.Type, Offset: orig.Offset}
+	switch orig.Value {
+	case "bool", "number", "string", "array", "object", "null":
+		cause.Value = orig.Value
+	}
+	return cause
 }
 
 // classify discards partial flags and public causes on panic but retains visited identities.
-func (e *withheldError) classify(err error) {
+func (e *withheldError) classify(err error, decoding bool) {
 	var walk transportWalk
 	e.match = walk.matches
 	defer func() {
@@ -409,6 +426,14 @@ func (e *withheldError) classify(err error) {
 	}
 	connection := e.networkCauses(&walk)
 	e.class = walk.transportClass(e.causes, e.timeout, connection)
+	if decoding {
+		e.causes = nil
+		for _, node := range walk.nodes {
+			if cause := jsonCause(node); cause != nil {
+				e.causes = append(e.causes, cause)
+			}
+		}
+	}
 }
 
 // transportLimit bounds each walk of foreign errors.
@@ -520,20 +545,27 @@ func (withheldTimeout) Error() string { return "connection failed" }
 // Timeout reports the original cause's timeout flag.
 func (e withheldTimeout) Timeout() bool { return bool(e) }
 
-// dnsTimeout reports a visited DNS timeout independently of the first network answer.
-func dnsTimeout(node error) bool {
-	dns, ok := node.(*net.DNSError) //nolint:errorlint // Why: inspect only this visited node without another traversal.
-	return ok && dns != nil && dns.IsTimeout
+// reportsTimeout checks one cause on a complete walk independently of the first network answer.
+func reportsTimeout(node error) bool {
+	if timeout, ok := node.(interface{ Timeout() bool }); ok && timeout.Timeout() {
+		return true
+	}
+	var network net.Error
+	if customAs(node, &network) && network != nil && network.Timeout() {
+		return true
+	}
+	var timeout interface{ Timeout() bool }
+	return customAs(node, &timeout) && timeout != nil && timeout.Timeout()
 }
 
-// transportClass gives any visited DNS timeout priority over connection failures.
+// transportClass prioritizes deadlines and timeouts over connection failures regardless of join order.
 func (w *transportWalk) transportClass(causes []error, timeout, connection bool) string {
 	switch {
 	case slices.Contains(causes, context.Canceled):
 		return "canceled"
 	case w.matches(context.DeadlineExceeded), w.matches(os.ErrDeadlineExceeded):
 		return "deadline"
-	case timeout, slices.Contains(causes, error(syscall.ETIMEDOUT)), slices.ContainsFunc(w.nodes, dnsTimeout):
+	case timeout, slices.Contains(causes, error(syscall.ETIMEDOUT)), w.complete && slices.ContainsFunc(w.nodes, reportsTimeout):
 		return "timeout"
 	case connection:
 		return "connection failed"
