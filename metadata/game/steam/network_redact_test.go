@@ -129,17 +129,26 @@ func (e suppliedError) As(target any) bool {
 	return ok
 }
 
+// countedTimeoutView exposes only Timeout and records traversal of its supplied cycle.
+type countedTimeoutView struct {
+	cause *net.OpError
+	calls int
+}
+
+func (v *countedTimeoutView) Timeout() bool { return v.cause.Timeout() }
+
+func (v *countedTimeoutView) Unwrap() error {
+	v.calls++
+	return v.cause
+}
+
 // suppliedCases checks cycles hidden from the original unwrap walk and the delegation limit.
 func suppliedCases(key string) []networkCase {
 	op := &net.OpError{}
 	op.Err = op
 	embedded := &net.OpError{Op: key}
 	embedded.Err = embedError{embedded}
-	type timeoutView interface {
-		Timeout() bool
-		Unwrap() error
-	}
-	view := struct{ timeoutView }{embedded}
+	view := &countedTimeoutView{cause: embedded}
 	call := &os.SyscallError{}
 	call.Err = call
 	body := func(cause interface{ Timeout() bool }) roundTripFunc {
@@ -167,7 +176,13 @@ func suppliedCases(key string) []networkCase {
 		}, check: dial},
 		{name: "body embedded dial cycle", isolate: true, respond: failedRead(embedded), check: dial},
 		{name: "body As embedded dial cycle", isolate: true, respond: body(embedded), check: dial},
-		{name: "body As timeout view cycle", isolate: true, respond: body(view), check: wantNetTemporary(false)},
+		{name: "body As timeout view cycle", isolate: true, respond: body(view), check: func(t *testing.T, err error) {
+			t.Helper()
+			wantNetTemporary(false)(t, err)
+			if view.calls == 0 {
+				t.Error("custom As timeout view was not traversed")
+			}
+		}},
 		{name: "body As dial cycle", isolate: true, respond: body(op), check: dial},
 		{name: "body As syscall cycle", isolate: true, respond: body(call), check: allOf(wantClass("connection failed"), wantNetTemporary(false), wantNoSyscallTimeout)},
 		{name: "body As timeout at node 64", respond: body(chain), check: wantBothFlags},
@@ -417,7 +432,7 @@ func prefixCases(t *testing.T) []networkCase {
 	}
 	wide[0], wide[1], wide[63] = foreign, visited, unseen
 	aliases := prefixJoin{syscall.EEXIST, syscall.ENOENT, syscall.ENOSYS}
-	return []networkCase{
+	return append([]networkCase{
 		{name: "cut with errno aliases", respond: cut(aliases), check: allOf(wantMatch(os.ErrExist), wantMatch(os.ErrNotExist), wantMatch(errors.ErrUnsupported))},
 		{name: "cut with dial identity", respond: cut(dial), check: allOf(wantMatch(dial), wantMatch(call), wantMatch(syscall.EACCES), wantMatch(os.ErrPermission), wantNoCustomCancel)},
 		{name: "cut with caller identity", respond: failedRead(wide), check: func(t *testing.T, err error) {
@@ -432,7 +447,64 @@ func prefixCases(t *testing.T) []networkCase {
 		{name: "cut with os deadline", respond: cut(os.ErrDeadlineExceeded), check: allOf(wantBothFlags, wantOSDeadline)},
 		{name: "cut with context deadline", respond: cut(context.DeadlineExceeded), check: allOf(wantBothFlags, wantMatch(context.DeadlineExceeded))},
 		{name: "cut after short dial branch", respond: failedRead(prefixJoin{&net.OpError{Err: foreign}, &singleCycle{}}), check: allOf(wantDial, wantNetTemporary(false))},
+	}, rebuiltBranchCases()...)
+}
+
+// rebuiltBranchCases exercises the same extracted causes on complete and truncated walks.
+func rebuiltBranchCases() []networkCase {
+	var cases []networkCase
+	for _, tc := range []struct {
+		name         string
+		cause, match error
+		timeout      bool
+	}{
+		{"errno", syscall.ETIMEDOUT, syscall.ETIMEDOUT, true},
+		{"os deadline", os.ErrDeadlineExceeded, os.ErrDeadlineExceeded, true},
+		{"dns timeout", &net.DNSError{IsTimeout: true}, nil, true},
+		{"refused", syscall.ECONNREFUSED, syscall.ECONNREFUSED, false},
+	} {
+		call := &os.SyscallError{Err: tc.cause}
+		op := &net.OpError{Err: call}
+		check := func(t *testing.T, err error) {
+			t.Helper()
+			var dial *net.OpError
+			var syscallErr, nested *os.SyscallError
+			if !errors.As(err, &dial) || !errors.As(err, &syscallErr) || !errors.As(dial, &nested) {
+				t.Fatal("missing rebuilt dial or syscall")
+			}
+			for _, got := range []netTimeoutError{dial, syscallErr, nested} {
+				if got.Timeout() != tc.timeout || (tc.match != nil && !errors.Is(got, tc.match)) ||
+					errors.Is(got, syscall.ECONNRESET) {
+					t.Errorf("wrong cause or timeout on %T: %v", got, got)
+				}
+			}
+		}
+		cases = append(cases,
+			networkCase{name: "short dial with " + tc.name, respond: failedRead(op), check: check},
+			networkCase{name: "cut sibling after dial with " + tc.name,
+				respond: failedRead(prefixJoin{op, syscall.ECONNRESET, &singleCycle{}}), check: check},
+			networkCase{name: "cut custom As dial with " + tc.name, respond: failedRead(suppliedError{
+				cause: &net.OpError{Err: prefixJoin{call, syscall.ECONNRESET, &singleCycle{}}},
+			}), check: func(t *testing.T, err error) {
+				t.Helper()
+				var dial *net.OpError
+				var nested *os.SyscallError
+				if !errors.As(err, &dial) || !errors.As(dial, &nested) {
+					t.Fatal("missing the supplied dial or its nested syscall")
+				}
+				if nested.Timeout() != tc.timeout || (tc.match != nil && !errors.Is(nested, tc.match)) ||
+					errors.Is(nested, syscall.ECONNRESET) {
+					t.Errorf("supplied syscall lost its bounded cause: %v", nested)
+				}
+			}},
+		)
 	}
+	return cases
+}
+
+type netTimeoutError interface {
+	error
+	Timeout() bool
 }
 
 // boundaryCases exercises both cyclic forms and the separation of matching from exposure.
@@ -824,12 +896,23 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	dns := &net.DNSError{Err: defaultKey, Name: defaultKey, IsTimeout: true, IsNotFound: true}
 	quoted := closeCase("close quotes key", errors.Join(sentinel, dns), "timeout", true)
 	quoted.check = allOf(quoted.check, wantDNSCause)
-	truncated := closeCase("close truncated matcher", errors.Join(cancelMatcher{}, &singleCycle{}), "protocol error", false)
-	truncated.check = allOf(truncated.check, wantNoCustomCancel)
+	matcher := &countedCancelMatcher{}
+	truncated := closeCase("close truncated matcher", errors.Join(matcher, &singleCycle{}), "protocol error", false)
+	truncated.check = allOf(truncated.check, func(t *testing.T, err error) {
+		t.Helper()
+		joined, ok := err.(interface{ Unwrap() []error })
+		if !ok || len(joined.Unwrap()) != 2 {
+			t.Fatal("expected separate read and Close branches")
+		}
+		wantNetTemporary(false)(t, joined.Unwrap()[1])
+		if errors.Is(err, context.Canceled) || matcher.calls != 0 {
+			t.Error("used the Close matcher's Is method on a truncated walk")
+		}
+	})
 	cases = append(cases,
 		quoted, truncated,
-		closeCase("close Is panic", (*cancelMatcher)(nil), "connection failed", false),
-		closeCase("close Unwrap panic", (*net.OpError)(nil), "connection failed", false),
+		closeCase("close Is panic", panicNetworkIs{}, "connection failed", false),
+		closeCase("close Unwrap panic", panicNetworkUnwrap{}, "connection failed", false),
 		closeCase("close unwrap cycle", errors.Join(sentinel, &singleCycle{}), "protocol error", true),
 	)
 	checkCaseNames(t, cases)
@@ -1199,10 +1282,10 @@ func wantRefusedAndCancel(t *testing.T, err error) {
 // methodCases exercises matching, timeout answers and independent causes in joins.
 func methodCases() []networkCase {
 	return []networkCase{
-		{name: "timeout wrapper over cancel and typed nil dial error", cause: func(*http.Request) error {
+		{name: "timeout wrapper over typed nil dial and live siblings", cause: func(*http.Request) error {
 			var opErr *net.OpError
-			return wrapError{err: errors.Join(context.Canceled, opErr), timeout: true}
-		}, check: wantFailure},
+			return wrapError{err: errors.Join(opErr, context.Canceled, io.ErrUnexpectedEOF), timeout: true}
+		}, check: allOf(wantCancelTimeout(true), wantMatch(io.ErrUnexpectedEOF))},
 		{name: "timeout wrapper over cancel", cause: func(*http.Request) error {
 			return wrapError{err: context.Canceled, timeout: true}
 		}, check: wantCancelTimeout(true)},
@@ -1305,6 +1388,27 @@ func wantNoCustomCancel(t *testing.T, err error) {
 	}
 	wantNetTemporary(false)(t, err)
 }
+
+type countedCancelMatcher struct{ calls int }
+
+func (*countedCancelMatcher) Error() string { return "canceled by matcher" }
+
+func (e *countedCancelMatcher) Is(target error) bool {
+	e.calls++
+	return target == context.Canceled
+}
+
+type panicNetworkUnwrap struct{}
+
+func (panicNetworkUnwrap) Error() string { return "unwrap failed" }
+
+func (panicNetworkUnwrap) Unwrap() error { panic("unwrap failed") }
+
+type panicNetworkIs struct{}
+
+func (panicNetworkIs) Error() string { return "match failed" }
+
+func (panicNetworkIs) Is(error) bool { panic("match failed") }
 
 // cancelMatcher matches context.Canceled through its Is method only.
 type cancelMatcher struct{}
