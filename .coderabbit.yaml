@@ -7,6 +7,10 @@ reviews:
     auto_pause_after_reviewed_commits: 0
     base_branches:
       - .*
+  # Why: CodeRabbit must not push commits because every commit here is signed.
+  finishing_touches:
+    autofix:
+      enabled: false
   path_instructions:
     - path: "**"
       instructions: |-
