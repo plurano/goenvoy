@@ -19,7 +19,7 @@ import (
 func assertNoAuthInText(t *testing.T, text string, query url.Values, seen int) {
 	t.Helper()
 	if strings.Contains(text, "://") {
-		t.Errorf("error chain leaks a URL at cause %d", seen)
+		t.Fatalf("error chain leaks a URL at cause %d", seen)
 	}
 	for _, name := range []string{"u", "t", "s"} {
 		value := query.Get(name)
@@ -27,7 +27,7 @@ func assertNoAuthInText(t *testing.T, text string, query url.Values, seen int) {
 			t.Fatalf("request missing authentication parameter %s", name)
 		}
 		if strings.Contains(text, value) {
-			t.Errorf("error chain leaks parameter %s at cause %d", name, seen)
+			t.Fatalf("error chain leaks parameter %s at cause %d", name, seen)
 		}
 	}
 }
@@ -48,7 +48,7 @@ func assertNoKeyInChain(t *testing.T, err error, username string, query url.Valu
 		assertNoAuthInText(t, e.Error(), query, seen)
 		switch w := e.(type) { //nolint:errorlint // Why: reads one cause at a time; the loop walks the rest.
 		case *url.Error:
-			t.Errorf("error chain keeps a *url.Error at cause %d", seen)
+			t.Fatalf("error chain keeps a *url.Error at cause %d", seen)
 		case interface{ Unwrap() error }:
 			stack = append(stack, w.Unwrap())
 		case interface{ Unwrap() []error }:
@@ -56,7 +56,7 @@ func assertNoKeyInChain(t *testing.T, err error, username string, query url.Valu
 		}
 	}
 	if len(stack) > 0 {
-		t.Error("error chain has more than 256 causes")
+		t.Fatal("error chain has more than 256 causes")
 	}
 }
 
@@ -104,18 +104,18 @@ func recordingClient(t *testing.T) *http.Client {
 func wantRedirectRead(t *testing.T, answered bool, err error) {
 	t.Helper()
 	if !answered {
-		t.Fatalf("client never received the malformed redirect response: %v", err)
+		t.Fatal("client never received the malformed redirect response")
 	}
 	var netErr net.Error
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		t.Fatalf("request ended by a deadline, cancel or timeout: %v", err)
+		t.Fatal("request ended by a deadline, cancel or timeout")
 	}
 	var opErr *net.OpError
 	if errors.As(err, &opErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatalf("request failed while reading the response: %v", err)
+		t.Fatal("request failed while reading the response")
 	}
 	if !strings.HasSuffix(err.Error(), ": protocol error") {
-		t.Fatalf("expected a redirect protocol error: %v", err)
+		t.Fatal("expected a redirect protocol error")
 	}
 }
 
@@ -131,7 +131,7 @@ func TestRedirectErrorKeepsKeyOut(t *testing.T) {
 	t.Cleanup(srv.Close)
 	c, err := navidrome.New(srv.URL, key, "password", navidrome.WithHTTPClient(recordingClient(t)))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("client creation failed")
 	}
 	tests := []struct {
 		name string
@@ -171,7 +171,7 @@ func TestTransportErrorKeepsDialCause(t *testing.T) {
 	closed := "http://127.0.0.1:0"
 	c, err := navidrome.New(closed, key, "password", navidrome.WithHTTPClient(recordingClient(t)))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("client creation failed")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -183,7 +183,7 @@ func TestTransportErrorKeepsDialCause(t *testing.T) {
 	}(ctx)
 	var opErr *net.OpError
 	if !errors.As(err, &opErr) {
-		t.Errorf("error lost its dial cause: %v", err)
+		t.Error("error lost its dial cause")
 	}
 	assertNoKeyInChain(t, err, key, record.query)
 }
@@ -203,7 +203,7 @@ func TestTransportErrorKeepsDeadline(t *testing.T) {
 	t.Cleanup(func() { close(release) })
 	c, err := navidrome.New(srv.URL, key, "password", navidrome.WithHTTPClient(recordingClient(t)))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("client creation failed")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
@@ -214,11 +214,11 @@ func TestTransportErrorKeepsDeadline(t *testing.T) {
 		return err
 	}(ctx)
 	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("error lost its deadline cause: %v", err)
+		t.Error("error lost its deadline cause")
 	}
 	var netErr net.Error
 	if !errors.As(err, &netErr) || !netErr.Timeout() {
-		t.Errorf("error lost its timeout signal: %v", err)
+		t.Error("error lost its timeout signal")
 	}
 	assertNoKeyInChain(t, err, key, record.query)
 }

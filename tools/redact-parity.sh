@@ -17,6 +17,8 @@ PACKAGE_NAME = re.compile(rb"[ \t]*[A-Za-z_\x80-\xff][A-Za-z_0-9\x80-\xff]*")
 COMMENT_PREFIX = re.compile(rb"[ \t]*(/\*|//)")
 WRAPPER = re.compile(rb"\bredactedError\b")
 TRANSPORT = re.compile(rb"\b(?:transportCause|withheldError)\b")
+CLOSE_ERROR = re.compile(rb"\bbodyCloseError\b")
+CLOSE_START = b"// bodyCloseError "
 TRANSPORT_START = b"// withheldError replaces"
 TRANSPORT_LAST = re.compile(rb"func boundedTransport\(")
 # Why: Semgrep rule fixtures stand in for the sanitizer and never ship.
@@ -133,6 +135,15 @@ def transport_region(path, lines):
     return lines[start:close + 1]
 
 
+def close_region(path, lines):
+    """Return the close error block immediately preceding the transport sanitizer."""
+    start = next((i for i, (_, line) in enumerate(lines) if line.startswith(CLOSE_START)), None)
+    end = next((i for i, (_, line) in enumerate(lines) if line.startswith(TRANSPORT_START)), None)
+    if start is None or end is None or start >= end:
+        raise ValueError(f"{path}:1: missing bodyCloseError block before transport sanitizer")
+    return lines[start:end]
+
+
 def closing(lines, start, text):
     """Return the index of the first line from start that holds only text, or None."""
     return next((index for index in range(start, len(lines)) if lines[index][1].rstrip(b"\r\n") == text), None)
@@ -162,6 +173,7 @@ def same_regions(copies, problem):
 
 def check_transport(tracked):
     """Compare the transport sanitizer region of every tracked non-test Go file that names transportCause or withheldError, and the network tests beside it."""
+    close_errors = {}
     copies = {}
     for path in tracked:
         if path.name.endswith("_test.go") or path.parent == FIXTURES:
@@ -169,6 +181,13 @@ def check_transport(tracked):
         lines = read_source(path)
         if any(TRANSPORT.search(line) for _, line in lines):
             copies[path] = transport_region(path, lines)
+        if any(CLOSE_ERROR.search(line) for _, line in lines):
+            close_errors[path] = close_region(path, lines)
+    if close_errors:
+        if len(close_errors) < 2:
+            raise ValueError("found 1 close error copy; need at least 2")
+        same_regions(close_errors, "close error differs")
+        print(f"redact-parity: {len(close_errors)} close error copies match")
     if not copies:
         return
     if len(copies) < 2:

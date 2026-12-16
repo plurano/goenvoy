@@ -137,6 +137,17 @@ expect_refusal 'missing network tests of a transport sanitizer copy' 'ttwo/netwo
 printf 'package ttwo\n\n%s\n' "${network_tests/CLIENT/ttwo.New()}" >ttwo/network_redact_test.go
 timeout 60 git add ttwo/network_redact_test.go
 expect_output 'transport sanitizer copies match inside their region' $'redact-parity: 3 redaction copies match\nredact-parity: 2 transport sanitizer copies and their network tests match' "${SUT[@]}"
+close_source=$'// bodyCloseError hides foreign text.\ntype bodyCloseError struct{ cause error }\n\nfunc (e *bodyCloseError) Error() string { return "fixed" }\n\nfunc (e *bodyCloseError) Unwrap() error { return e.cause }\n\nfunc (e *bodyCloseError) Is(target error) bool {\n\treturn false\n}'
+printf 'package tone\n\n%s\n\n%s\n' "$close_source" "$transport_source" >tone/client.go
+expect_refusal 'single close error copy' 'found 1 close error copy' "${SUT[@]}"
+printf 'package ttwo\n\ntype bodyCloseError struct{}\n\n%s\n' "$transport_source" >ttwo/client.go
+expect_refusal 'missing close error block' 'ttwo/client.go:1: missing bodyCloseError block' "${SUT[@]}"
+printf 'package ttwo\n\n%s\n\n%s\n' "${close_source/return false/return true}" "$transport_source" >ttwo/client.go
+expect_refusal 'close error drift in Is' 'ttwo/client.go:11: close error differs' "${SUT[@]}"
+printf 'package ttwo\n\n%s\n\n%s\n' "$close_source" "$transport_source" >ttwo/client.go
+expect_pass 'matching close errors' "${SUT[@]}"
+printf 'package tone\n\n%s\n' "$transport_source" >tone/client.go
+printf 'package ttwo\n\n%s\n' "$transport_source" >ttwo/client.go
 network_drift="${network_tests/return 1/return 0}"
 printf 'package ttwo\n\n%s\n' "${network_drift/CLIENT/ttwo.New()}" >ttwo/network_redact_test.go
 expect_refusal 'network test drift before the client test' 'ttwo/network_redact_test.go:7: network tests differ' "${SUT[@]}"

@@ -28,11 +28,11 @@ func assertNoKeyInChain(t *testing.T, err error, key string) {
 			continue
 		}
 		if text := e.Error(); strings.Contains(text, key) || strings.Contains(text, "://") {
-			t.Errorf("error chain leaks the key or a URL at cause %d", seen)
+			t.Fatalf("error chain leaks the key or a URL at cause %d", seen)
 		}
 		switch w := e.(type) { //nolint:errorlint // Why: reads one cause at a time; the loop walks the rest.
 		case *url.Error:
-			t.Errorf("error chain keeps a *url.Error at cause %d: %v", seen, w)
+			t.Fatalf("error chain keeps a *url.Error at cause %d", seen)
 		case interface{ Unwrap() error }:
 			stack = append(stack, w.Unwrap())
 		case interface{ Unwrap() []error }:
@@ -40,7 +40,7 @@ func assertNoKeyInChain(t *testing.T, err error, key string) {
 		}
 	}
 	if len(stack) > 0 {
-		t.Errorf("error chain has more than 256 causes: %v", err)
+		t.Fatal("error chain has more than 256 causes")
 	}
 }
 
@@ -79,18 +79,18 @@ func redirectClient(t *testing.T) *http.Client {
 func wantRedirectRead(t *testing.T, answered bool, err error) {
 	t.Helper()
 	if !answered {
-		t.Fatalf("client never received the malformed redirect response: %v", err)
+		t.Fatal("client never received the malformed redirect response")
 	}
 	var netErr net.Error
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		t.Fatalf("request ended by a deadline, cancel or timeout: %v", err)
+		t.Fatal("request ended by a deadline, cancel or timeout")
 	}
 	var opErr *net.OpError
 	if errors.As(err, &opErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatalf("request failed while reading the response: %v", err)
+		t.Fatal("request failed while reading the response")
 	}
 	if !strings.HasSuffix(err.Error(), ": protocol error") {
-		t.Fatalf("expected a redirect protocol error: %v", err)
+		t.Fatal("expected a redirect protocol error")
 	}
 }
 
@@ -150,7 +150,7 @@ func TestTransportErrorKeepsDialCause(t *testing.T) {
 	}(ctx)
 	var opErr *net.OpError
 	if !errors.As(err, &opErr) {
-		t.Errorf("error lost its dial cause: %v", err)
+		t.Error("error lost its dial cause")
 	}
 	assertNoKeyInChain(t, err, key)
 }
@@ -176,11 +176,11 @@ func TestTransportErrorKeepsDeadline(t *testing.T) {
 		return err
 	}(ctx)
 	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("error lost its deadline cause: %v", err)
+		t.Error("error lost its deadline cause")
 	}
 	var netErr net.Error
 	if !errors.As(err, &netErr) || !netErr.Timeout() {
-		t.Errorf("error lost its timeout signal: %v", err)
+		t.Error("error lost its timeout signal")
 	}
 	assertNoKeyInChain(t, err, key)
 }
