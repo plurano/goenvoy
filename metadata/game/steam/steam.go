@@ -338,10 +338,38 @@ func networkAnswers(err error) (bool, bool) {
 	var network net.Error
 	if errors.As(err, &network) && network != nil {
 		var temporary interface{ Temporary() bool } = network
-		return network.Timeout(), temporary.Temporary()
+		return boundedTimeout(network), boundedDelegation(network) && temporary.Temporary()
 	}
 	var timeout interface{ Timeout() bool }
-	return errors.As(err, &timeout) && timeout != nil && timeout.Timeout(), false
+	return errors.As(err, &timeout) && boundedTimeout(timeout), false
+}
+
+// boundedTimeout checks the immediate timeout answer without following an unbounded chain.
+func boundedTimeout(t interface{ Timeout() bool }) bool {
+	return t != nil && boundedDelegation(t) && t.Timeout()
+}
+
+// transportLimit bounds each walk of foreign errors.
+const transportLimit = 64
+
+// boundedDelegation checks the Err links followed by standard network methods.
+func boundedDelegation(v any) bool {
+	// Why: a foreign As can supply a cycle outside the unwrap walk, and stack overflow cannot be recovered.
+	for range transportLimit {
+		switch e := v.(type) {
+		case *net.OpError:
+			v = e.Err
+		case *os.SyscallError:
+			v = e.Err
+		case *url.Error:
+			v = e.Err
+		case *os.PathError:
+			v = e.Err
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 // keepMatches retains the trusted targets in a fixed order.
@@ -402,7 +430,7 @@ func fixedCause(err, bounded error, complete bool, errnos []error) error {
 		return os.ErrDeadlineExceeded
 	}
 	timeout, ok := err.(interface{ Timeout() bool })
-	return withheldTimeout(complete && ok && timeout.Timeout())
+	return withheldTimeout(complete && ok && boundedTimeout(timeout))
 }
 
 // withheldTimeout carries no foreign data beyond the timeout flag.
@@ -473,10 +501,9 @@ func (c shallowCause) As(target any) bool {
 
 // transportPrefix bounds visits and pending children, stopping before Unwrap on target identity.
 func transportPrefix(err, target error) (complete, matched bool, bounded error) {
-	const limit = 64
-	nodes := make([]error, 0, limit)
+	nodes := make([]error, 0, transportLimit)
 	pending := []error{err}
-	for steps := 0; steps < limit && len(pending) > 0; steps++ {
+	for steps := 0; steps < transportLimit && len(pending) > 0; steps++ {
 		current := pending[0]
 		pending = pending[1:]
 		if target != nil && sameError(current, target) {
@@ -495,7 +522,7 @@ func transportPrefix(err, target error) (complete, matched bool, bounded error) 
 			continue
 		}
 		// Why: one extra pending element records truncation without copying a wide join.
-		remaining := limit - steps
+		remaining := transportLimit - steps
 		prefix := children[:min(len(children), remaining)]
 		pending = slices.Concat(prefix, pending[:min(len(pending), remaining-len(prefix))])
 	}

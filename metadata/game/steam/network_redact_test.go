@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"os/exec"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -55,6 +57,7 @@ type networkCase struct {
 	name    string
 	cause   func(r *http.Request) error
 	check   func(t *testing.T, err error)
+	isolate bool
 }
 
 // roundTrip produces the case's response or transport error.
@@ -63,6 +66,89 @@ func (c networkCase) roundTrip(r *http.Request) (*http.Response, error) {
 		return c.respond(r)
 	}
 	return nil, c.cause(r)
+}
+
+// run executes a network case in parallel, isolating potential stack overflows in a child process.
+func (c networkCase) run(t *testing.T, test func(*testing.T)) {
+	t.Helper()
+	t.Run(c.name, func(t *testing.T) {
+		t.Parallel()
+		if c.isolate && runNetworkChild(t) {
+			return
+		}
+		test(t)
+	})
+}
+
+// runNetworkChild isolates a fatal stack overflow and reports whether the parent ran the case.
+func runNetworkChild(t *testing.T) bool {
+	t.Helper()
+	const flag = "GOENVOY_NETWORK_CHILD"
+	if os.Getenv(flag) == "1" {
+		debug.SetMaxStack(1 << 20)
+		return false
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(cmd.Environ(), flag+"=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("network child: %v\n%.1200s", err, out)
+	}
+	return true
+}
+
+// suppliedError exposes a network failure only through As.
+type suppliedError struct {
+	text  string
+	cause interface{ Timeout() bool }
+}
+
+// Error returns the request URL.
+func (e suppliedError) Error() string { return e.text }
+
+// As supplies the same cause for interface and concrete matches.
+func (e suppliedError) As(target any) bool {
+	var ok bool
+	switch p := target.(type) {
+	case *net.Error:
+		*p, ok = e.cause.(net.Error)
+	case *interface{ Timeout() bool }:
+		*p, ok = e.cause, true
+	case **net.OpError:
+		*p, ok = e.cause.(*net.OpError)
+	case **os.SyscallError:
+		*p, ok = e.cause.(*os.SyscallError)
+	}
+	return ok
+}
+
+// suppliedCases checks cycles hidden from the original unwrap walk and the delegation limit.
+func suppliedCases() []networkCase {
+	op := &net.OpError{}
+	op.Err = op
+	call := &os.SyscallError{}
+	call.Err = call
+	body := func(cause interface{ Timeout() bool }) roundTripFunc {
+		return func(r *http.Request) (*http.Response, error) {
+			b := &failedBody{err: suppliedError{text: r.URL.String(), cause: cause}}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(b)}, nil
+		}
+	}
+	chain := &net.OpError{Err: timeoutError{}}
+	for range 62 {
+		chain = &net.OpError{Err: chain}
+	}
+	dial := allOf(wantClass("connection failed"), wantNetTemporary(false), wantDial)
+	return []networkCase{
+		{name: "transport As dial cycle", isolate: true, cause: func(r *http.Request) error {
+			return suppliedError{text: r.URL.String(), cause: op}
+		}, check: dial},
+		{name: "body As dial cycle", isolate: true, respond: body(op), check: dial},
+		{name: "body As syscall cycle", isolate: true, respond: body(call), check: allOf(wantClass("connection failed"), wantNetTemporary(false), wantNoSyscallTimeout)},
+		{name: "body As timeout at node 64", respond: body(chain), check: wantNetAnswer(true)},
+		{name: "body As timeout at node 65", respond: body(&net.OpError{Err: chain}), check: wantNetAnswer(false)},
+	}
 }
 
 // singleCycle unwraps to itself without consulting Error.
@@ -486,8 +572,8 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	)
 	checkCaseNames(t, cases)
 	for _, tt := range cases {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+		tt.run(t, func(t *testing.T) {
+			t.Helper()
 			key := cmp.Or(tt.key, defaultKey)
 			hc := &http.Client{Transport: roundTripFunc(tt.roundTrip)}
 			c := steam.NewWithAPIKey(key, metadata.WithHTTPClient(hc))
@@ -763,6 +849,7 @@ func classCases(key string) []networkCase {
 // allCases collects the network cases shared by every client.
 func allCases(key string) []networkCase {
 	cases := append(networkCases(key), plantedCases()...)
+	cases = append(cases, suppliedCases()...)
 	cases = append(cases, boundaryCases()...)
 	cases = append(cases, typedCases()...)
 	cases = append(cases, fieldCases()...)
