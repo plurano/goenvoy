@@ -438,37 +438,71 @@ func dialCause(err error, call, rebuilt *os.SyscallError, original *transportWal
 	if !walk.as(&nested) || nested == nil {
 		return fixedCause(err, walk, original)
 	}
-	if nested == call && rebuilt != nil {
-		return rebuilt
+	var timeout bool
+	if walk.complete {
+		timeout = immediateTimeout(err)
+	} else {
+		// Why: the cut syscall contains only its own observed branch.
+		timeout = nested.Timeout()
 	}
-	// Why: sibling errnos in the dial do not belong to this syscall.
-	return &os.SyscallError{Syscall: "connect", Err: fixedCause(nested.Err, boundedTransport(nested.Err), original)}
+	if nested != call || rebuilt == nil {
+		// Why: sibling errnos in the dial do not belong to this syscall.
+		rebuilt = &os.SyscallError{Syscall: "connect", Err: fixedCause(nested.Err, boundedTransport(nested.Err), original)}
+	}
+	return preserveTimeout(rebuilt, timeout)
 }
 
-// fixedCause selects a trusted value or preserves only the immediate cause's timeout answer.
+// fixedCause keeps a trusted value and the original cause's timeout answer.
 func fixedCause(err error, walk transportWalk, original *transportWalk) error {
+	timeout := walk.causeTimeout(err)
 	for _, errno := range transportErrnos {
 		if walk.matches(errno) {
-			return supportedCause(errno, original)
+			return supportedCause(errno, timeout, original)
 		}
 	}
 	if walk.matches(os.ErrDeadlineExceeded) {
-		return supportedCause(os.ErrDeadlineExceeded, original)
+		return supportedCause(os.ErrDeadlineExceeded, timeout, original)
 	}
-	if !walk.complete {
-		return withheldTimeout(walk.timeout)
-	}
-	timeout, ok := err.(interface{ Timeout() bool })
-	return withheldTimeout(ok && !nilDelegate(timeout) && timeout.Timeout())
+	return withheldTimeout(timeout)
 }
 
-// supportedCause keeps a projection's timeout without introducing a match outside the original walk.
-func supportedCause(candidate error, original *transportWalk) error {
-	if original.matches(candidate) {
-		return candidate
+// causeTimeout reads the immediate cause only if its bounded walk completed.
+func (w *transportWalk) causeTimeout(err error) bool {
+	if !w.complete {
+		return w.timeout
 	}
-	timeout, ok := candidate.(interface{ Timeout() bool })
-	return withheldTimeout(ok && timeout.Timeout())
+	return immediateTimeout(err)
+}
+
+// immediateTimeout checks the same timeout method used by dial and syscall errors.
+func immediateTimeout(err error) bool {
+	timeout, ok := err.(interface{ Timeout() bool })
+	return ok && !nilDelegate(timeout) && timeout.Timeout()
+}
+
+// preserveTimeout wraps a safe cause when its timeout differs from the original.
+func preserveTimeout(cause error, timeout bool) error {
+	if immediateTimeout(cause) == timeout {
+		return cause
+	}
+	return withheldCause{withheldTimeout: withheldTimeout(timeout), cause: cause}
+}
+
+// withheldCause carries a timeout override and exposes only a safe cause.
+type withheldCause struct {
+	withheldTimeout
+	cause error
+}
+
+// Unwrap exposes the safe cause for errors.Is and errors.As.
+func (e withheldCause) Unwrap() error { return e.cause }
+
+// supportedCause keeps the timeout without adding a match outside the original walk.
+func supportedCause(candidate error, timeout bool, original *transportWalk) error {
+	if original.matches(candidate) {
+		return preserveTimeout(candidate, timeout)
+	}
+	return withheldTimeout(timeout)
 }
 
 // withheldTimeout carries no foreign data beyond the timeout flag.
@@ -560,12 +594,13 @@ func (w *transportWalk) assignNode(i int, target any) bool {
 	case **net.OpError:
 		*p, ok = node.(*net.OpError) //nolint:errorlint // Why: match only this wrapper.
 		if ok && !w.complete {
-			*p = &net.OpError{Op: "dial", Net: "tcp", Err: w.cutDial(i)}
+			branch := w.descendants(i)
+			*p = &net.OpError{Op: "dial", Net: "tcp", Err: branch.cutDial(w)}
 		}
 	case **os.SyscallError:
 		*p, ok = node.(*os.SyscallError) //nolint:errorlint // Why: match only this wrapper.
 		if ok && !w.complete {
-			*p = w.cutSyscall(i)
+			*p = w.cutSyscall(i, w)
 		}
 	}
 	return ok
@@ -577,7 +612,7 @@ func (w *transportWalk) descendants(i int) transportWalk {
 	for end < len(w.depths) && w.depths[end] > w.depths[i] {
 		end++
 	}
-	branch := transportWalk{nodes: w.nodes[i+1 : end]}
+	branch := transportWalk{nodes: w.nodes[i+1 : end], depths: w.depths[i+1 : end]}
 	for _, node := range branch.nodes {
 		branch.keepLeafFlags(node)
 	}
@@ -585,19 +620,18 @@ func (w *transportWalk) descendants(i int) transportWalk {
 }
 
 // cutSyscall rebuilds a syscall from its observed subtree without reopening the walk.
-func (w *transportWalk) cutSyscall(i int) *os.SyscallError {
-	return &os.SyscallError{Syscall: "connect", Err: fixedCause(nil, w.descendants(i), w)}
+func (w *transportWalk) cutSyscall(i int, original *transportWalk) *os.SyscallError {
+	return &os.SyscallError{Syscall: "connect", Err: fixedCause(nil, w.descendants(i), original)}
 }
 
-// cutDial preserves the first observed nested syscall, if present.
-func (w *transportWalk) cutDial(i int) error {
-	branch := w.descendants(i)
-	for offset, node := range branch.nodes {
+// cutDial preserves the first observed nested syscall in the dial's cause.
+func (w *transportWalk) cutDial(original *transportWalk) error {
+	for i, node := range w.nodes {
 		if call, ok := node.(*os.SyscallError); ok && call != nil { //nolint:errorlint // Why: inspect only this visited node.
-			return w.cutSyscall(i + 1 + offset)
+			return w.cutSyscall(i, original)
 		}
 	}
-	return fixedCause(nil, branch, w)
+	return fixedCause(nil, *w, original)
 }
 
 // customAs checks the independent chain a foreign As may supply outside the original walk.
@@ -622,8 +656,11 @@ func checkSupplied(target any) {
 			*p = flags
 		}
 	case **net.OpError:
-		if walk := boundedTransport(*p); !walk.complete {
-			walk.assignNode(0, p)
+		if op := *p; op != nil {
+			// Why: the extracted dial's cause has a budget independent of the request.
+			if branch := boundedTransport(op.Err); !branch.complete {
+				*p = &net.OpError{Op: "dial", Net: "tcp", Err: branch.cutDial(&branch)}
+			}
 		}
 	case **os.SyscallError:
 		if walk := boundedTransport(*p); !walk.complete {

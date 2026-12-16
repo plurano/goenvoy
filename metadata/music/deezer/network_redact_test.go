@@ -161,13 +161,16 @@ func suppliedCases(key string) []networkCase {
 	for range 62 {
 		chain = &net.OpError{Err: chain}
 	}
-	dial := allOf(wantClass("connection failed"), wantNetTemporary(false), wantDial)
+	dial := allOf(wantClass("connection failed"), wantNetTemporary(false), wantDial, wantDialTimeout(false))
 	projectedCall := &os.SyscallError{Syscall: key, Err: syscall.ETIMEDOUT}
 	projectedDial := &net.OpError{Op: key, Addr: urlAddr(key), Err: &os.SyscallError{Syscall: key, Err: os.ErrDeadlineExceeded}}
 	return []networkCase{
 		{name: "body As syscall does not add errno match", respond: body(projectedCall), check: allOf(
 			wantSyscallCause, wantProjectedCause[*os.SyscallError](syscall.ETIMEDOUT, false),
 		)},
+		{name: "body As syscall keeps wrapper timeout without adding refusal", respond: body(&os.SyscallError{
+			Err: wrapError{err: syscall.ECONNREFUSED, timeout: true},
+		}), check: allOf(wantSyscallCause, wantProjectedCause[*os.SyscallError](syscall.ECONNREFUSED, false))},
 		{name: "body As dial does not add deadline match", respond: body(projectedDial), check: allOf(
 			wantDial, wantProjectedCause[*net.OpError](os.ErrDeadlineExceeded, false),
 		)},
@@ -196,8 +199,8 @@ func suppliedCases(key string) []networkCase {
 		}},
 		{name: "body As dial cycle", isolate: true, respond: body(op), check: dial},
 		{name: "body As syscall cycle", isolate: true, respond: body(call), check: allOf(wantClass("connection failed"), wantNetTemporary(false), wantNoSyscallTimeout)},
-		{name: "body As timeout at node 64", respond: body(chain), check: wantBothFlags},
-		{name: "body As timeout at node 65", respond: body(&net.OpError{Err: chain}), check: wantNetTemporary(false)},
+		{name: "body As timeout at node 64", respond: body(chain), check: allOf(wantBothFlags, wantDialTimeout(true))},
+		{name: "body As timeout at node 65", respond: body(&net.OpError{Err: chain}), check: allOf(wantNetTemporary(false), wantDialTimeout(true))},
 	}
 }
 
@@ -695,14 +698,21 @@ func typedCases() []networkCase {
 			nested := &os.SyscallError{Syscall: "connect", Err: syscall.ETIMEDOUT}
 			dial := &net.OpError{Op: "dial", Err: errors.Join(nested, syscall.ECONNREFUSED)}
 			return errors.Join(other, dial)
-		}, check: wantNestedErrno},
+		}, check: allOf(wantNestedErrno, wantDialTimeout(false))},
 		{name: "dial and syscall keep dns timeout", cause: func(r *http.Request) error {
 			dns := &net.DNSError{Name: r.URL.String(), IsTimeout: true}
 			return &net.OpError{Op: "dial", Err: &os.SyscallError{Syscall: "connect", Err: dns}}
 		}, check: allOf(wantDNSTimeout(true, true), wantTypedTimeout)},
 		{name: "dial keeps os deadline", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}
-		}, check: allOf(wantDial, wantDialOSDeadline)},
+		}, check: allOf(wantDial, wantDialOSDeadline(true))},
+		{name: "dial keeps wrapped os deadline without timeout", cause: func(*http.Request) error {
+			return &net.OpError{Op: "dial", Err: fmt.Errorf("dial: %w", os.ErrDeadlineExceeded)}
+		}, check: allOf(wantNetAnswer(false), wantDialOSDeadline(false))},
+		{name: "timeout wrapper over refused syscall", cause: func(*http.Request) error {
+			call := &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}
+			return &net.OpError{Op: "dial", Err: wrapError{err: call, timeout: true}}
+		}, check: allOf(wantNetAnswer(true), wantDialTimeout(true), wantDialSyscall)},
 		contextDialCase("dial with wrapped context deadline", func(*http.Request) error {
 			return &net.OpError{Op: "dial", Err: fmt.Errorf("dial: %w", context.DeadlineExceeded)}
 		}),
@@ -751,13 +761,40 @@ func wantOnlyErrno(t *testing.T, call *os.SyscallError, want, other, sibling sys
 	}
 }
 
-// wantDialOSDeadline checks the OS deadline and timeout on the extracted dial.
-func wantDialOSDeadline(t *testing.T, err error) {
+// wantDialOSDeadline checks sentinel matching independently of the dial timeout.
+func wantDialOSDeadline(want bool) func(*testing.T, error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		var op *net.OpError
+		if !errors.As(err, &op) || !errors.Is(op, os.ErrDeadlineExceeded) {
+			t.Fatal("dial lost OS deadline")
+		}
+		wantDialTimeout(want)(t, err)
+	}
+}
+
+// wantDialTimeout checks the extracted dial independently of the request flags.
+func wantDialTimeout(want bool) func(*testing.T, error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		var op *net.OpError
+		if !errors.As(err, &op) || op == nil {
+			t.Fatal("missing dial error")
+		}
+		if got := op.Timeout(); got != want {
+			t.Errorf("dial timeout = %v, want %v", got, want)
+		}
+	}
+}
+
+// wantDialSyscall checks that the nested syscall is reachable from the dial.
+func wantDialSyscall(t *testing.T, err error) {
 	t.Helper()
 	var op *net.OpError
-	if !errors.As(err, &op) || !errors.Is(op, os.ErrDeadlineExceeded) || !op.Timeout() {
-		t.Error("dial lost OS deadline or its timeout")
+	if !errors.As(err, &op) || op == nil {
+		t.Fatal("missing dial error")
 	}
+	wantSyscallCause(t, op)
 }
 
 // contextDialCase compares dial timeouts and checks the request's context deadline.
@@ -1508,13 +1545,19 @@ func wantSyscallTimeout(want bool) func(t *testing.T, err error) {
 		t.Helper()
 		wantNetAnswer(want)(t, err)
 		wantRefused(t, err)
+		wantDialTimeout(want)(t, err)
 		var op *net.OpError
-		if !errors.As(err, &op) || op == nil {
-			t.Fatal("missing dial error")
+		var call *os.SyscallError
+		if !errors.As(err, &op) || op == nil || !errors.As(op, &call) || call == nil {
+			t.Fatal("missing dial or nested syscall")
 		}
 		wantSyscallCause(t, op)
-		if !errors.Is(op, syscall.ECONNREFUSED) {
+		var errno syscall.Errno
+		if !errors.Is(call, syscall.ECONNREFUSED) || !errors.As(call, &errno) || errno != syscall.ECONNREFUSED {
 			t.Errorf("dial lost its refused syscall: %v", op)
+		}
+		if got := call.Timeout(); got != want {
+			t.Errorf("syscall timeout = %v, want %v", got, want)
 		}
 	}
 }
