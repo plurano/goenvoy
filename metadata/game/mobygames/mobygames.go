@@ -221,7 +221,7 @@ func newBodyCloseError(module string, original error) *bodyCloseError {
 		module: module,
 		cause:  transportCause(original),
 		match: func(target error) bool {
-			bounded, complete, matched := transportPrefix(original, target)
+			complete, matched, bounded := transportPrefix(original, target)
 			if !complete {
 				return matched
 			}
@@ -440,7 +440,7 @@ func (c shallowCause) As(target any) bool {
 }
 
 // transportPrefix bounds visits and pending children and records target identity during traversal.
-func transportPrefix(err, target error) (bounded error, complete, matched bool) {
+func transportPrefix(err, target error) (complete, matched bool, bounded error) {
 	const limit = 64
 	nodes := make([]error, 0, limit)
 	pending := []error{err}
@@ -465,11 +465,11 @@ func transportPrefix(err, target error) (bounded error, complete, matched bool) 
 		prefix := children[:min(len(children), remaining)]
 		pending = slices.Concat(prefix, pending[:min(len(pending), remaining-len(prefix))])
 	}
-	return errors.Join(nodes...), len(pending) == 0, matched
+	return len(pending) == 0, matched, errors.Join(nodes...)
 }
 
 // boundedTransport returns the shallow causes in depth-first order for classification.
 func boundedTransport(err error) (error, bool) {
-	bounded, complete, _ := transportPrefix(err, nil)
+	complete, _, bounded := transportPrefix(err, nil)
 	return bounded, complete
 }

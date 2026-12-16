@@ -80,19 +80,25 @@ func TestBodyCloseError(t *testing.T) {
 			if !errors.As(err, &closeErr) {
 				t.Fatal("missing response body close error")
 			}
-			if errors.Is(err, tt.cause) != tt.match {
-				t.Errorf("close sentinel match, want %v", tt.match)
-			}
-			wrapsEOF := errors.Is(tt.cause, io.EOF)
-			if errors.Is(closeErr, io.EOF) != wrapsEOF {
-				t.Error("close error changed the EOF match")
-			}
-			if errors.Is(errors.Unwrap(closeErr), io.EOF) != wrapsEOF {
-				t.Error("rebuilt close cause changed the EOF match")
-			}
+			checkCloseMatches(t, err, closeErr, tt.cause, tt.match)
 			checkCloseTypes(t, err)
 			checkCloseFormatting(t, closeErr, key)
 		})
+	}
+}
+
+// checkCloseMatches checks the caller sentinel and the EOF match on the wrapper and its rebuilt cause.
+func checkCloseMatches(t *testing.T, err error, closeErr *bodyCloseError, cause error, match bool) {
+	t.Helper()
+	if errors.Is(err, cause) != match {
+		t.Errorf("close sentinel match, want %v", match)
+	}
+	wrapsEOF := errors.Is(cause, io.EOF)
+	if errors.Is(closeErr, io.EOF) != wrapsEOF {
+		t.Error("close error changed the EOF match")
+	}
+	if errors.Is(errors.Unwrap(closeErr), io.EOF) != wrapsEOF {
+		t.Error("rebuilt close cause changed the EOF match")
 	}
 }
 
@@ -110,9 +116,9 @@ func checkCloseTypes(t *testing.T, err error) {
 func TestBodyClosePrefix(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("close sentinel")
-	leaves := make([]error, 63)
-	for i := range leaves {
-		leaves[i] = errors.New("unrelated")
+	leaves := make([]error, 0, 64)
+	for range 63 {
+		leaves = append(leaves, errors.New("unrelated"))
 	}
 	first := errors.Join(append([]error{sentinel}, leaves...)...)
 	last := errors.Join(append(leaves, sentinel)...)
