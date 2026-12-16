@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -54,6 +55,7 @@ func (a urlAddr) String() string { return string(a) }
 // networkCase is one failing transport answer and the check its error must pass.
 type networkCase struct {
 	key     string
+	body    string
 	respond roundTripFunc
 	name    string
 	cause   func(r *http.Request) error
@@ -63,6 +65,9 @@ type networkCase struct {
 
 // roundTrip produces the case's response or transport error.
 func (c networkCase) roundTrip(r *http.Request) (*http.Response, error) {
+	if c.body != "" {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(c.body))}, nil
+	}
 	if c.respond != nil {
 		return c.respond(r)
 	}
@@ -203,6 +208,43 @@ func wantBothFlags(t *testing.T, err error) {
 	var asker temporaryAsker = network
 	if !asker.Temporary() {
 		t.Error("expected a temporary error")
+	}
+}
+
+// wantSyntaxOffset checks that the decoder exposes only the position of malformed JSON.
+func wantSyntaxOffset(t *testing.T, err error) {
+	t.Helper()
+	var syntax *json.SyntaxError
+	if !errors.As(err, &syntax) || syntax == nil {
+		t.Fatal("missing JSON syntax error")
+	}
+	if syntax.Offset != 1 || syntax.Error() != "" || strings.Contains(err.Error(), "{") {
+		t.Error("expected only the JSON syntax offset")
+	}
+}
+
+// decodeCases checks that JSON errors keep location and destination details without body text.
+func decodeCases(prefix, suffix, field, fieldType string) []networkCase {
+	const marker = "823156798231567982315679"
+	return []networkCase{
+		{name: "JSON syntax", body: "{", check: wantSyntaxOffset},
+		{name: "JSON number mismatch", body: prefix + marker + suffix, check: func(t *testing.T, err error) {
+			t.Helper()
+			var mismatch *json.UnmarshalTypeError
+			if !errors.As(err, &mismatch) || mismatch == nil {
+				t.Fatal("missing JSON type error")
+			}
+			// Why: JSON v2 includes array indices in field paths and names the root struct.
+			if mismatch.Type == nil || mismatch.Type.String() != fieldType || !strings.HasSuffix("."+mismatch.Field, "."+field) {
+				t.Fatal("lost JSON destination type or field")
+			}
+			if mismatch.Offset != int64(len(prefix)+len(marker)) {
+				t.Errorf("unexpected JSON offset %d", mismatch.Offset)
+			}
+			if mismatch.Value != "number" || strings.Contains(mismatch.Error(), marker) || strings.Contains(err.Error(), marker) {
+				t.Error("expected only the JSON value kind")
+			}
+		}},
 	}
 }
 
@@ -721,6 +763,7 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const defaultKey = "network-probe-key-2b6e"
 	cases := allCases(defaultKey)
+	cases = append(cases, decodeCases(`{"Title":`, `}`, "Title", "string")...)
 	cases = append(cases, prefixCases(t)...)
 	cases = append(cases, bodyReadCase(defaultKey, "apikey", "omdb: get: "), limitCase(2))
 	checkCaseNames(t, cases)
@@ -1149,7 +1192,11 @@ func methodCases() []networkCase {
 
 // siblingCases exercises joined and individually wrapped network failures.
 func siblingCases() []networkCase {
+	slow := &net.DNSError{IsTimeout: true}
+	failed := &net.DNSError{IsNotFound: true}
 	return []networkCase{
+		{name: "body DNS timeout first", respond: failedRead(errors.Join(slow, failed)), check: allOf(wantClass("timeout"), wantNetAnswer(true))},
+		{name: "body DNS timeout last", respond: failedRead(errors.Join(failed, slow)), check: allOf(wantClass("timeout"), wantNetAnswer(false))},
 		{name: "dns error beside a dial error", cause: func(r *http.Request) error {
 			dial := &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}
 			return errors.Join(dial, &net.DNSError{Err: "no such host", Name: r.URL.String(), IsNotFound: true})

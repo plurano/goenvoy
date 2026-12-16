@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/golusoris/goenvoy/metadata"
@@ -81,7 +82,7 @@ func (c *Client) get(ctx context.Context, endpoint string, params url.Values, v 
 	}
 
 	if err := json.Unmarshal(data, v); err != nil {
-		return fmt.Errorf("retroachievements: decode response: %w", transportCause(err))
+		return fmt.Errorf("retroachievements: decode response: %w", decodeCause(err))
 	}
 	return nil
 }
@@ -196,10 +197,33 @@ func (e *withheldError) Unwrap() error {
 }
 
 // transportCause classifies a request or response failure without formatting it.
-func transportCause(err error) error {
+func transportCause(err error) *withheldError {
 	var failure withheldError
 	failure.classify(err)
 	return &failure
+}
+
+// decodeCause strips syntax messages and value literals from direct JSON errors.
+func decodeCause(err error) error {
+	failure := transportCause(err)
+	switch orig := err.(type) { //nolint:errorlint // Why: custom As methods and wrapped errors cannot supply decoder fields.
+	case *json.SyntaxError:
+		if orig != nil {
+			failure.causes = append(failure.causes, &json.SyntaxError{Offset: orig.Offset})
+		}
+	case *json.UnmarshalTypeError:
+		if orig == nil || orig.Type == nil {
+			return failure
+		}
+		kind, _, _ := strings.Cut(orig.Value, " ")
+		switch kind {
+		case "bool", "number", "string", "array", "object", "null":
+			failure.causes = append(failure.causes, &json.UnmarshalTypeError{
+				Value: kind, Type: orig.Type, Offset: orig.Offset, Struct: orig.Struct, Field: orig.Field,
+			})
+		}
+	}
+	return failure
 }
 
 // classify discards partial flags and public causes on panic but retains visited identities.
@@ -334,14 +358,20 @@ func (withheldTimeout) Error() string { return "connection failed" }
 // Timeout reports the original cause's timeout flag.
 func (e withheldTimeout) Timeout() bool { return bool(e) }
 
-// transportClass chooses a fixed message independently of the order of the input causes.
+// dnsTimeout reports a visited DNS timeout independently of the first network answer.
+func dnsTimeout(node error) bool {
+	dns, ok := node.(*net.DNSError) //nolint:errorlint // Why: inspect only this visited node without another traversal.
+	return ok && dns != nil && dns.IsTimeout
+}
+
+// transportClass gives any visited DNS timeout priority over connection failures.
 func (w *transportWalk) transportClass(causes []error, timeout, connection bool) string {
 	switch {
 	case slices.Contains(causes, context.Canceled):
 		return "canceled"
 	case w.matches(context.DeadlineExceeded), w.matches(os.ErrDeadlineExceeded):
 		return "deadline"
-	case timeout, slices.Contains(causes, error(syscall.ETIMEDOUT)):
+	case timeout, slices.Contains(causes, error(syscall.ETIMEDOUT)), slices.ContainsFunc(w.nodes, dnsTimeout):
 		return "timeout"
 	case connection:
 		return "connection failed"

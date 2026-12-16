@@ -14,7 +14,8 @@ Store endpoints open; Web API endpoints take Steam Web API key as `key` query pa
 
 - Transport errors (`http.Client.Do`), response read/decode errors: fixed text, class word `canceled`, `deadline`, `timeout`, `connection failed`, `protocol error`.
   - `errors.Is` matches any value identical to any visited node, plus `syscall.Errno.Is` aliases of visited errnos.
-  - Private matcher. No visited node reachable through formatting, `Unwrap` or `errors.As`.
+  - Private matcher hides foreign nodes from formatting, `Unwrap` and `errors.As`. Public causes may retain `context.Canceled`, `io.EOF`, selected errnos and nested `os.ErrDeadlineExceeded`.
+  - Rebuilt JSON errors omit syntax messages and trim `Value` to JSON kind. Offsets, destination type, struct and field path preserved.
   - Complete walk allows custom `Is` matches. Caller's first `net.Error` supplies `Timeout` and `Temporary` flags, with `Timeout`-only fallback.
   - Custom `As` results get independent bounded walks before delegation.
   - Cyclic or over-bound walk skips foreign methods after traversal. Flags only from visited standard leaves (errno, DNS, OS or context deadline).

@@ -102,6 +102,9 @@ func TestGetByIMDbIDResponseTooLarge(t *testing.T) {
 	if !errors.Is(err, metadata.ErrResponseTooLarge) {
 		t.Fatal("GetByIMDbID lost metadata.ErrResponseTooLarge")
 	}
+	if errors.Unwrap(errors.Unwrap(err)) != metadata.ErrResponseTooLarge { //nolint:errorlint // Why: errors.Is also matches through the private transport matcher.
+		t.Fatal("expected the original response limit wrapper inside the get error")
+	}
 }
 
 // TestGetByIMDbIDTransportError checks that a transport quoting the URL and wrapping the size sentinel stays redacted.
