@@ -13,12 +13,13 @@
 API key passed as `key` query parameter.
 
 - Transport errors (`http.Client.Do`), response read/decode errors: fixed text, class word `canceled`, `deadline`, `timeout`, `connection failed`, `protocol error`.
-  - Kept sentinels include context cancellation, context and OS deadlines, EOF, unexpected EOF, `net.ErrClosed`, `io.ErrClosedPipe`, `os.ErrClosed`, `http.ErrBodyReadAfterClose`, `http.ErrSchemeMismatch`, `gzip.ErrHeader` and `gzip.ErrChecksum`.
-  - Kept errnos include `ECONNREFUSED`, `ECONNRESET`, `EHOSTUNREACH`, `ENETUNREACH` and `ETIMEDOUT`.
-  - Complete walks use the first `net.Error` timeout and temporary answers, falling back to `Timeout` alone. Matches supplied by custom `As` get their own bounded walk before delegation.
-  - Cyclic or truncated walks skip foreign methods after traversal. Sentinel matches require identity. Only visited errno values, DNS flags and OS or context deadline sentinels supply network flags.
-  - Rebuilt dial and syscall errors with own bounded causes (listed errno, OS deadline, timeout flag). DNS flags separately reachable. Fixed text.
-  - Extracted dial and syscall errors without context deadline or sibling causes. Dial without original `Temporary` answer. Request error with context deadline, `Temporary` answer and all matched listed errnos.
+  - `errors.Is` matches any value identical to any visited node, plus `syscall.Errno.Is` aliases of visited errnos.
+  - Private matcher. No visited node reachable through formatting, `Unwrap` or `errors.As`.
+  - Complete walk allows custom `Is` matches. Caller's first `net.Error` supplies `Timeout` and `Temporary` flags, with `Timeout`-only fallback.
+  - Custom `As` results get independent bounded walks before delegation.
+  - Cyclic or over-bound walk skips foreign methods after traversal. Flags only from visited standard leaves (errno, DNS, OS or context deadline).
+  - Rebuilt dial and syscall errors keep only own bounded causes (safe errno, OS deadline or timeout flag). Fixed text. DNS flags separately reachable.
+  - Extracted dial and syscall errors exclude context deadline and sibling causes. Extracted dial errors omit original `Temporary` answer.
   - `Unwrap() error` returns nil, sole cause or fixed-order join. Each traversal visits at most 64 nodes.
   - Classifier: foreign method panic -> `recover`, `connection failed`, no causes.
 - Response body close errors: fixed class, rebuilt causes, bounded `errors.Is` for caller sentinels. Identity before `Unwrap`. Custom `Is` only after complete walk without identity match.
