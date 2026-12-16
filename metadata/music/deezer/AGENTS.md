@@ -18,4 +18,4 @@ Public endpoints: no auth. User-specific endpoints: OAuth2 access token as `acce
   - Extracted dial and syscall errors without context deadline or sibling causes. Dial without original `Temporary` answer. Request error with context deadline, `Temporary` answer and all matched listed errnos.
   - `Unwrap() error` returns nil, sole cause or fixed-order join. Each traversal visits at most 64 nodes.
   - Classifier: foreign method panic -> `recover`, `connection failed`, no causes.
-- Response body close errors: fixed class, rebuilt causes, bounded `errors.Is` for caller sentinels. Truncated walk: visited identities only.
+- Response body close errors: fixed class, rebuilt causes, bounded `errors.Is` for caller sentinels. Identity before `Unwrap`. Custom `Is` only after complete walk without identity match.

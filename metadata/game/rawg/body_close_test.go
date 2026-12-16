@@ -71,11 +71,7 @@ func TestBodyCloseError(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			hc := &http.Client{Transport: failingClose{err: tt.cause}}
-			c := New(key, metadata.WithBaseURL("http://api.invalid"), metadata.WithHTTPClient(hc))
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			_, err := c.GetGenres(ctx)
+			err := requestWithCloseError(t, key, tt.cause)
 			var closeErr *bodyCloseError
 			if !errors.As(err, &closeErr) {
 				t.Fatal("missing response body close error")
@@ -83,6 +79,63 @@ func TestBodyCloseError(t *testing.T) {
 			checkCloseMatches(t, err, closeErr, tt.cause, tt.match)
 			checkCloseTypes(t, err)
 			checkCloseFormatting(t, closeErr, key)
+		})
+	}
+}
+
+// requestWithCloseError runs a public operation whose response body fails on close.
+func requestWithCloseError(t *testing.T, key string, cause error) error {
+	t.Helper()
+	hc := &http.Client{Transport: failingClose{err: cause}}
+	c := New(key, metadata.WithBaseURL("http://api.invalid"), metadata.WithHTTPClient(hc))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err := c.GetGenres(ctx)
+	return err
+}
+
+// panicCloseUnwrap fails if traversal continues past this sentinel.
+type panicCloseUnwrap struct{ error }
+
+// Unwrap simulates a broken foreign wrapper.
+func (*panicCloseUnwrap) Unwrap() error { panic("close Unwrap") }
+
+// panicCloseIs fails if its custom matcher runs before a sibling identity wins.
+type panicCloseIs struct{ error }
+
+// Is simulates a broken foreign matcher.
+func (panicCloseIs) Is(error) bool { panic("close Is") }
+
+// TestBodyClosePanic checks sentinel identity independently of classifier recovery.
+func TestBodyClosePanic(t *testing.T) {
+	t.Parallel()
+	sentinel := errors.New("close sentinel")
+	broken := &panicCloseUnwrap{errors.New("broken wrapper")}
+	matcher := panicCloseIs{errors.New("broken matcher")}
+	for _, tt := range []struct {
+		name   string
+		cause  error
+		target error
+		want   bool
+	}{
+		{"sentinel Unwrap panics", broken, broken, true},
+		{"earlier Is panics", errors.Join(matcher, sentinel), sentinel, true},
+		{"Unwrap panic without sentinel", broken, sentinel, false},
+		{"Is panic without sentinel", matcher, sentinel, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := requestWithCloseError(t, t.Name(), tt.cause)
+			var closeErr *bodyCloseError
+			if !errors.As(err, &closeErr) {
+				t.Fatal("missing response body close error")
+			}
+			if cause := errors.Unwrap(closeErr); cause.Error() != "connection failed" || errors.Unwrap(cause) != nil {
+				t.Error("classifier did not discard partial results after panic")
+			}
+			if got := errors.Is(err, tt.target); got != tt.want {
+				t.Errorf("errors.Is(err, target) = %v, want %v", got, tt.want)
+			}
 		})
 	}
 }

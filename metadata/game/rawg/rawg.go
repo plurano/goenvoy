@@ -251,10 +251,7 @@ func newBodyCloseError(module string, original error) *bodyCloseError {
 		cause:  transportCause(original),
 		match: func(target error) bool {
 			complete, matched, bounded := transportPrefix(original, target)
-			if !complete {
-				return matched
-			}
-			return errors.Is(bounded, target)
+			return matched || complete && errors.Is(bounded, target)
 		},
 	}
 }
@@ -468,7 +465,7 @@ func (c shallowCause) As(target any) bool {
 	return ok || custom && m.As(target)
 }
 
-// transportPrefix bounds visits and pending children and records target identity during traversal.
+// transportPrefix bounds visits and pending children, stopping before Unwrap on target identity.
 func transportPrefix(err, target error) (complete, matched bool, bounded error) {
 	const limit = 64
 	nodes := make([]error, 0, limit)
@@ -476,7 +473,9 @@ func transportPrefix(err, target error) (complete, matched bool, bounded error) 
 	for steps := 0; steps < limit && len(pending) > 0; steps++ {
 		current := pending[0]
 		pending = pending[1:]
-		matched = matched || target != nil && sameError(current, target)
+		if target != nil && sameError(current, target) {
+			return false, true, nil
+		}
 		nodes = append(nodes, shallowCause{current})
 		var children []error
 		switch cause := current.(type) { //nolint:errorlint // Why: only unwrap one level per step.
@@ -494,7 +493,7 @@ func transportPrefix(err, target error) (complete, matched bool, bounded error) 
 		prefix := children[:min(len(children), remaining)]
 		pending = slices.Concat(prefix, pending[:min(len(pending), remaining-len(prefix))])
 	}
-	return len(pending) == 0, matched, errors.Join(nodes...)
+	return len(pending) == 0, false, errors.Join(nodes...)
 }
 
 // boundedTransport returns the shallow causes in depth-first order for classification.
