@@ -3,6 +3,7 @@ package navidrome_test
 import (
 	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -124,9 +125,16 @@ func (e suppliedError) As(target any) bool {
 }
 
 // suppliedCases checks cycles hidden from the original unwrap walk and the delegation limit.
-func suppliedCases() []networkCase {
+func suppliedCases(key string) []networkCase {
 	op := &net.OpError{}
 	op.Err = op
+	embedded := &net.OpError{Op: key}
+	embedded.Err = embedError{embedded}
+	type timeoutView interface {
+		Timeout() bool
+		Unwrap() error
+	}
+	view := struct{ timeoutView }{embedded}
 	call := &os.SyscallError{}
 	call.Err = call
 	body := func(cause interface{ Timeout() bool }) roundTripFunc {
@@ -144,10 +152,74 @@ func suppliedCases() []networkCase {
 		{name: "transport As dial cycle", isolate: true, cause: func(r *http.Request) error {
 			return suppliedError{text: r.URL.String(), cause: op}
 		}, check: dial},
+		{name: "transport embedded dial cycle", isolate: true, cause: func(r *http.Request) error {
+			cycle := &net.OpError{Op: r.URL.String()}
+			cycle.Err = embedError{cycle}
+			return cycle
+		}, check: dial},
+		{name: "transport As embedded dial cycle", isolate: true, cause: func(r *http.Request) error {
+			return suppliedError{text: r.URL.String(), cause: embedded}
+		}, check: dial},
+		{name: "body embedded dial cycle", isolate: true, respond: failedRead(embedded), check: dial},
+		{name: "body As embedded dial cycle", isolate: true, respond: body(embedded), check: dial},
+		{name: "body As timeout view cycle", isolate: true, respond: body(view), check: wantNetTemporary(false)},
 		{name: "body As dial cycle", isolate: true, respond: body(op), check: dial},
 		{name: "body As syscall cycle", isolate: true, respond: body(call), check: allOf(wantClass("connection failed"), wantNetTemporary(false), wantNoSyscallTimeout)},
-		{name: "body As timeout at node 64", respond: body(chain), check: wantNetAnswer(true)},
-		{name: "body As timeout at node 65", respond: body(&net.OpError{Err: chain}), check: wantNetAnswer(false)},
+		{name: "body As timeout at node 64", respond: body(chain), check: wantBothFlags},
+		{name: "body As timeout at node 65", respond: body(&net.OpError{Err: chain}), check: wantNetTemporary(false)},
+	}
+}
+
+// callerError carries the caller's network answers alongside a recognizable cause.
+type callerError struct{ timeoutError }
+
+// Unwrap exposes a sentinel through the caller's network error.
+func (callerError) Unwrap() error { return io.ErrUnexpectedEOF }
+
+// failedRead returns a response whose body fails with the supplied error.
+func failedRead(err error) roundTripFunc {
+	return func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(&failedBody{err: err})}, nil
+	}
+}
+
+// wantMatch checks that a trusted sentinel survives sanitization.
+func wantMatch(target error) func(*testing.T, error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		if !errors.Is(err, target) {
+			t.Errorf("missing cause %v", target)
+		}
+	}
+}
+
+// wantBothFlags checks timeout and temporary on the same extracted network error.
+func wantBothFlags(t *testing.T, err error) {
+	t.Helper()
+	var network net.Error
+	if !errors.As(err, &network) || !network.Timeout() {
+		t.Fatal("expected a network timeout")
+	}
+	var asker temporaryAsker = network
+	if !asker.Temporary() {
+		t.Error("expected a temporary error")
+	}
+}
+
+// responseCases checks client sentinels and caller-provided network answers.
+func responseCases(key string) []networkCase {
+	caller := callerError{timeoutError{text: key}}
+	check := allOf(wantBothFlags, wantMatch(io.ErrUnexpectedEOF))
+	return []networkCase{
+		{name: "transport caller network flags", cause: func(*http.Request) error { return caller }, check: check},
+		{name: "body caller network flags", respond: failedRead(caller), check: check},
+		{name: "body closed connection", respond: failedRead(net.ErrClosed), check: wantMatch(net.ErrClosed)},
+		{name: "body read after close", respond: failedRead(http.ErrBodyReadAfterClose), check: wantMatch(http.ErrBodyReadAfterClose)},
+		{name: "body closed file", respond: failedRead(os.ErrClosed), check: wantMatch(os.ErrClosed)},
+		{name: "body gzip checksum", respond: failedRead(gzip.ErrChecksum), check: wantMatch(gzip.ErrChecksum)},
+		{name: "body gzip header", respond: failedRead(gzip.ErrHeader), check: wantMatch(gzip.ErrHeader)},
+		{name: "body closed pipe", respond: failedRead(io.ErrClosedPipe), check: wantMatch(io.ErrClosedPipe)},
+		{name: "transport scheme mismatch", cause: func(*http.Request) error { return http.ErrSchemeMismatch }, check: wantMatch(http.ErrSchemeMismatch)},
 	}
 }
 
@@ -177,6 +249,50 @@ func (networkLeaf) Error() string { return "network leaf" }
 
 // Timeout reports a timeout without implementing net.Error.
 func (e networkLeaf) Timeout() bool { return e.v != nil }
+
+// prefixJoin keeps earlier HTTP wrappers from formatting the children before classification.
+type prefixJoin []error
+
+// Error returns a fixed message.
+func (prefixJoin) Error() string { return "network failure" }
+
+// Unwrap exposes the original branches to the classifier.
+func (j prefixJoin) Unwrap() []error { return j }
+
+// forbiddenMethods fails the test if a truncated walk invokes any foreign method after Unwrap.
+type forbiddenMethods struct{ t *testing.T }
+
+// Error reports unexpected formatting.
+func (e forbiddenMethods) Error() string { e.t.Error("called Error"); return "unexpected" }
+
+// Is reports unexpected matching.
+func (e forbiddenMethods) Is(error) bool { e.t.Error("called Is"); return false }
+
+// As reports unexpected type matching.
+func (e forbiddenMethods) As(any) bool { e.t.Error("called As"); return false }
+
+// Timeout reports unexpected timeout delegation.
+func (e forbiddenMethods) Timeout() bool { e.t.Error("called Timeout"); return true }
+
+// Temporary reports unexpected temporary delegation.
+func (e forbiddenMethods) Temporary() bool { e.t.Error("called Temporary"); return true }
+
+// prefixCases exercises the trusted flags and identities available before a cutoff.
+func prefixCases(t *testing.T) []networkCase {
+	t.Helper()
+	foreign := forbiddenMethods{t}
+	cut := func(leaf error) roundTripFunc {
+		return failedRead(prefixJoin{foreign, leaf, &singleCycle{}})
+	}
+	return []networkCase{
+		{name: "cut before foreign methods", respond: cut(io.EOF), check: allOf(wantEOF, wantNetTemporary(false))},
+		{name: "cut with errno", respond: cut(syscall.ETIMEDOUT), check: wantBothFlags},
+		{name: "cut with dns", respond: cut(&net.DNSError{IsTemporary: true}), check: allOf(wantNetTemporary(true), wantDNSTemporary)},
+		{name: "cut with os deadline", respond: cut(os.ErrDeadlineExceeded), check: allOf(wantBothFlags, wantOSDeadline)},
+		{name: "cut with context deadline", respond: cut(context.DeadlineExceeded), check: allOf(wantBothFlags, wantMatch(context.DeadlineExceeded))},
+		{name: "cut after short dial branch", respond: failedRead(prefixJoin{&net.OpError{Err: foreign}, &singleCycle{}}), check: allOf(wantDial, wantNetTemporary(false))},
+	}
+}
 
 // boundaryCases exercises both cyclic forms and the closed errno list.
 func boundaryCases() []networkCase {
@@ -547,6 +663,7 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const defaultKey = "network-probe-key-2b6e"
 	cases := allCases(defaultKey)
+	cases = append(cases, prefixCases(t)...)
 	cases = append(cases, bodyReadCase(defaultKey, "u", "navidrome: read response: "), limitCase(1))
 	cases = append(cases, valueCases()...)
 	cases = append(cases, pointerCases()...)
@@ -847,7 +964,8 @@ func classCases(key string) []networkCase {
 // allCases collects the network cases shared by every client.
 func allCases(key string) []networkCase {
 	cases := append(networkCases(key), plantedCases()...)
-	cases = append(cases, suppliedCases()...)
+	cases = append(cases, suppliedCases(key)...)
+	cases = append(cases, responseCases(key)...)
 	cases = append(cases, boundaryCases()...)
 	cases = append(cases, typedCases()...)
 	cases = append(cases, fieldCases()...)
@@ -865,7 +983,10 @@ func wantTimeout(want bool) func(t *testing.T, err error) {
 	return func(t *testing.T, err error) {
 		t.Helper()
 		var timeout interface{ Timeout() bool }
-		if got := errors.As(err, &timeout) && timeout.Timeout(); got != want {
+		if !errors.As(err, &timeout) {
+			t.Fatalf("error holds no Timeout method: %v", err)
+		}
+		if got := timeout.Timeout(); got != want {
 			t.Errorf("timeout = %v, want %v: %v", got, want, err)
 		}
 	}
@@ -940,7 +1061,7 @@ func methodCases() []networkCase {
 		{name: "deadline and cancel in syscall error", cause: func(*http.Request) error {
 			return &os.SyscallError{Syscall: "connect", Err: errors.Join(context.DeadlineExceeded, context.Canceled)}
 		}, check: allOf(wantDeadlineCancelNoTimeout, wantNoSyscallTimeout)},
-		{name: "cancel matcher before the cause budget runs out", cause: func(*http.Request) error {
+		{name: "cancel matcher on truncated walk", cause: func(*http.Request) error {
 			// Why: the url error, the join, the matcher and 62 more causes pass the 64-cause budget after the matcher was read.
 			causes := make([]error, 0, 63)
 			causes = append(causes, cancelMatcher{})
@@ -948,7 +1069,7 @@ func methodCases() []networkCase {
 				causes = append(causes, errors.New("cause "+strconv.Itoa(i)))
 			}
 			return errors.Join(causes...)
-		}, check: wantCancelTimeout(false)},
+		}, check: wantNoCustomCancel},
 		{name: "timeout wrapper keeps dns flag", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: wrapError{err: &net.DNSError{Err: "no such host", Name: "api.invalid", IsNotFound: true}, timeout: true}}
 		}, check: wantDNSTimeout(true, false)},
@@ -1022,6 +1143,15 @@ func wantNetAnswer(want bool) func(t *testing.T, err error) {
 			t.Errorf("net.Error timeout = %v, want %v: %v", netErr.Timeout(), want, err)
 		}
 	}
+}
+
+// wantNoCustomCancel rejects matches supplied only by a foreign Is on an incomplete walk.
+func wantNoCustomCancel(t *testing.T, err error) {
+	t.Helper()
+	if errors.Is(err, context.Canceled) {
+		t.Error("used custom Is on a truncated walk")
+	}
+	wantNetTemporary(false)(t, err)
 }
 
 // cancelMatcher matches context.Canceled through its Is method only.
