@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -81,6 +82,45 @@ func TestGetByIMDbID(t *testing.T) {
 	if len(result.Ratings) != 1 {
 		t.Fatalf("got %d ratings", len(result.Ratings))
 	}
+}
+
+// TestGetByIMDbIDResponseTooLarge checks that the response limit stays identifiable without exposing the key.
+func TestGetByIMDbIDResponseTooLarge(t *testing.T) {
+	t.Parallel()
+
+	const key = "omdb-limit-test-key"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := w.Write([]byte("{}")); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := omdb.New(key, metadata.WithBaseURL(srv.URL), metadata.WithMaxResponseBytes(1))
+
+	_, err := c.GetByIMDbID(t.Context(), "tt0111161", "")
+	assertNoKeyInChain(t, err, key)
+	if !errors.Is(err, metadata.ErrResponseTooLarge) {
+		t.Fatal("GetByIMDbID lost metadata.ErrResponseTooLarge")
+	}
+}
+
+// TestGetByIMDbIDTransportError checks that a transport quoting the URL and wrapping the size sentinel stays redacted.
+func TestGetByIMDbIDTransportError(t *testing.T) {
+	t.Parallel()
+
+	const key = "omdb-transport-test-key"
+	hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("%s: %w: %w", r.URL, context.Canceled, metadata.ErrResponseTooLarge)
+	})}
+	c := omdb.New(key, metadata.WithHTTPClient(hc))
+
+	_, err := c.GetByIMDbID(t.Context(), "tt0111161", "")
+	if err == nil {
+		t.Fatal("expected a transport error")
+	}
+	assertNoKeyInChain(t, err, key)
+	wantCanceled(t, err)
+	wantClass("canceled")(t, err)
 }
 
 // TestGetByIMDbIDWithPlot tests fetching title details by IMDb ID with full plot.

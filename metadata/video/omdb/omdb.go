@@ -59,7 +59,11 @@ func (c *Client) get(ctx context.Context, params url.Values, dst any) error {
 
 	body, status, err := c.DoRawURL(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
-		return fmt.Errorf("omdb: get: %w", transportCause(err))
+		// Why: metadata v1.4.5 wraps the limit sentinel directly, but a transport can bury it in a key-bearing error.
+		if !sameError(errors.Unwrap(err), metadata.ErrResponseTooLarge) {
+			err = transportCause(err)
+		}
+		return fmt.Errorf("omdb: get: %w", err)
 	}
 
 	if status < 200 || status >= 300 {
