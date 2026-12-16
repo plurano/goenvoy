@@ -327,7 +327,7 @@ func decodeCause(err error) error {
 		switch kind {
 		case "bool", "number", "string", "array", "object", "null":
 			failure.causes = append(failure.causes, &json.UnmarshalTypeError{
-				Value: kind, Type: orig.Type, Offset: orig.Offset, Struct: orig.Struct, Field: orig.Field,
+				Value: kind, Type: orig.Type, Offset: orig.Offset, Struct: orig.Struct,
 			})
 		}
 	}

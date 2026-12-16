@@ -222,26 +222,55 @@ func wantSyntaxOffset(t *testing.T, err error) {
 	}
 }
 
+// wantJSONMismatch checks the rebuilt type error and both public error strings.
+func wantJSONMismatch(t *testing.T, err error, kind, marker string) *json.UnmarshalTypeError {
+	t.Helper()
+	var mismatch *json.UnmarshalTypeError
+	if !errors.As(err, &mismatch) || mismatch == nil {
+		t.Fatal("missing JSON type error")
+	}
+	if mismatch.Value != kind || mismatch.Field != "" {
+		t.Errorf("expected JSON kind %q and empty Field, got %q and %q", kind, mismatch.Value, mismatch.Field)
+	}
+	if strings.Contains(mismatch.Error(), marker) || strings.Contains(err.Error(), marker) {
+		t.Error("JSON error text retained response data")
+	}
+	return mismatch
+}
+
+// mapKeyMismatch checks that a server-chosen map key cannot escape through a JSON field path.
+func mapKeyMismatch(decode func(error) error) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		const marker = "server-map-key"
+		type result struct {
+			Counts map[string]int `json:"Counts"`
+		}
+		body := []byte(`{"Counts":{"` + marker + `":"wrong"}}`)
+		err := json.Unmarshal(body, &result{})
+		if err == nil {
+			t.Fatal("expected JSON type mismatch")
+		}
+		mismatch := wantJSONMismatch(t, decode(err), "string", marker)
+		if mismatch.Struct != "result" || mismatch.Type == nil || mismatch.Type.String() != "int" {
+			t.Error("lost JSON destination struct or type")
+		}
+	}
+}
+
 // decodeCases checks that JSON errors keep location and destination details without body text.
-func decodeCases(prefix, suffix, field, fieldType string) []networkCase {
+func decodeCases(prefix, suffix, fieldType string) []networkCase {
 	const marker = "823156798231567982315679"
 	return []networkCase{
 		{name: "JSON syntax", body: "{", check: wantSyntaxOffset},
 		{name: "JSON number mismatch", body: prefix + marker + suffix, check: func(t *testing.T, err error) {
 			t.Helper()
-			var mismatch *json.UnmarshalTypeError
-			if !errors.As(err, &mismatch) || mismatch == nil {
-				t.Fatal("missing JSON type error")
-			}
-			// Why: JSON v2 includes array indices in field paths and names the root struct.
-			if mismatch.Type == nil || mismatch.Type.String() != fieldType || !strings.HasSuffix("."+mismatch.Field, "."+field) {
-				t.Fatal("lost JSON destination type or field")
+			mismatch := wantJSONMismatch(t, err, "number", marker)
+			if mismatch.Type == nil || mismatch.Type.String() != fieldType {
+				t.Fatal("lost JSON destination type")
 			}
 			if mismatch.Offset != int64(len(prefix)+len(marker)) {
 				t.Errorf("unexpected JSON offset %d", mismatch.Offset)
-			}
-			if mismatch.Value != "number" || strings.Contains(mismatch.Error(), marker) || strings.Contains(err.Error(), marker) {
-				t.Error("expected only the JSON value kind")
 			}
 		}},
 	}
@@ -762,7 +791,8 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const defaultKey = "network-probe-key-2b6e"
 	cases := allCases(defaultKey)
-	cases = append(cases, decodeCases(`{"header":{"success":`, `}}`, "success", "string")...)
+	t.Run("JSON map key mismatch", mapKeyMismatch(screenscraper.DecodeCauseForTest))
+	cases = append(cases, decodeCases(`{"header":{"success":`, `}}`, "string")...)
 	cases = append(cases, prefixCases(t)...)
 	cases = append(cases, bodyReadCase(defaultKey, "devpassword", "screenscraper: read response: "), limitCase(1))
 	sentinel := errors.New("close failed")
