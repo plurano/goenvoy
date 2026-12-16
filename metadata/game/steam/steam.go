@@ -418,14 +418,14 @@ func (e *withheldError) networkCauses(walk *transportWalk) bool {
 	if walk.as(&call) && call != nil {
 		rebuilt = call
 		if walk.complete {
-			rebuilt = &os.SyscallError{Syscall: "connect", Err: fixedCause(call.Err, boundedTransport(call.Err))}
+			rebuilt = &os.SyscallError{Syscall: "connect", Err: fixedCause(call.Err, boundedTransport(call.Err), walk)}
 		}
 		e.causes = append(e.causes, rebuilt)
 	}
 	var op *net.OpError
 	if walk.as(&op) && op != nil {
 		if walk.complete {
-			op = &net.OpError{Op: "dial", Net: "tcp", Err: dialCause(op.Err, call, rebuilt)}
+			op = &net.OpError{Op: "dial", Net: "tcp", Err: dialCause(op.Err, call, rebuilt, walk)}
 		}
 		e.causes = append(e.causes, op)
 	}
@@ -437,37 +437,43 @@ func (e *withheldError) networkCauses(walk *transportWalk) bool {
 }
 
 // dialCause nests a syscall only when it belongs to this dial.
-func dialCause(err error, call, rebuilt *os.SyscallError) error {
+func dialCause(err error, call, rebuilt *os.SyscallError, original *transportWalk) error {
 	walk := boundedTransport(err)
 	var nested *os.SyscallError
 	if !walk.as(&nested) || nested == nil {
-		return fixedCause(err, walk)
-	}
-	if !walk.complete {
-		return nested
+		return fixedCause(err, walk, original)
 	}
 	if nested == call && rebuilt != nil {
 		return rebuilt
 	}
 	// Why: sibling errnos in the dial do not belong to this syscall.
-	return &os.SyscallError{Syscall: "connect", Err: fixedCause(nested.Err, boundedTransport(nested.Err))}
+	return &os.SyscallError{Syscall: "connect", Err: fixedCause(nested.Err, boundedTransport(nested.Err), original)}
 }
 
 // fixedCause selects a trusted value or preserves only the immediate cause's timeout answer.
-func fixedCause(err error, walk transportWalk) error {
+func fixedCause(err error, walk transportWalk, original *transportWalk) error {
 	for _, errno := range transportErrnos {
 		if walk.matches(errno) {
-			return errno
+			return supportedCause(errno, original)
 		}
 	}
 	if walk.matches(os.ErrDeadlineExceeded) {
-		return os.ErrDeadlineExceeded
+		return supportedCause(os.ErrDeadlineExceeded, original)
 	}
 	if !walk.complete {
 		return withheldTimeout(walk.timeout)
 	}
 	timeout, ok := err.(interface{ Timeout() bool })
 	return withheldTimeout(ok && !nilDelegate(timeout) && timeout.Timeout())
+}
+
+// supportedCause keeps a projection's timeout without introducing a match outside the original walk.
+func supportedCause(candidate error, original *transportWalk) error {
+	if original.matches(candidate) {
+		return candidate
+	}
+	timeout, ok := candidate.(interface{ Timeout() bool })
+	return withheldTimeout(ok && timeout.Timeout())
 }
 
 // withheldTimeout carries no foreign data beyond the timeout flag.
@@ -585,7 +591,7 @@ func (w *transportWalk) descendants(i int) transportWalk {
 
 // cutSyscall rebuilds a syscall from its observed subtree without reopening the walk.
 func (w *transportWalk) cutSyscall(i int) *os.SyscallError {
-	return &os.SyscallError{Syscall: "connect", Err: fixedCause(nil, w.descendants(i))}
+	return &os.SyscallError{Syscall: "connect", Err: fixedCause(nil, w.descendants(i), w)}
 }
 
 // cutDial preserves the first observed nested syscall, if present.
@@ -596,7 +602,7 @@ func (w *transportWalk) cutDial(i int) error {
 			return w.cutSyscall(i + 1 + offset)
 		}
 	}
-	return fixedCause(nil, branch)
+	return fixedCause(nil, branch, w)
 }
 
 // customAs checks the independent chain a foreign As may supply outside the original walk.
