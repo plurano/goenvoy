@@ -82,9 +82,22 @@ func (*listCycle) Error() string { return "list cycle" }
 // Unwrap leaves EOF beyond every finite depth-first prefix.
 func (e *listCycle) Unwrap() []error { return []error{context.Canceled, e, io.EOF} }
 
+// networkLeaf holds a slice behind an interface and reports a timeout.
+type networkLeaf struct{ v any }
+
+// Error returns fixed text.
+func (networkLeaf) Error() string { return "network leaf" }
+
+// Timeout reports a timeout without implementing net.Error.
+func (e networkLeaf) Timeout() bool { return e.v != nil }
+
 // boundaryCases exercises both cyclic forms and the closed errno list.
 func boundaryCases() []networkCase {
 	return []networkCase{
+		{name: "timeout leaf with slice field", respond: func(*http.Request) (*http.Response, error) {
+			body := &failedBody{err: networkLeaf{v: []byte("leaf")}}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+		}, check: allOf(wantClass("timeout"), wantNetAnswer(true))},
 		{name: "single unwrap cycle", cause: func(*http.Request) error {
 			return &singleCycle{}
 		}, check: wantClass("protocol error")},
@@ -213,8 +226,11 @@ func typedCases() []networkCase {
 		}, check: allOf(wantDNSTimeout(true, true), wantTypedTimeout)},
 		{name: "dial keeps os deadline", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}
-		}, check: wantDialDeadline(os.ErrDeadlineExceeded)},
-		{name: "dial with expired context", cause: func(r *http.Request) error {
+		}, check: allOf(wantDial, wantDialOSDeadline)},
+		contextDialCase("dial with wrapped context deadline", func(*http.Request) error {
+			return &net.OpError{Op: "dial", Err: fmt.Errorf("dial: %w", context.DeadlineExceeded)}
+		}),
+		contextDialCase("dial with expired context", func(r *http.Request) error {
 			ctx, cancel := context.WithDeadline(r.Context(), time.Unix(0, 0))
 			defer cancel()
 			var dialer net.Dialer
@@ -223,7 +239,7 @@ func typedCases() []networkCase {
 				return errors.Join(errors.New("unexpected successful dial"), conn.Close())
 			}
 			return err
-		}, check: wantDialDeadline(context.DeadlineExceeded)},
+		}),
 		{name: "unwrap joined sentinels", cause: func(*http.Request) error {
 			return errors.Join(io.EOF, context.Canceled)
 		}, check: allOf(wantCanceled, wantEOF, wantJoined)},
@@ -234,30 +250,60 @@ func typedCases() []networkCase {
 func wantNestedErrno(t *testing.T, err error) {
 	t.Helper()
 	var first, nested *os.SyscallError
-	if !errors.As(err, &first) || !errors.Is(first, syscall.ECONNRESET) || errors.Is(first, syscall.ETIMEDOUT) {
-		t.Error("first syscall lost its reset errno or borrowed the dial timeout")
+	if !errors.As(err, &first) {
+		t.Fatal("missing first syscall")
 	}
+	wantOnlyErrno(t, first, syscall.ECONNRESET, syscall.ETIMEDOUT, syscall.ECONNREFUSED)
 	var op *net.OpError
 	if !errors.As(err, &op) || !errors.As(op, &nested) {
 		t.Fatal("missing dial or nested syscall")
 	}
-	if !errors.Is(nested, syscall.ETIMEDOUT) || errors.Is(nested, syscall.ECONNRESET) || errors.Is(nested, syscall.ECONNREFUSED) {
-		t.Error("nested syscall lost its timeout errno or borrowed a sibling errno")
+	if errors.Is(op, syscall.ECONNRESET) {
+		t.Error("dial borrowed the first syscall's reset errno")
 	}
+	wantOnlyErrno(t, nested, syscall.ETIMEDOUT, syscall.ECONNRESET, syscall.ECONNREFUSED)
 	if !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Error("request lost the sibling refusal")
 	}
 }
 
-// wantDialDeadline checks the deadline sentinel and timeout on the extracted dial error.
-func wantDialDeadline(deadline error) func(*testing.T, error) {
-	return func(t *testing.T, err error) {
-		t.Helper()
-		var op *net.OpError
-		if !errors.As(err, &op) || !errors.Is(op, deadline) || !op.Timeout() {
-			t.Errorf("dial lost deadline %v or its timeout", deadline)
-		}
+// wantOnlyErrno checks that a syscall keeps its own errno and rejects its siblings.
+func wantOnlyErrno(t *testing.T, call *os.SyscallError, want, other, sibling syscall.Errno) {
+	t.Helper()
+	if !errors.Is(call, want) || errors.Is(call, other) || errors.Is(call, sibling) {
+		t.Errorf("expected only %v on syscall, got %v", want, call)
 	}
+}
+
+// wantDialOSDeadline checks the OS deadline and timeout on the extracted dial.
+func wantDialOSDeadline(t *testing.T, err error) {
+	t.Helper()
+	var op *net.OpError
+	if !errors.As(err, &op) || !errors.Is(op, os.ErrDeadlineExceeded) || !op.Timeout() {
+		t.Error("dial lost OS deadline or its timeout")
+	}
+}
+
+// contextDialCase compares dial timeouts and checks the request's context deadline.
+func contextDialCase(name string, dial func(*http.Request) error) networkCase {
+	var original error
+	return networkCase{name: name, cause: func(r *http.Request) error {
+		original = dial(r)
+		return original
+	}, check: func(t *testing.T, err error) {
+		t.Helper()
+		wantDial(t, err)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Error("request lost context deadline")
+		}
+		var before, after *net.OpError
+		if !errors.As(original, &before) || !errors.As(err, &after) {
+			t.Fatal("missing original or rebuilt dial")
+		}
+		if got, want := after.Timeout(), before.Timeout(); got != want {
+			t.Errorf("rebuilt dial timeout = %v, want %v", got, want)
+		}
+	}}
 }
 
 // wantNotTemporary checks that a timeout alone does not imply a temporary failure.
@@ -426,17 +472,16 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 			if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, sentinel) != match {
 				t.Error("unexpected read or close sentinel match")
 			}
-			if match {
-				wantDNSCause(t, err)
-			}
 		}}
 	}
 	dns := &net.DNSError{Err: defaultKey, Name: defaultKey, IsTimeout: true, IsNotFound: true}
+	quoted := closeCase("close quotes key", errors.Join(sentinel, dns), "timeout", true)
+	quoted.check = allOf(quoted.check, wantDNSCause)
 	cases = append(cases,
-		closeCase("close quotes key", errors.Join(sentinel, dns), "timeout", true),
+		quoted,
 		closeCase("close Is panic", (*cancelMatcher)(nil), "connection failed", false),
 		closeCase("close Unwrap panic", (*net.OpError)(nil), "connection failed", false),
-		closeCase("close unwrap cycle", errors.Join(sentinel, &singleCycle{}), "protocol error", false),
+		closeCase("close unwrap cycle", errors.Join(sentinel, &singleCycle{}), "protocol error", true),
 	)
 	checkCaseNames(t, cases)
 	for _, tt := range cases {
@@ -805,7 +850,7 @@ func methodCases() []networkCase {
 		}, check: wantCancelTimeout(true)},
 		{name: "deadline and cancel in syscall error", cause: func(*http.Request) error {
 			return &os.SyscallError{Syscall: "connect", Err: errors.Join(context.DeadlineExceeded, context.Canceled)}
-		}, check: wantDeadlineCancelNoTimeout},
+		}, check: allOf(wantDeadlineCancelNoTimeout, wantNoSyscallTimeout)},
 		{name: "cancel matcher before the cause budget runs out", cause: func(*http.Request) error {
 			// Why: the url error, the join, the matcher and 62 more causes pass the 64-cause budget after the matcher was read.
 			causes := make([]error, 0, 63)
@@ -978,6 +1023,15 @@ func wantCancelTimeout(want bool) func(t *testing.T, err error) {
 		}
 		wantTimeout(want)(t, err)
 		wantNetAnswer(want)(t, err)
+	}
+}
+
+// wantNoSyscallTimeout checks that a join wrapping a deadline gives no syscall timeout.
+func wantNoSyscallTimeout(t *testing.T, err error) {
+	t.Helper()
+	var call *os.SyscallError
+	if !errors.As(err, &call) || call.Timeout() {
+		t.Error("expected a syscall without a timeout")
 	}
 }
 

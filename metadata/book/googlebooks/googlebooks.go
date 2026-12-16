@@ -454,9 +454,6 @@ func fixedCause(err, bounded error, complete bool, errnos []error) error {
 	if errors.Is(bounded, os.ErrDeadlineExceeded) {
 		return os.ErrDeadlineExceeded
 	}
-	if errors.Is(bounded, context.DeadlineExceeded) {
-		return context.DeadlineExceeded
-	}
 	timeout, ok := err.(interface{ Timeout() bool })
 	return withheldTimeout(complete && ok && timeout.Timeout())
 }
@@ -527,14 +524,16 @@ func (c shallowCause) As(target any) bool {
 	return ok || custom && m.As(target)
 }
 
-// boundedTransport reads a depth-first prefix once, limiting both visits and pending children.
-func boundedTransport(err error) (error, bool) {
+// transportPrefix bounds visits and pending children and records target identity during traversal.
+func transportPrefix(err, target error) (bounded error, complete, matched bool) {
 	const limit = 64
 	nodes := make([]error, 0, limit)
 	pending := []error{err}
 	for steps := 0; steps < limit && len(pending) > 0; steps++ {
 		current := pending[0]
 		pending = pending[1:]
+		matched = matched || target != nil && sameError(current, target)
+		nodes = append(nodes, shallowCause{current})
 		var children []error
 		switch cause := current.(type) { //nolint:errorlint // Why: only unwrap one level per step.
 		case interface{ Unwrap() error }:
@@ -544,14 +543,18 @@ func boundedTransport(err error) (error, bool) {
 		case interface{ Unwrap() []error }:
 			children = cause.Unwrap()
 		default:
-			nodes = append(nodes, current)
 			continue
 		}
-		nodes = append(nodes, shallowCause{current})
 		// Why: one extra pending element records truncation without copying a wide join.
 		remaining := limit - steps
 		prefix := children[:min(len(children), remaining)]
 		pending = slices.Concat(prefix, pending[:min(len(pending), remaining-len(prefix))])
 	}
-	return errors.Join(nodes...), len(pending) == 0
+	return errors.Join(nodes...), len(pending) == 0, matched
+}
+
+// boundedTransport returns the shallow causes in depth-first order for classification.
+func boundedTransport(err error) (error, bool) {
+	bounded, complete, _ := transportPrefix(err, nil)
+	return bounded, complete
 }

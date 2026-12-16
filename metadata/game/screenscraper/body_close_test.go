@@ -81,11 +81,73 @@ func TestBodyCloseError(t *testing.T) {
 			if errors.Is(err, tt.cause) != tt.match {
 				t.Errorf("close sentinel match, want %v", tt.match)
 			}
-			if errors.Is(closeErr, io.EOF) != errors.Is(tt.cause, io.EOF) {
+			wrapsEOF := errors.Is(tt.cause, io.EOF)
+			if errors.Is(closeErr, io.EOF) != wrapsEOF {
 				t.Error("close error changed the EOF match")
 			}
+			if errors.Is(errors.Unwrap(closeErr), io.EOF) != wrapsEOF {
+				t.Error("rebuilt close cause changed the EOF match")
+			}
+			checkCloseTypes(t, err)
 			checkCloseFormatting(t, closeErr, key)
 		})
+	}
+}
+
+// checkCloseTypes rejects injected values and pointers anywhere in the public error.
+func checkCloseTypes(t *testing.T, err error) {
+	t.Helper()
+	for _, target := range []any{new(closeText), new(*closeText), new(sliceCloseError), new(*sliceCloseError)} {
+		if errors.As(err, target) {
+			t.Errorf("close error exposed original via %T", target)
+		}
+	}
+}
+
+// TestBodyClosePrefix checks identity on either side of the visit limit.
+func TestBodyClosePrefix(t *testing.T) {
+	t.Parallel()
+	sentinel := errors.New("close sentinel")
+	leaves := make([]error, 63)
+	for i := range leaves {
+		leaves[i] = errors.New("unrelated")
+	}
+	first := errors.Join(append([]error{sentinel}, leaves...)...)
+	last := errors.Join(append(leaves, sentinel)...)
+	if !errors.Is(newBodyCloseError("test", first), sentinel) {
+		t.Error("lost visited sentinel before truncation")
+	}
+	if errors.Is(newBodyCloseError("test", last), sentinel) {
+		t.Error("matched sentinel beyond visit limit")
+	}
+	custom := errors.Join(append([]error{closeLeaf{}}, leaves...)...)
+	if errors.Is(newBodyCloseError("test", custom), closeLeaf{v: "unseen"}) {
+		t.Error("used a custom match on a truncated walk")
+	}
+}
+
+// closeLeaf can hold a slice even though its static type is comparable.
+type closeLeaf struct{ v any }
+
+// Error returns fixed text.
+func (closeLeaf) Error() string { return "close leaf" }
+
+// Is lets only the empty sibling match a closeLeaf target.
+func (e closeLeaf) Is(target error) bool {
+	_, ok := target.(closeLeaf)
+	return e.v == nil && ok
+}
+
+// TestBodyCloseLeaf checks that a failed comparison cannot mask a later match.
+func TestBodyCloseLeaf(t *testing.T) {
+	t.Parallel()
+	leaf := closeLeaf{v: []byte("leaf")}
+	target := closeLeaf{v: []byte("target")}
+	if errors.Is(newBodyCloseError("test", leaf), target) {
+		t.Error("slice leaf matched target")
+	}
+	if !errors.Is(newBodyCloseError("test", errors.Join(leaf, closeLeaf{})), target) {
+		t.Error("slice leaf hid matching sibling")
 	}
 }
 

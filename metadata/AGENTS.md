@@ -33,10 +33,12 @@ Shared helpers beside `BaseClient`: [metadata/oauth.go](oauth.go) `OAuthState[CB
 - **Error body**: JSON envelope per provider — TMDB/TVDB have well-defined shapes; others vary.
 - **Rate limits**: non-negligible for most — see each service `AGENTS.md`. Clients currently do **not** implement built-in retry/backoff; callers must add own `http.Client` / middleware.
 - **Date format**: RFC 3339 preferred; some providers use `YYYY-MM-DD` only. Parse defensively.
-- Transport errors (`http.Client.Do`), response read/decode errors: fixed text, class word `canceled`, `deadline`, `timeout`, `connection failed`, `protocol error`.
+- Transport classifier scope: metadata `BaseClient`, `googlebooks`, `mobygames`, `rawg`, `retroachievements`, `screenscraper`, `steam`, `audiodb`, `deezer`, `lastfm`, `omdb`, `mediaserver/navidrome`.
+  - Outside scope: raw `http.Client.Do` calls in `tpdb`, `kitsu`, `mal`.
+  - Transport errors (`http.Client.Do`), response read/decode errors: fixed text, class word `canceled`, `deadline`, `timeout`, `connection failed`, `protocol error`.
   - Kept: context cancel; context, OS deadline; EOF, unexpected EOF; errno match (`ECONNREFUSED`, `ECONNRESET`, `EHOSTUNREACH`, `ENETUNREACH`, `ETIMEDOUT`); first `net.Error` timeout and temporary flags, falling back to `Timeout` alone.
-  - Rebuilt dial and syscall errors with own bounded causes (listed errno, OS or context deadline, timeout flag). DNS flags separately reachable. Fixed text.
-  - Extracted dial without original `Temporary` answer or sibling causes. Request error retains `Temporary` answer and all matched listed errnos.
+  - Rebuilt dial and syscall errors with own bounded causes (listed errno, OS deadline, timeout flag). DNS flags separately reachable. Fixed text.
+  - Extracted dial and syscall errors without context deadline or sibling causes. Dial without original `Temporary` answer. Request error with context deadline, `Temporary` answer and all matched listed errnos.
   - `Unwrap() error` returns nil, sole cause or fixed-order join. Each traversal visits at most 64 nodes.
   - Classifier: foreign method panic -> `recover`, `connection failed`, no causes.
 
