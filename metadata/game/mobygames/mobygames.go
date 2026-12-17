@@ -434,14 +434,14 @@ func (e *withheldError) classify(err error, request, decoding bool, dst any) (re
 		if recover() != nil { //nolint:forbidigo // Why: foreign methods can dereference typed nils (principles rule 1).
 			*e = withheldError{publicCause: publicCause{class: "connection failed", match: e.match}}
 			result = e
-			if decoding {
+			if !request {
 				result = &e.publicCause
 			}
 		}
 	}()
 
 	walk.visit(err)
-	flags := walk.networkAnswers()
+	flags := walk.networkAnswers(request)
 	if request && len(walk.identities) > 0 && !flags.network.found {
 		flags.network = flagAnswer{found: true, timeout: flags.timer.timeout, temporary: flags.retry.temporary}
 		flags.direct = flags.network
@@ -473,7 +473,7 @@ type transportWalk struct {
 	depths                       []int
 	identities                   []error
 	complete, timeout, temporary bool
-	droppedRoot                  bool
+	droppedRoot, hasLeafFlags    bool
 	nilTypePosition              int
 }
 
@@ -488,9 +488,9 @@ type flagMatches struct {
 }
 
 // networkAnswers snapshots the first answer for each interface without replaying Unwrap.
-func (w *transportWalk) networkAnswers() flagMatches {
+func (w *transportWalk) networkAnswers(request bool) flagMatches {
 	if !w.complete {
-		trusted := flagAnswer{found: true, timeout: w.timeout, temporary: w.temporary}
+		trusted := flagAnswer{found: request || w.hasLeafFlags, timeout: w.timeout, temporary: w.temporary}
 		return flagMatches{network: trusted, direct: trusted, timer: trusted, retry: trusted}
 	}
 	var flags flagMatches
@@ -564,13 +564,14 @@ func (w *transportWalk) keepLeafFlags(err error) {
 		w.keepFlags(node.IsTimeout, node.IsTemporary || node.IsTimeout)
 	default:
 		if sameError(err, os.ErrDeadlineExceeded) || sameError(err, context.DeadlineExceeded) {
-			w.timeout, w.temporary = true, true
+			w.keepFlags(true, true)
 		}
 	}
 }
 
 // keepFlags accumulates independent answers from visited standard library leaves.
 func (w *transportWalk) keepFlags(timeout, temporary bool) {
+	w.hasLeafFlags = true
 	w.timeout = w.timeout || timeout
 	w.temporary = w.temporary || temporary
 }
