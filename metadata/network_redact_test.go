@@ -971,8 +971,10 @@ func compareContract(raw error, key string) func(*testing.T, error) {
 }
 
 // requestFailure captures the original Do error and replays its transport cause through the client.
-func requestFailure(t *testing.T, ctx context.Context, name, url, key string, tr *http.Transport, target error) networkCase {
+func requestFailure(t *testing.T, parent context.Context, name, url, key string, tr *http.Transport, target error) networkCase {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/"+key+"?key="+key, http.NoBody)
 	if err != nil {
 		t.Fatal(err)
@@ -983,6 +985,9 @@ func requestFailure(t *testing.T, ctx context.Context, name, url, key string, tr
 	if raw == nil {
 		defer resp.Body.Close()
 		t.Fatalf("%s: expected request failure", name)
+	}
+	if tr.ResponseHeaderTimeout != 0 && ctx.Err() != nil {
+		t.Fatalf("%s: request context ended: %v", name, ctx.Err())
 	}
 	if target != nil && !errors.Is(raw, target) {
 		t.Fatalf("%s: unexpected failure %v", name, raw)
@@ -1045,8 +1050,10 @@ func trustCases(t *testing.T, ctx context.Context, key string) []networkCase {
 }
 
 // truncatedCase captures the read error from a response shorter than its advertised length.
-func truncatedCase(t *testing.T, ctx context.Context, url, key string) networkCase {
+func truncatedCase(t *testing.T, parent context.Context, url, key string) networkCase {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/short/"+key+"?key="+key, http.NoBody)
 	if err != nil {
 		t.Fatal(err)
@@ -1071,8 +1078,7 @@ func truncatedCase(t *testing.T, ctx context.Context, url, key string) networkCa
 // standardCases collects loopback failures before replaying them through each client.
 func standardCases(t *testing.T, key string) []networkCase {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	cases := trustCases(t, ctx, key)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1107,8 +1113,7 @@ func standardCases(t *testing.T, key string) []networkCase {
 		}}
 		cases = append(cases, requestFailure(t, ctx, "socket "+tc.name, server.URL, key, tr, tc.errno))
 	}
-	server.Close()
-	refused := requestFailure(t, ctx, "refused port", server.URL, key, &http.Transport{}, nil)
+	refused := requestFailure(t, ctx, "refused port", "http://127.0.0.1:0", key, &http.Transport{}, nil)
 	if _, ok := errors.AsType[syscall.Errno](refused.cause(nil)); !ok {
 		t.Fatalf("expected OS refusal, got %v", refused.cause(nil))
 	}
@@ -1142,7 +1147,7 @@ func trustBoundaryCases(key string) []networkCase {
 	cert.Subject.CommonName = key
 	bad := x509.CertificateInvalidError{Cert: cert, Detail: key, Reason: x509.NoValidChains}
 	wrapped := &tls.CertificateVerificationError{UnverifiedCertificates: []*x509.Certificate{cert}, Err: bad}
-	var cases []networkCase
+	cases := make([]networkCase, 0, 13)
 	for _, raw := range []error{
 		x509.UnknownAuthorityError{Cert: cert},
 		x509.HostnameError{Certificate: cert, Host: key},
@@ -1153,7 +1158,6 @@ func trustBoundaryCases(key string) []networkCase {
 	} {
 		cases = append(cases, networkCase{name: fmt.Sprintf("trust %d %T", len(cases), raw), respond: failedRead(raw), check: compareContract(raw, key)})
 	}
-	// Why: these types are not promised, so only check that their text stays private.
 	for _, child := range []error{&url.Error{URL: key, Err: io.EOF}, &net.AddrError{Addr: key}, flate.CorruptInputError(7), textproto.ProtocolError(key), &time.ParseError{Value: key}} {
 		raw := &tls.CertificateVerificationError{Err: child}
 		cases = append(cases, networkCase{name: fmt.Sprintf("TLS child %T", child), respond: failedRead(raw), check: func(t *testing.T, err error) {
@@ -1162,16 +1166,27 @@ func trustBoundaryCases(key string) []networkCase {
 			if !ok || got.Err == nil || got.Err.Error() != "certificate verification failed" {
 				t.Fatal("missing fixed verification cause")
 			}
+			wantNoChildren(t, got.Err)
+			if errors.As(err, reflect.New(reflect.TypeOf(child)).Interface()) {
+				t.Errorf("exposed TLS child %T", child)
+			}
 			checkPublicFields(t, got, key)
 		}})
 	}
-	return append(cases, networkCase{name: "unknown certificate reason", respond: failedRead(x509.CertificateInvalidError{Reason: 0x6b6579, Detail: key}), check: func(t *testing.T, err error) {
-		t.Helper()
-		got, ok := errors.AsType[x509.CertificateInvalidError](err)
-		if !ok || got.Reason != 0 || got.Detail != "" {
-			t.Fatal("invalid reason was not scrubbed")
-		}
-	}})
+	for _, reason := range []x509.InvalidReason{0x6b6579, -7} {
+		raw := x509.CertificateInvalidError{Reason: reason, Detail: key}
+		cases = append(cases, networkCase{name: fmt.Sprintf("unknown certificate reason %d", reason), respond: failedRead(raw), check: wantUnknownReason})
+	}
+	return cases
+}
+
+// wantUnknownReason checks that an undefined reason becomes a fixed unknown error.
+func wantUnknownReason(t *testing.T, err error) {
+	t.Helper()
+	got, ok := errors.AsType[x509.CertificateInvalidError](err)
+	if !ok || got.Reason != -1 || got.Detail != "" || got.Error() != "x509: unknown error" {
+		t.Fatal("expected a scrubbed unknown certificate reason")
+	}
 }
 
 // checkProjectionMisses checks that failed lookups leave caller-owned pointers untouched.
@@ -2158,8 +2173,17 @@ func plantedCases() []networkCase {
 // wantCauseFree checks fixed text and rejects children exposed by either form of Unwrap.
 func wantCauseFree(t *testing.T, err error) {
 	t.Helper()
-	if err == nil || err.Error() != "connection failed" || errors.Unwrap(err) != nil {
+	if err == nil || err.Error() != "connection failed" {
 		t.Fatal("expected a connection failure without causes")
+	}
+	wantNoChildren(t, err)
+}
+
+// wantNoChildren rejects causes exposed by either form of Unwrap.
+func wantNoChildren(t *testing.T, err error) {
+	t.Helper()
+	if errors.Unwrap(err) != nil {
+		t.Fatal("unexpected wrapped cause")
 	}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok && len(joined.Unwrap()) != 0 {
 		t.Error("unexpected joined causes")

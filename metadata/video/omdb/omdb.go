@@ -574,7 +574,7 @@ func certificateCause(node error) error {
 	case x509.HostnameError:
 		return x509.HostnameError{Certificate: &x509.Certificate{}}
 	case x509.CertificateInvalidError:
-		cause := x509.CertificateInvalidError{Cert: &x509.Certificate{}}
+		cause := x509.CertificateInvalidError{Cert: &x509.Certificate{}, Reason: x509.InvalidReason(-1)}
 		if original.Reason >= x509.NotAuthorizedToSign && original.Reason <= x509.NoValidChains {
 			cause.Reason = original.Reason
 		}
