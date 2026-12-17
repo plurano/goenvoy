@@ -49,7 +49,7 @@ Shared helpers beside `BaseClient`: [metadata/oauth.go](oauth.go) `OAuthState[CB
   - Rebuilt dial and syscall errors keep visited branch matches (safe errnos, OS deadline) independently of immediate timeout answers. Rebuilt DNS errors keep own flags and branch-local context deadline.
   - Extracted dial and syscall errors exclude context deadline and unrelated siblings. Dial keeps immediate `Temporary` answer on complete walks.
   - `Unwrap() error` returns nil, sole cause or fixed-order join. Each traversal visits at most 64 nodes.
-  - Typed nils: retain identity, skip receiver and ancestor delegation. Foreign method panic -> `recover`, `connection failed`, no public causes.
+  - Typed nils retain safe methods. Guard nil `Unwrap`, flags and ancestor flags after dropped nil. Panic -> identity only. Other foreign method panic -> `connection failed`, no public causes.
 
 ## Modules in this category
 

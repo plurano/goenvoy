@@ -64,13 +64,13 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, v any)
 
 	resp, err := c.HTTPClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("googlebooks: request: %w", transportCause(err))
+		return fmt.Errorf("googlebooks: request: %w", transportCause(err, true))
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("googlebooks: read response: %w", transportCause(err))
+		return fmt.Errorf("googlebooks: read response: %w", transportCause(err, false))
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -104,13 +104,13 @@ func (c *Client) post(ctx context.Context, path string, params url.Values) error
 
 	resp, err := c.HTTPClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("googlebooks: request: %w", transportCause(err))
+		return fmt.Errorf("googlebooks: request: %w", transportCause(err, true))
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("googlebooks: read response: %w", transportCause(err))
+		return fmt.Errorf("googlebooks: read response: %w", transportCause(err, false))
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -390,15 +390,15 @@ func (e *publicCause) As(target any) bool {
 }
 
 // transportCause classifies a request or response failure without formatting it.
-func transportCause(err error) error {
+func transportCause(err error, request bool) error {
 	var failure withheldError
-	return failure.classify(err, false, nil)
+	return failure.classify(err, request, false, nil)
 }
 
 // decodeCause exposes only rebuilt JSON errors from the bounded walk.
 func decodeCause(err error, dst any) error {
 	var failure withheldError
-	return failure.classify(err, true, dst)
+	return failure.classify(err, false, true, dst)
 }
 
 // timeoutCause preserves a narrower Timeout match ahead of a different network answer.
@@ -517,7 +517,7 @@ func appendTypeChildren(nodes []reflect.Type, t reflect.Type) []reflect.Type {
 // classify rebuilds safe causes and preserves independent flag lookups. After a panic, the matcher
 // retains visited identities and errno aliases. If the walk completed, it can still
 // call foreign Is methods, even after a panic in Timeout.
-func (e *withheldError) classify(err error, decoding bool, dst any) (result error) {
+func (e *withheldError) classify(err error, request, decoding bool, dst any) (result error) {
 	var walk transportWalk
 	e.match = walk.matches
 	defer func() {
@@ -531,11 +531,10 @@ func (e *withheldError) classify(err error, decoding bool, dst any) (result erro
 	}()
 
 	walk.visit(err)
-	if len(walk.identities) > 0 && !slices.ContainsFunc(walk.nodes, func(node error) bool { return node != nil }) {
-		e.class = "connection failed"
-		return e
-	}
 	flags := walk.networkAnswers()
+	if request && len(walk.identities) > 0 {
+		flags.network = true
+	}
 	e.timeout, e.temporary = flags.timeout, flags.temporary
 	// Why: sequential Unwrap callers expect cancellation before EOF when both are present.
 	if walk.matches(context.Canceled) {
@@ -544,13 +543,13 @@ func (e *withheldError) classify(err error, decoding bool, dst any) (result erro
 	if walk.matches(io.EOF) {
 		e.causes = append(e.causes, io.EOF)
 	}
-	connection := e.networkCauses(&walk)
+	connection := e.networkCauses(&walk) || walk.onlyDroppedLeaves()
 	e.class = walk.transportClass(e.causes, e.timeout, connection)
 	if decoding {
 		e.causes = walk.jsonCauses(dst)
 		e.projected = nil
 	}
-	return e.withFlags(flags, decoding)
+	return e.withFlags(flags, decoding || len(walk.identities) > 0)
 }
 
 // transportLimit bounds each error walk and each JSON type tree.
@@ -562,6 +561,7 @@ type transportWalk struct {
 	depths                       []int
 	identities                   []error
 	complete, timeout, temporary bool
+	droppedRoot                  bool
 }
 
 // flagMatches distinguishes missing methods from false answers.
@@ -575,7 +575,7 @@ func (w *transportWalk) networkAnswers() flagMatches {
 	if !w.complete {
 		return flagMatches{network: true, timeout: w.timeout, temporary: w.temporary}
 	}
-	flags := flagMatches{network: len(w.identities) > 0}
+	var flags flagMatches
 	var timer interface{ Timeout() bool }
 	if w.as(&timer) && timer != nil {
 		flags.timer, flags.firstTimeout = true, timer.Timeout()
@@ -595,7 +595,7 @@ func (w *transportWalk) networkAnswers() flagMatches {
 }
 
 // withFlags leaves a plain failure transparent to a later joined network error.
-func (e *withheldError) withFlags(flags flagMatches, decoding bool) error {
+func (e *withheldError) withFlags(flags flagMatches, independent bool) error {
 	if flags.network {
 		if flags.timer && flags.firstTimeout != e.timeout {
 			return &timeoutCause{publicCause: publicCause{class: e.class, causes: []error{e}}, timeout: flags.firstTimeout}
@@ -605,7 +605,7 @@ func (e *withheldError) withFlags(flags flagMatches, decoding bool) error {
 	if !flags.timer && !flags.retry {
 		return &e.publicCause
 	}
-	if !decoding {
+	if !independent {
 		return e
 	}
 	cause := e.publicCause
@@ -684,7 +684,11 @@ func networkMatch[T interface {
 		}
 		var supplied T
 		if w.complete && customAs(node, &supplied) && !reflect.ValueOf(supplied).IsNil() {
-			return supplied, boundedTransport(supplied.Unwrap()), true
+			branch := boundedTransport(supplied.Unwrap())
+			if branch.complete && len(branch.identities) > 0 && !safeFlags(supplied) {
+				continue
+			}
+			return supplied, branch, true
 		}
 	}
 	var zero T
@@ -918,8 +922,12 @@ func checkSupplied(target any) {
 // incompleteAnswers replaces a supplied cycle or overlong chain with its trusted flags.
 func incompleteAnswers(value any) *withheldError {
 	walk := boundedTransport(value)
-	if walk.complete && len(walk.identities) == 0 {
-		return nil
+	if walk.complete && !walk.droppedRoot {
+		// Why: a projected flag interface without Error is absent from nodes.
+		_, recorded := value.(error)
+		if recorded || !nilCause(value) && len(walk.identities) == 0 || safeFlags(value) {
+			return nil
+		}
 	}
 	return &withheldError{publicCause: publicCause{class: "connection failed"}, timeout: walk.timeout, temporary: walk.temporary}
 }
@@ -939,6 +947,7 @@ func (w *transportWalk) visit(current any) {
 		pending = w.visitNode(item, pending, transportLimit-steps)
 		if len(pending) == 0 {
 			w.complete = true
+			w.checkNilFlags()
 			break
 		}
 	}
@@ -949,21 +958,60 @@ func (w *transportWalk) visit(current any) {
 	}
 }
 
-// skipNil retains identities but disables delegation through every ancestor of a nil receiver.
-func (w *transportWalk) skipNil(item pendingCause) {
-	if node, ok := item.value.(error); ok {
-		w.identities = append(w.identities, node)
+// onlyDroppedLeaves recognizes failed branches even through transparent wrappers.
+func (w *transportWalk) onlyDroppedLeaves() bool {
+	if len(w.identities) == 0 {
+		return false
 	}
-	depth := item.depth
-	for i := len(w.nodes) - 1; i >= 0 && depth > 0; i-- {
-		if w.depths[i] < depth {
-			depth = w.depths[i]
-			if w.nodes[i] != nil {
-				w.identities = append(w.identities, w.nodes[i])
-				w.nodes[i] = nil
-			}
+	for i, node := range w.nodes {
+		if node != nil && (i+1 == len(w.nodes) || w.depths[i+1] <= w.depths[i]) {
+			return false
 		}
 	}
+	return true
+}
+
+// skipNil retains a panicking receiver for identity matches only.
+func (w *transportWalk) skipNil(i int) {
+	if i < 0 {
+		w.droppedRoot = true
+		return
+	}
+	w.droppedRoot = w.droppedRoot || w.depths[i] == 0
+	w.identities = append(w.identities, w.nodes[i])
+	w.nodes[i] = nil
+}
+
+// checkNilFlags checks nil receivers and ancestors of dropped nodes only after a complete walk.
+func (w *transportWalk) checkNilFlags() {
+	for i := len(w.nodes) - 1; i >= 0; i-- {
+		node := w.nodes[i]
+		if node == nil {
+			continue
+		}
+		if !nilCause(node) && (len(w.identities) == 0 || !slices.Contains(w.below(i).nodes, nil)) {
+			continue
+		}
+		if !safeFlags(node) {
+			w.skipNil(i)
+		}
+	}
+}
+
+// safeFlags reports whether both flag methods can run without a nil dereference.
+func safeFlags(value any) (ok bool) {
+	defer func() {
+		if recover() != nil { //nolint:forbidigo // Why: a flag method may delegate to a nil receiver.
+			ok = false
+		}
+	}()
+	if timer, found := value.(interface{ Timeout() bool }); found {
+		timer.Timeout()
+	}
+	if retry, found := value.(interface{ Temporary() bool }); found {
+		retry.Temporary()
+	}
+	return true
 }
 
 // nilCause recognizes typed nil receivers before any method can be called.
@@ -973,17 +1021,13 @@ func nilCause(value any) bool {
 	return (k == reflect.Pointer || k == reflect.Map || k == reflect.Slice || k == reflect.Chan || k == reflect.Func || k == reflect.UnsafePointer) && v.IsNil()
 }
 
-// visitNode records a safe receiver and keeps one extra pending node to detect truncation.
+// visitNode records the receiver and keeps one extra pending node to detect truncation.
 func (w *transportWalk) visitNode(item pendingCause, pending []pendingCause, remaining int) []pendingCause {
-	if nilCause(item.value) {
-		w.skipNil(item)
-		return pending
-	}
 	if node, ok := item.value.(error); ok {
 		w.nodes = append(w.nodes, node)
 		w.depths = append(w.depths, item.depth)
 	}
-	children := transportChildren(item.value)
+	children := w.transportChildren(item.value)
 	if len(children) == 0 {
 		return pending
 	}
@@ -995,7 +1039,14 @@ func (w *transportWalk) visitNode(item pendingCause, pending []pendingCause, rem
 }
 
 // transportChildren unwraps a single node without consulting its other methods.
-func transportChildren(current any) []error {
+func (w *transportWalk) transportChildren(current any) []error {
+	if nilCause(current) {
+		defer func() {
+			if recover() != nil { //nolint:forbidigo // Why: nil Unwrap can panic before returning children.
+				w.skipNil(len(w.nodes) - 1)
+			}
+		}()
+	}
 	switch cause := current.(type) {
 	case interface{ Unwrap() error }:
 		if child := cause.Unwrap(); child != nil {

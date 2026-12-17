@@ -433,6 +433,17 @@ func checkJSONTargets(t *testing.T, classify func(error, any) error, decode func
 			return classify(json.Unmarshal([]byte(body), dst), dst)
 		}
 	}
+	t.Run("JSON typed nil before close timeout", func(t *testing.T) {
+		t.Parallel()
+		var raw *json.SyntaxError
+		err := classify(raw, new(int))
+		compareRaw(errors.Join(raw, timeoutError{}), wantBothFlags)(t, errors.Join(err, timeoutError{}))
+	})
+	t.Run("JSON dropped nil before close timeout", func(t *testing.T) {
+		t.Parallel()
+		err := classify((*os.SyscallError)(nil), new(int))
+		wantBothFlags(t, errors.Join(err, timeoutError{}))
+	})
 	checkDecodeFlags(t, decode)
 	checkJSONAs(t, classify, decode)
 	checkJSONTypes(t, decode)
@@ -701,13 +712,64 @@ func recoveredCase(name string, raw error) networkCase {
 	}}
 }
 
+// nilView supplies a timeout without implementing error.
+type nilView struct{}
+
+// Timeout reports an independent answer on a nil receiver.
+func (*nilView) Timeout() bool { return true }
+
+// Unwrap supplies a child whose own methods panic.
+func (*nilView) Unwrap() error { return (*os.SyscallError)(nil) }
+
+// nilMatcher supplies independent matches even on a nil receiver.
+type nilMatcher struct{}
+
+// Error returns fixed text.
+func (*nilMatcher) Error() string { return "nil matcher" }
+
+// Is matches cancellation without inspecting the receiver.
+func (*nilMatcher) Is(target error) bool { return target == context.Canceled }
+
+// Unwrap supplies a distinct sentinel without inspecting the receiver.
+func (*nilMatcher) Unwrap() error { return io.EOF }
+
+// As supplies a diagnostic through a nil receiver.
+func (*nilMatcher) As(target any) bool {
+	p, ok := target.(**net.DNSError)
+	if ok {
+		*p = &net.DNSError{Err: "lookup failed", IsNotFound: true}
+	}
+	return ok
+}
+
+// compareRaw checks the same observable answer before and after classification.
+func compareRaw(raw error, check func(*testing.T, error)) func(*testing.T, error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		check(t, raw)
+		check(t, err)
+	}
+}
+
 // branchCases checks independent matches on original and projected causes.
 func branchCases() []networkCase {
+	request := func(name string, raw error, check func(*testing.T, error)) networkCase {
+		return networkCase{name: name, cause: func(*http.Request) error { return raw }, check: compareRaw(&url.Error{Err: raw}, check)}
+	}
 	nilJoin := prefixJoin{context.Canceled, (*os.SyscallError)(nil), io.EOF}
 	call := &os.SyscallError{Err: os.ErrDeadlineExceeded}
 	dial := &net.OpError{Err: errors.Join(syscall.ECONNRESET, &os.SyscallError{Err: syscall.ETIMEDOUT})}
+	view := suppliedError{cause: &nilView{}}
+	broken := suppliedError{cause: &net.OpError{Err: (*os.SyscallError)(nil)}}
+	projected := suppliedError{cause: &net.OpError{Err: errors.Join((*os.SyscallError)(nil), syscall.ETIMEDOUT)}}
 	split := errors.Join(timeoutOnlyError{}, temporaryError{})
 	return []networkCase{
+		request("timeout wrapper over cancel and typed nil dial error", wrapError{err: errors.Join(context.Canceled, (*net.OpError)(nil)), timeout: true}, allOf(wantCancelTimeout(true), wantNotTemporary)),
+		request("typed nil Timeout", (*loopError)(nil), wantNetAnswer(true)),
+		request("typed nil Is", (*nilMatcher)(nil), wantCanceled),
+		request("typed nil As", (*nilMatcher)(nil), wantDNSCause),
+		request("typed nil Unwrap", (*nilMatcher)(nil), wantEOF),
+		request("URL before typed nil and timeout", errors.Join((*net.OpError)(nil), timeoutError{}), wantNetAnswer(false)),
 		{name: "transport typed nil sibling", cause: func(*http.Request) error { return nilJoin }, check: allOf(wantCanceled, wantEOF)},
 		{name: "body typed nil sibling", respond: failedRead(nilJoin), check: allOf(wantCanceled, wantEOF, wantMatch((*os.SyscallError)(nil)))},
 		{name: "body typed nil before matcher", respond: failedRead(prefixJoin{(*net.OpError)(nil), cancelMatcher{}}), check: wantCanceled},
@@ -723,6 +785,10 @@ func branchCases() []networkCase {
 		dnsDeadlineCase("body DNS sibling deadline", false),
 		projectionCase("body projected syscall", false),
 		{name: "body projected syscall under dial", respond: failedRead(&net.OpError{Err: suppliedError{cause: &os.SyscallError{Err: syscall.ECONNREFUSED}}}), check: wantProjectedChild},
+		{name: "body projected timeout view over dropped nil", respond: failedRead(view), check: compareRaw(view, wantTimeout(true))},
+		{name: "body projected dial panic beside cancel", respond: failedRead(errors.Join(broken, context.Canceled)), check: allOf(wantCanceled, wantClass("canceled"))},
+		{name: "body projected dial over dropped nil", respond: failedRead(projected), check: compareRaw(projected, allOf(wantNetAnswer(false), dialFlags(false, false)))},
+		{name: "body nil flag panic before timeout", respond: failedRead(prefixJoin{(*timeoutError)(nil), timeoutError{}}), check: wantBothFlags},
 		{name: "body typed nil beside timeout", respond: failedRead(prefixJoin{(*net.OpError)(nil), timeoutError{}}), check: wantBothFlags},
 		projectionCase("body projected dial", true),
 		visitedPair(syscall.ECONNREFUSED, false), visitedPair(syscall.ECONNREFUSED, true),
@@ -916,6 +982,8 @@ func joinedCases(key string, body func(io.Reader, error) io.ReadCloser) []networ
 		quoted, truncated,
 		decode("deadline", context.DeadlineExceeded, true),
 		decode("timeout", timeoutOnlyError{}, false),
+		{name: "read typed nil before close timeout", respond: response(&failedBody{err: (*json.SyntaxError)(nil)}, timeoutError{}), check: compareRaw(errors.Join((*json.SyntaxError)(nil), timeoutError{}), wantBothFlags)},
+		{name: "read dropped nil before close timeout", respond: response(&failedBody{err: (*os.SyscallError)(nil)}, timeoutError{}), check: wantBothFlags},
 		{name: "read network before close timeout", respond: response(&failedBody{err: temporaryError{}}, timeoutError{}), check: wantNetTemporary(true)},
 		closeCase("close typed nil sibling", prefixJoin{(*os.SyscallError)(nil), sentinel}, "protocol error", true),
 		closeCase("close Is panic", (*cancelMatcher)(nil), "connection failed", false),
@@ -1892,10 +1960,6 @@ func wantRefusedAndCancel(t *testing.T, err error) {
 // methodCases exercises matching, timeout answers and independent causes in joins.
 func methodCases() []networkCase {
 	return []networkCase{
-		{name: "timeout wrapper over cancel and typed nil dial error", cause: func(*http.Request) error {
-			var opErr *net.OpError
-			return wrapError{err: errors.Join(context.Canceled, opErr), timeout: true}
-		}, check: allOf(wantCanceled, wantNetTemporary(false))},
 		{name: "timeout wrapper over cancel", cause: func(*http.Request) error {
 			return wrapError{err: context.Canceled, timeout: true}
 		}, check: wantCancelTimeout(true)},
