@@ -2,6 +2,8 @@ package omdb
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/golusoris/goenvoy/metadata"
@@ -395,6 +398,8 @@ func (e *withheldError) classify(err error, request, decoding bool, dst any) (re
 	e.class = walk.transportClass(e.causes, flags, connection)
 	if decoding {
 		walk.jsonCauses(&e.publicCause, dst)
+	} else {
+		walk.trustCauses(&e.publicCause)
 	}
 	return e.withFlags(flags)
 }
@@ -510,7 +515,74 @@ func (w *transportWalk) keepFlags(timeout, temporary bool) {
 	w.temporary = w.temporary || temporary
 }
 
-// networkCauses adds fixed errno values and fresh typed errors, reporting a connection failure.
+// trustCauses keeps trust matches in visit order without adding synthetic Is matches.
+func (w *transportWalk) trustCauses(e *publicCause) {
+	for i, node := range w.nodes {
+		if _, ok := node.(*tls.CertificateVerificationError); ok { //nolint:errorlint // Why: only observed children may survive truncation.
+			var child error
+			if i+1 < len(w.nodes) && w.depths[i+1] > w.depths[i] {
+				child = w.nodes[i+1]
+			}
+			e.projected = append(e.projected, verificationCause(child))
+		} else if cause := certificateCause(node); cause != nil {
+			e.projected = append(e.projected, cause)
+		}
+		if w.complete {
+			e.projectTrust(node)
+		}
+	}
+}
+
+// projectTrust sanitizes custom As results independently of their original children.
+func (e *publicCause) projectTrust(node error) {
+	if _, ok := node.(interface{ As(any) bool }); !ok {
+		return
+	}
+	var verification *tls.CertificateVerificationError
+	if customAs(node, &verification) && verification != nil {
+		e.projected = append(e.projected, verificationCause(verification.Err))
+	}
+	var unknown x509.UnknownAuthorityError
+	if customAs(node, &unknown) {
+		e.projected = append(e.projected, x509.UnknownAuthorityError{})
+	}
+	var host x509.HostnameError
+	if customAs(node, &host) {
+		e.projected = append(e.projected, certificateCause(host))
+	}
+	var invalid x509.CertificateInvalidError
+	if customAs(node, &invalid) {
+		e.projected = append(e.projected, certificateCause(invalid))
+	}
+}
+
+// verificationCause omits the chain and replaces unrelated children with fixed text.
+func verificationCause(child error) error {
+	cause := certificateCause(child)
+	if cause == nil {
+		cause = errors.New("certificate verification failed")
+	}
+	return &tls.CertificateVerificationError{Err: cause}
+}
+
+// certificateCause rebuilds printable value errors without server names or certificates.
+func certificateCause(node error) error {
+	switch original := node.(type) { //nolint:errorlint // Why: inspect only the current node of the bounded walk.
+	case x509.UnknownAuthorityError:
+		return x509.UnknownAuthorityError{}
+	case x509.HostnameError:
+		return x509.HostnameError{Certificate: &x509.Certificate{}}
+	case x509.CertificateInvalidError:
+		cause := x509.CertificateInvalidError{Cert: &x509.Certificate{}}
+		if original.Reason >= x509.NotAuthorizedToSign && original.Reason <= x509.NoValidChains {
+			cause.Reason = original.Reason
+		}
+		return cause
+	}
+	return nil
+}
+
+// networkCauses adds platform errnos and fresh typed errors, reporting a connection failure.
 func (e *withheldError) networkCauses(walk *transportWalk) bool {
 	before := len(e.causes)
 	errnos := []error{syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT}
@@ -621,7 +693,7 @@ func (w *transportWalk) matchedCause(sentinel error) error {
 func (w *transportWalk) errnoCauses(errnos []error) []error {
 	var causes []error
 	for _, node := range w.nodes {
-		if slices.Contains(errnos, node) && !slices.Contains(causes, node) {
+		if publicErrno(node) && !slices.Contains(causes, node) {
 			causes = append(causes, node)
 		}
 	}
@@ -633,7 +705,17 @@ func (w *transportWalk) errnoCauses(errnos []error) []error {
 	return causes
 }
 
-// safeCauses keeps only allowlisted matches in this branch.
+// publicErrno rejects numeric fallbacks and values wider than a Windows message ID.
+func publicErrno(node error) bool {
+	errno, ok := node.(syscall.Errno) //nolint:errorlint // Why: only a directly visited errno may become public.
+	if !ok || uint64(errno) > 1<<32-1 {
+		return false
+	}
+	text := errno.Error()
+	return text != "" && !strings.HasPrefix(text, "errno ") && !strings.HasPrefix(text, "winapi error #")
+}
+
+// safeCauses keeps only platform errnos and deadline matches in this branch.
 func (w *transportWalk) safeCauses(errnos []error) []error {
 	causes := w.errnoCauses(errnos)
 	if w.matches(os.ErrDeadlineExceeded) {
@@ -778,6 +860,21 @@ func assignProjection(node error, target any) bool {
 	case **net.OpError:
 		return assignMatch(node, p)
 	case **os.SyscallError:
+		return assignMatch(node, p)
+	}
+	return assignTrust(node, target)
+}
+
+// assignTrust matches only the four rebuilt trust diagnostics.
+func assignTrust(node error, target any) bool {
+	switch p := target.(type) {
+	case **tls.CertificateVerificationError:
+		return assignMatch(node, p)
+	case *x509.UnknownAuthorityError:
+		return assignMatch(node, p)
+	case *x509.HostnameError:
+		return assignMatch(node, p)
+	case *x509.CertificateInvalidError:
 		return assignMatch(node, p)
 	}
 	return false

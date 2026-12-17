@@ -3,15 +3,24 @@ package retroachievements_test
 import (
 	"bytes"
 	"cmp"
+	"compress/flate"
 	"compress/gzip"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"net/textproto"
 	"net/url"
 	"os"
 	"os/exec"
@@ -695,7 +704,8 @@ func flagKinds() []flagKind {
 		{"refused", syscall.ECONNREFUSED},
 		{"timed-out", syscall.ETIMEDOUT},
 		{"reset", syscall.ECONNRESET},
-		{"private", syscall.EACCES},
+		{"EMFILE", syscall.EMFILE},
+		{"EACCES", syscall.EACCES},
 		{"syscall-reset", &os.SyscallError{Err: syscall.ECONNRESET}},
 		{"syntax", &json.SyntaxError{Offset: 3}},
 		{"syntax-nil", prefixJoin{(*json.SyntaxError)(nil)}},
@@ -714,14 +724,20 @@ type flagResult struct{ found, timeout, temporary bool }
 // callerNetwork requests the same methods through a caller-defined interface.
 type callerNetwork interface{ net.Error }
 
+// networkAnswer records only the promised net.Error lookup and its two answers.
+func networkAnswer(err error) flagResult {
+	network, ok := errors.AsType[net.Error](err)
+	if !ok {
+		return flagResult{}
+	}
+	var retry temporaryAsker = network
+	return flagResult{found: true, timeout: network.Timeout(), temporary: retry.Temporary()}
+}
+
 // lookupFlags asks each interface independently, including when its answer is false.
 func lookupFlags(err error) [4]flagResult {
 	var result [4]flagResult
-	var network net.Error
-	if errors.As(err, &network) {
-		var retry temporaryAsker = network
-		result[0] = flagResult{found: true, timeout: network.Timeout(), temporary: retry.Temporary()}
-	}
+	result[0] = networkAnswer(err)
 	var timer interface{ Timeout() bool }
 	if errors.As(err, &timer) {
 		result[1] = flagResult{found: true, timeout: timer.Timeout()}
@@ -753,20 +769,13 @@ func compareFlags(t *testing.T, name string, raw, classified error) {
 	compareErrno(t, name, raw, classified)
 }
 
-// compareErrno checks the first public errno, including a later sibling of a private errno.
+// compareErrno checks the first errno and its identity match.
 func compareErrno(t *testing.T, name string, raw, classified error) {
 	t.Helper()
 	var want, got syscall.Errno
 	found := errors.As(raw, &want)
-	// Why: EACCES is outside the fixed allowlist, so only the other matrix operand can supply an errno.
-	if want == syscall.EACCES {
-		want, found = 0, false
-		for _, errno := range []syscall.Errno{syscall.ECONNREFUSED, syscall.ETIMEDOUT, syscall.ECONNRESET} {
-			if exposesErrno(raw, errno) {
-				want, found = errno, true
-				break
-			}
-		}
+	if found && errors.Is(raw, want) != errors.Is(classified, want) {
+		t.Errorf("%s syscall.Errno: changed Is match for %d", name, want)
 	}
 	if errors.As(classified, &got) != found || got != want {
 		t.Errorf("%s syscall.Errno: got %d, want %d (match %t)", name, got, want, found)
@@ -832,6 +841,332 @@ func checkFlagMatrix(t *testing.T, transport func(error, bool) error, decode fun
 			checkFlagShapes(check)
 		})
 	}
+}
+
+// checkPublicFields scans nested fields, including unexported strings and byte slices.
+func checkPublicFields(t *testing.T, err error, key string) {
+	t.Helper()
+	pending := []reflect.Value{reflect.ValueOf(err)}
+	for i := 0; i < len(pending); i++ {
+		v := pending[i]
+		if !v.IsValid() {
+			continue
+		}
+		checkFieldText(t, v, key)
+		pending = checkField(t, pending, v, key)
+		if len(pending) > 1024 {
+			t.Fatal("unbounded error fields")
+		}
+	}
+}
+
+// checkFieldText examines printable errors and string fields even inside private wrappers.
+func checkFieldText(t *testing.T, v reflect.Value, key string) {
+	t.Helper()
+	if v.Kind() == reflect.String && strings.Contains(v.String(), key) {
+		t.Fatal("error field contains marker")
+	}
+	if v.CanInterface() {
+		if cause, ok := v.Interface().(error); ok && strings.Contains(fmt.Sprintf("%v %+v %#v", cause, cause, cause), key) {
+			t.Fatalf("formatted %T contains marker", cause)
+		}
+	}
+}
+
+// checkField checks byte slices as text and queues nested values.
+func checkField(t *testing.T, pending []reflect.Value, v reflect.Value, key string) []reflect.Value {
+	t.Helper()
+	switch {
+	case v.Kind() == reflect.Interface || v.Kind() == reflect.Pointer:
+		pending = append(pending, v.Elem())
+	case v.Kind() == reflect.Struct:
+		for j := range v.NumField() {
+			pending = append(pending, v.Field(j))
+		}
+	case v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.Uint8:
+		if bytes.Contains(v.Bytes(), []byte(key)) {
+			t.Fatal("error bytes contain marker")
+		}
+	case v.Kind() == reflect.Slice:
+		for j := range min(v.Len(), 1025) {
+			pending = append(pending, v.Index(j))
+		}
+	}
+	return pending
+}
+
+// compareCause compares only the presence of a promised type and returns its two matches.
+func compareCause[T error](t *testing.T, raw, classified error) (T, T) {
+	t.Helper()
+	want, found := errors.AsType[T](raw)
+	got, ok := errors.AsType[T](classified)
+	if ok != found {
+		t.Errorf("%T match: got %t, want %t", want, ok, found)
+	}
+	if ok && got.Error() == "" {
+		t.Errorf("empty message for %T", got)
+	}
+	return want, got
+}
+
+// compareTrust checks value types, printable certificates and the wrapper's own child.
+func compareTrust(t *testing.T, raw, classified error, key string) {
+	t.Helper()
+	compareCertificates(t, raw, classified)
+	want, got := compareCause[*tls.CertificateVerificationError](t, raw, classified)
+	if got == nil {
+		return
+	}
+	if got.UnverifiedCertificates != nil || got.Err == nil {
+		t.Fatal("verification error kept certificates or lost its cause")
+	}
+	if want != nil {
+		compareCertificates(t, want.Err, got.Err)
+	}
+	checkPublicFields(t, got, key)
+}
+
+// compareCertificates checks that each certificate error retains only its defined reason.
+func compareCertificates(t *testing.T, raw, classified error) {
+	t.Helper()
+	_, unknown := compareCause[x509.UnknownAuthorityError](t, raw, classified)
+	_, host := compareCause[x509.HostnameError](t, raw, classified)
+	before, invalid := compareCause[x509.CertificateInvalidError](t, raw, classified)
+	if unknown != (x509.UnknownAuthorityError{}) || host.Host != "" || invalid.Detail != "" || before.Reason != invalid.Reason {
+		t.Error("unsafe trust fields or changed invalidity reason")
+	}
+	if _, ok := errors.AsType[x509.CertificateInvalidError](classified); ok && invalid.Cert == nil {
+		t.Error("missing empty certificate")
+	}
+	for _, cert := range []*x509.Certificate{host.Certificate, invalid.Cert} {
+		if cert != nil && !reflect.DeepEqual(cert, &x509.Certificate{}) {
+			t.Error("retained certificate contents")
+		}
+	}
+}
+
+// compareContract checks only the promised matches against the standard library failure.
+func compareContract(raw error, key string) func(*testing.T, error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		for _, target := range []error{context.Canceled, context.DeadlineExceeded, io.EOF, io.ErrUnexpectedEOF} {
+			if errors.Is(raw, target) != errors.Is(err, target) {
+				t.Errorf("changed match for %v", target)
+			}
+		}
+		if networkAnswer(raw) != networkAnswer(err) {
+			t.Error("net.Error match or flags changed")
+		}
+		compareCause[*net.OpError](t, raw, err)
+		compareCause[*net.DNSError](t, raw, err)
+		compareErrno(t, t.Name(), raw, err)
+		compareTrust(t, raw, err, key)
+		checkPublicFields(t, err, key)
+	}
+}
+
+// requestFailure captures the original Do error and replays its transport cause through the client.
+func requestFailure(t *testing.T, ctx context.Context, name, url, key string, tr *http.Transport, target error) networkCase {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/"+key+"?key="+key, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Marker", key)
+	defer tr.CloseIdleConnections()
+	resp, raw := (&http.Client{Transport: tr}).Do(req)
+	if raw == nil {
+		defer resp.Body.Close()
+		t.Fatalf("%s: expected request failure", name)
+	}
+	if target != nil && !errors.Is(raw, target) {
+		t.Fatalf("%s: unexpected failure %v", name, raw)
+	}
+	return networkCase{name: name, cause: func(*http.Request) error { return errors.Unwrap(raw) }, check: compareContract(raw, key)}
+}
+
+// trustServer serves a throwaway certificate with the marker in both the subject and SAN.
+func trustServer(t *testing.T, host string) *httptest.Server {
+	t.Helper()
+	signer, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	leaf := &x509.Certificate{DNSNames: []string{host}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)}
+	leaf.Subject.CommonName = host
+	der, err := x509.CreateCertificate(rand.Reader, leaf, leaf, &signer.PublicKey, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: signer}}}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	return server
+}
+
+// trustCases requires each handshake to fail for its intended reason.
+func trustCases(t *testing.T, ctx context.Context, key string) []networkCase {
+	t.Helper()
+	host := key + ".invalid"
+	server := trustServer(t, host)
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	expired := func() time.Time { return server.Certificate().NotAfter.Add(time.Hour) }
+	cases := make([]networkCase, 0, 3)
+	for _, tc := range []struct {
+		name   string
+		config *tls.Config
+		child  error
+	}{
+		{"TLS untrusted", &tls.Config{RootCAs: x509.NewCertPool(), ServerName: host}, x509.UnknownAuthorityError{}},
+		{"TLS hostname", &tls.Config{RootCAs: roots, ServerName: "wrong." + host}, x509.HostnameError{}},
+		{"TLS expired", &tls.Config{RootCAs: roots, ServerName: host, Time: expired}, x509.CertificateInvalidError{Reason: x509.Expired}},
+	} {
+		c := requestFailure(t, ctx, tc.name, server.URL, key, &http.Transport{TLSClientConfig: tc.config}, nil)
+		verification, ok := errors.AsType[*tls.CertificateVerificationError](c.cause(nil))
+		if !ok || reflect.TypeOf(verification.Err) != reflect.TypeOf(tc.child) {
+			t.Fatalf("%s: unexpected TLS failure %v", tc.name, c.cause(nil))
+		}
+		if invalid, ok := errors.AsType[x509.CertificateInvalidError](verification); ok && invalid.Reason != x509.Expired {
+			t.Fatalf("unexpected invalidity reason %d", invalid.Reason)
+		}
+		c.check = allOf(c.check, wantClass("protocol error"))
+		cases = append(cases, c)
+	}
+	return cases
+}
+
+// truncatedCase captures the read error from a response shorter than its advertised length.
+func truncatedCase(t *testing.T, ctx context.Context, url, key string) networkCase {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/short/"+key+"?key="+key, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Marker", key)
+	resp, err := (&http.Client{Transport: &http.Transport{}}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, raw := io.ReadAll(resp.Body)
+	if string(body) != key || !errors.Is(raw, io.ErrUnexpectedEOF) {
+		t.Fatalf("expected marked short body, got %v", raw)
+	}
+	header := resp.Header
+	return networkCase{name: "truncated body", respond: func(*http.Request) (*http.Response, error) {
+		reader := io.MultiReader(bytes.NewReader(body), &failedBody{err: raw})
+		return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(reader)}, nil
+	}, check: compareContract(raw, key)}
+}
+
+// standardCases collects loopback failures before replaying them through each client.
+func standardCases(t *testing.T, key string) []networkCase {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	cases := trustCases(t, ctx, key)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/short/"):
+			w.Header().Set("Content-Length", strconv.Itoa(len(key)+1))
+			w.Header().Set("X-Marker", key)
+			io.WriteString(w, key)
+		case strings.HasPrefix(r.URL.Path, "/wait/"):
+			<-r.Context().Done()
+		default:
+			panic(http.ErrAbortHandler)
+		}
+	}))
+	defer server.Close()
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	past, done := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer done()
+	cases = append(cases,
+		truncatedCase(t, ctx, server.URL, key),
+		requestFailure(t, ctx, "closed before response", server.URL, key, &http.Transport{}, io.EOF),
+		requestFailure(t, ctx, "response header timeout", server.URL+"/wait", key, &http.Transport{ResponseHeaderTimeout: 20 * time.Millisecond}, context.DeadlineExceeded),
+		requestFailure(t, past, "context deadline", server.URL, key, &http.Transport{}, context.DeadlineExceeded),
+		requestFailure(t, stopped, "context cancel", server.URL, key, &http.Transport{}, context.Canceled),
+	)
+	for _, tc := range []struct {
+		name  string
+		errno syscall.Errno
+	}{{"EMFILE", syscall.EMFILE}, {"EACCES", syscall.EACCES}} {
+		tr := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "socket", Err: tc.errno}}
+		}}
+		cases = append(cases, requestFailure(t, ctx, "socket "+tc.name, server.URL, key, tr, tc.errno))
+	}
+	server.Close()
+	refused := requestFailure(t, ctx, "refused port", server.URL, key, &http.Transport{}, nil)
+	if _, ok := errors.AsType[syscall.Errno](refused.cause(nil)); !ok {
+		t.Fatalf("expected OS refusal, got %v", refused.cause(nil))
+	}
+	return append(cases, refused)
+}
+
+// trustProjection offers a marked verification error and its child through As only.
+type trustProjection struct {
+	failure *tls.CertificateVerificationError
+}
+
+// Error returns fixed text independent of the projected fields.
+func (trustProjection) Error() string { return "verification" }
+
+// As supplies the concrete matches without adding them to the unwrap tree.
+func (p trustProjection) As(target any) bool {
+	switch value := target.(type) {
+	case **tls.CertificateVerificationError:
+		*value = p.failure
+	case *x509.CertificateInvalidError:
+		*value, _ = errors.AsType[x509.CertificateInvalidError](p.failure.Err)
+	default:
+		return false
+	}
+	return true
+}
+
+// trustBoundaryCases checks unwrapped values, visit order, unknown reasons and unrelated children.
+func trustBoundaryCases(key string) []networkCase {
+	cert := &x509.Certificate{DNSNames: []string{key}}
+	cert.Subject.CommonName = key
+	bad := x509.CertificateInvalidError{Cert: cert, Detail: key, Reason: x509.NoValidChains}
+	wrapped := &tls.CertificateVerificationError{UnverifiedCertificates: []*x509.Certificate{cert}, Err: bad}
+	var cases []networkCase
+	for _, raw := range []error{
+		x509.UnknownAuthorityError{Cert: cert},
+		x509.HostnameError{Certificate: cert, Host: key},
+		bad,
+		trustProjection{wrapped},
+		errors.Join(x509.CertificateInvalidError{Cert: cert, Reason: x509.Expired}, wrapped),
+		errors.Join(wrapped, x509.CertificateInvalidError{Cert: cert, Reason: x509.Expired}),
+	} {
+		cases = append(cases, networkCase{name: fmt.Sprintf("trust %d %T", len(cases), raw), respond: failedRead(raw), check: compareContract(raw, key)})
+	}
+	// Why: these types are not promised, so only check that their text stays private.
+	for _, child := range []error{&url.Error{URL: key, Err: io.EOF}, &net.AddrError{Addr: key}, flate.CorruptInputError(7), textproto.ProtocolError(key), &time.ParseError{Value: key}} {
+		raw := &tls.CertificateVerificationError{Err: child}
+		cases = append(cases, networkCase{name: fmt.Sprintf("TLS child %T", child), respond: failedRead(raw), check: func(t *testing.T, err error) {
+			t.Helper()
+			got, ok := errors.AsType[*tls.CertificateVerificationError](err)
+			if !ok || got.Err == nil || got.Err.Error() != "certificate verification failed" {
+				t.Fatal("missing fixed verification cause")
+			}
+			checkPublicFields(t, got, key)
+		}})
+	}
+	return append(cases, networkCase{name: "unknown certificate reason", respond: failedRead(x509.CertificateInvalidError{Reason: 0x6b6579, Detail: key}), check: func(t *testing.T, err error) {
+		t.Helper()
+		got, ok := errors.AsType[x509.CertificateInvalidError](err)
+		if !ok || got.Reason != 0 || got.Detail != "" {
+			t.Fatal("invalid reason was not scrubbed")
+		}
+	}})
 }
 
 // checkProjectionMisses checks that failed lookups leave caller-owned pointers untouched.
@@ -1360,7 +1695,13 @@ func identityCases(key string) []networkCase {
 
 // dialErrnoCase checks the request match independently of the rebuilt dial and syscall.
 func dialErrnoCase(name string, errno syscall.Errno, checks ...func(*testing.T, error)) networkCase {
-	checks = append(checks, wantDial, wantSyscallCause, wantPrivateErrno(errno, false))
+	checks = append(checks, wantDial, wantSyscallCause, wantMatch(errno), func(t *testing.T, err error) {
+		t.Helper()
+		compareErrno(t, name, errno, err)
+		if call, ok := errors.AsType[*os.SyscallError](err); ok {
+			compareErrno(t, name, errno, call)
+		}
+	})
 	return networkCase{name: name, cause: func(*http.Request) error {
 		return &net.OpError{Op: "dial", Err: &os.SyscallError{Syscall: "connect", Err: errno}}
 	}, check: allOf(checks...)}
@@ -1828,6 +2169,8 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const defaultKey = "network-probe-key-2b6e"
 	cases := allCases(defaultKey)
+	cases = append(cases, standardCases(t, defaultKey)...)
+	cases = append(cases, trustBoundaryCases(defaultKey)...)
 	checkFlagMatrix(t, retroachievements.TransportCauseForTest, retroachievements.DecodeCauseForTest)
 	t.Run("projection misses", func(t *testing.T) {
 		t.Parallel()
