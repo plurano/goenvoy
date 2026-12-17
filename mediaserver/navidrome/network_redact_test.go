@@ -130,17 +130,28 @@ func (e suppliedError) As(target any) bool {
 	return ok
 }
 
+// countedView records traversal of a supplied timeout-only cycle.
+type countedView struct {
+	calls int
+	cause *net.OpError
+}
+
+// Timeout delegates to the cyclic dial.
+func (v *countedView) Timeout() bool { return v.cause.Timeout() }
+
+// Unwrap counts inspections of the supplied view.
+func (v *countedView) Unwrap() error {
+	v.calls++
+	return v.cause
+}
+
 // suppliedCases checks cycles hidden from the original unwrap walk and the delegation limit.
 func suppliedCases(key string) []networkCase {
 	op := &net.OpError{}
 	op.Err = op
 	embedded := &net.OpError{Op: key}
 	embedded.Err = embedError{embedded}
-	type timeoutView interface {
-		Timeout() bool
-		Unwrap() error
-	}
-	view := struct{ timeoutView }{embedded}
+	view := &countedView{cause: embedded}
 	call := &os.SyscallError{}
 	call.Err = call
 	body := func(cause interface{ Timeout() bool }) roundTripFunc {
@@ -153,7 +164,7 @@ func suppliedCases(key string) []networkCase {
 	for range 62 {
 		chain = &net.OpError{Err: chain}
 	}
-	dial := allOf(wantClass("connection failed"), wantNetTemporary(false), wantDial)
+	dial := allOf(wantClass("connection failed"), wantNetTemporary(false), wantDial, dialFlags(false, false))
 	return []networkCase{
 		{name: "transport As dial cycle", isolate: true, cause: func(r *http.Request) error {
 			return suppliedError{text: r.URL.String(), cause: op}
@@ -168,11 +179,17 @@ func suppliedCases(key string) []networkCase {
 		}, check: dial},
 		{name: "body embedded dial cycle", isolate: true, respond: failedRead(embedded), check: dial},
 		{name: "body As embedded dial cycle", isolate: true, respond: body(embedded), check: dial},
-		{name: "body As timeout view cycle", isolate: true, respond: body(view), check: wantNetTemporary(false)},
+		{name: "body As timeout view cycle", isolate: true, respond: body(view), check: func(t *testing.T, err error) {
+			t.Helper()
+			wantNetTemporary(false)(t, err)
+			if view.calls == 0 {
+				t.Error("skipped supplied timeout view")
+			}
+		}},
 		{name: "body As dial cycle", isolate: true, respond: body(op), check: dial},
 		{name: "body As syscall cycle", isolate: true, respond: body(call), check: allOf(wantClass("connection failed"), wantNetTemporary(false), wantNoSyscallTimeout)},
-		{name: "body As timeout at node 64", respond: body(chain), check: wantBothFlags},
-		{name: "body As timeout at node 65", respond: body(&net.OpError{Err: chain}), check: wantNetTemporary(false)},
+		{name: "body As timeout at node 64", respond: body(chain), check: allOf(wantBothFlags, dialFlags(true, true))},
+		{name: "body As timeout at node 65", respond: body(&net.OpError{Err: chain}), check: allOf(wantNetTemporary(false), dialFlags(true, true))},
 	}
 }
 
@@ -394,10 +411,13 @@ func checkOtherJSONTypes(t *testing.T, decode func(string, any) error, tagged re
 	})
 	t.Run("JSON field type", func(t *testing.T) {
 		t.Parallel()
-		dst := &typeTarget{err: &json.UnmarshalFieldError{Type: tagged}} //nolint:staticcheck // Why: simulate a legacy custom decoder.
-		var field *json.UnmarshalFieldError                              //nolint:staticcheck // Why: verify compatibility with legacy decoders.
+		dst := &typeTarget{err: &json.UnmarshalFieldError{Type: tagged, Key: "marker", Field: tagged.Field(0)}} //nolint:staticcheck // Why: simulate a legacy custom decoder.
+		var field *json.UnmarshalFieldError                                                                     //nolint:staticcheck // Why: verify compatibility with legacy decoders.
 		if !errors.As(decode("{}", dst), &field) || field == nil || field.Type != reflect.TypeOf(dst) {
-			t.Error("expected destination type for field error")
+			t.Fatal("expected destination type for field error")
+		}
+		if field.Key != "" || !reflect.ValueOf(field.Field).IsZero() {
+			t.Error("retained JSON field metadata")
 		}
 	})
 }
@@ -413,6 +433,7 @@ func checkJSONTargets(t *testing.T, classify func(error, any) error, decode func
 			return classify(json.Unmarshal([]byte(body), dst), dst)
 		}
 	}
+	checkDecodeFlags(t, decode)
 	checkJSONAs(t, classify, decode)
 	checkJSONTypes(t, decode)
 	t.Run("JSON custom destination", func(t *testing.T) {
@@ -448,12 +469,13 @@ func jsonMismatch(t *testing.T) *json.UnmarshalTypeError {
 }
 
 // wantRebuiltMismatch checks that the original type error was copied without its text.
-func wantRebuiltMismatch(t *testing.T, err error, raw *json.UnmarshalTypeError, kind, marker string) {
+func wantRebuiltMismatch(t *testing.T, err error, raw *json.UnmarshalTypeError, kind, marker string) *json.UnmarshalTypeError {
 	t.Helper()
 	got := wantJSONMismatch(t, err, kind, marker)
 	if got == raw || got.Type != raw.Type || got.Offset != raw.Offset {
 		t.Error("expected rebuilt type error with original type and offset")
 	}
+	return got
 }
 
 // jsonKinds checks exact kind matches, including values containing a literal.
@@ -475,6 +497,19 @@ func jsonKinds(decode func(error, any) error) func(*testing.T) {
 	}
 }
 
+// wantFieldCopy requires a new field error holding only the original type.
+func wantFieldCopy(t *testing.T, err error, field *json.UnmarshalFieldError, marker string) error { //nolint:staticcheck // Why: exercise legacy decoder compatibility.
+	t.Helper()
+	var rebuilt *json.UnmarshalFieldError //nolint:staticcheck // Why: verify compatibility with legacy decoders.
+	if !errors.As(err, &rebuilt) || rebuilt == nil {
+		t.Fatal("missing JSON field error")
+	}
+	if rebuilt == field || rebuilt.Type != field.Type || rebuilt.Key != "" || rebuilt.Field.Name != "" || strings.Contains(rebuilt.Error(), marker) {
+		t.Error("expected only the JSON field type")
+	}
+	return rebuilt
+}
+
 // joinedJSONErrors checks the closed set of public causes independently of identity matching.
 func joinedJSONErrors(decode func(error, any) error) func(*testing.T) {
 	return func(t *testing.T) {
@@ -489,14 +524,12 @@ func joinedJSONErrors(decode func(error, any) error) func(*testing.T) {
 		if !errors.Is(err, dns) || errors.As(err, new(*net.DNSError)) {
 			t.Error("non-JSON cause must match privately")
 		}
-		var rebuilt *json.UnmarshalFieldError //nolint:staticcheck // Why: verify compatibility with legacy decoders.
-		if !errors.As(err, &rebuilt) || rebuilt == nil {
-			t.Fatal("missing JSON field error")
+		rebuilt := wantFieldCopy(t, err, field, marker)
+		got := wantRebuiltMismatch(t, err, mismatch, "", marker)
+		first, second := joinedPair(t, errors.Unwrap(err))
+		if first != got || second != rebuilt { //nolint:errorlint // Why: only the two exact rebuilt pointers may be public.
+			t.Error("unexpected public JSON causes")
 		}
-		if rebuilt == field || rebuilt.Type != field.Type || rebuilt.Key != "" || rebuilt.Field.Name != "" || strings.Contains(rebuilt.Error(), marker) {
-			t.Error("expected only the JSON field type")
-		}
-		wantRebuiltMismatch(t, err, mismatch, "", marker)
 	}
 }
 
@@ -510,11 +543,16 @@ func mapKeyMismatch(decode func(error, any) error) func(*testing.T) {
 		}
 		body := []byte(`{"Counts":{"` + marker + `":"wrong"}}`)
 		dst := &result{}
-		err := json.Unmarshal(body, dst)
-		if err == nil {
+		var raw *json.UnmarshalTypeError
+		if !errors.As(json.Unmarshal(body, dst), &raw) || raw == nil {
 			t.Fatal("expected JSON type mismatch")
 		}
-		mismatch := wantJSONMismatch(t, decode(err, dst), "string", marker)
+		injected := *raw
+		injected.Field = marker
+		mismatch := wantJSONMismatch(t, decode(&injected, dst), "string", marker)
+		if mismatch.Offset != raw.Offset || mismatch.Type != raw.Type {
+			t.Error("changed JSON offset or type")
+		}
 		if mismatch.Type == nil || mismatch.Type.String() != "int" {
 			t.Error("lost JSON map value type")
 		}
@@ -522,12 +560,19 @@ func mapKeyMismatch(decode func(error, any) error) func(*testing.T) {
 }
 
 // decodeCases checks that JSON errors keep location and destination details without body text.
-func decodeCases(prefix, suffix, fieldType string) []networkCase {
+func decodeCases(module, prefix, suffix, fieldType string) []networkCase {
+	message := func(t *testing.T, err error) {
+		t.Helper()
+		if err.Error() != module+": decode response: protocol error" {
+			t.Error("unexpected public decode message")
+		}
+	}
 	const marker = "823156798231567982315679"
 	return []networkCase{
-		{name: "JSON syntax", body: "{", check: wantSyntaxOffset},
+		{name: "JSON syntax", body: "{", check: allOf(message, wantSyntaxOffset)},
 		{name: "JSON number mismatch", body: prefix + marker + suffix, check: func(t *testing.T, err error) {
 			t.Helper()
+			message(t, err)
 			kind := "number"
 			if fieldType == "int" {
 				// Why: integer overflow includes the rejected literal in Value.
@@ -541,6 +586,358 @@ func decodeCases(prefix, suffix, fieldType string) []networkCase {
 				t.Errorf("unexpected JSON offset %d", mismatch.Offset)
 			}
 		}},
+	}
+}
+
+// joinedPair requires exactly two direct children.
+func joinedPair(t *testing.T, err error) (error, error) {
+	t.Helper()
+	join, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		t.Fatal("missing join")
+	}
+	pair := join.Unwrap()
+	if len(pair) != 2 {
+		t.Fatalf("got %d joined causes, want two", len(pair))
+	}
+	return pair[0], pair[1]
+}
+
+// checkDecodeFlags compares independent decoder matches with the original error.
+func checkDecodeFlags(t *testing.T, decode func(string, any) error) {
+	t.Helper()
+	t.Run("JSON temporary only", func(t *testing.T) {
+		t.Parallel()
+		err := decode("{}", &typeTarget{err: temporaryOnly{}})
+		wantTemporaryOnly(t, err)
+		if errors.As(err, new(net.Error)) || errors.As(err, new(timeouter)) {
+			t.Error("added a decoder timeout interface")
+		}
+	})
+	t.Run("JSON timeout only", func(t *testing.T) {
+		t.Parallel()
+		err := decode("{}", &typeTarget{err: timeoutOnlyError{}})
+		wantTimeout(true)(t, err)
+		if errors.As(err, new(net.Error)) || errors.As(err, new(temporaryAsker)) {
+			t.Error("added a decoder temporary interface")
+		}
+	})
+	t.Run("JSON network", func(t *testing.T) {
+		t.Parallel()
+		wantBothFlags(t, decode("{}", &typeTarget{err: timeoutError{}}))
+	})
+}
+
+// exposesErrno scans every public branch without using private Is matches.
+func exposesErrno(err error, v syscall.Errno) bool {
+	pending := []error{err}
+	for range 256 {
+		if len(pending) == 0 {
+			return false
+		}
+		node := pending[0]
+		pending = pending[1:]
+		if node == v { //nolint:errorlint // Why: check the exact public value independently of Is.
+			return true
+		}
+		if join, ok := node.(interface{ Unwrap() []error }); ok {
+			pending = append(pending, join.Unwrap()...)
+		} else if child := errors.Unwrap(node); child != nil {
+			pending = append(pending, child)
+		}
+	}
+	return true
+}
+
+// dialFlags checks both answers on the extracted dial.
+func dialFlags(timeout, temporary bool) func(*testing.T, error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		var op *net.OpError
+		if !errors.As(err, &op) || op == nil {
+			t.Fatal("missing dial")
+		}
+		var retry temporaryAsker = op
+		if op.Timeout() != timeout || retry.Temporary() != temporary {
+			t.Errorf("want dial timeout %v temporary %v", timeout, temporary)
+		}
+	}
+}
+
+// wantRebuiltPair checks both sanitized pointers on a truncated walk.
+func wantRebuiltPair(dial *net.OpError, call *os.SyscallError) func(*testing.T, error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		wantDial(t, err)
+		wantSyscallCause(t, err)
+		var op *net.OpError
+		var got *os.SyscallError
+		if !errors.As(err, &op) || op == dial || !errors.As(err, &got) || got == call {
+			t.Error("expected fresh dial and syscall")
+		}
+	}
+}
+
+// panicTimer retains a custom cancellation match when Timeout panics.
+type panicTimer struct{ cancelMatcher }
+
+// Timeout simulates a broken caller method.
+func (panicTimer) Timeout() bool { panic("timeout") }
+
+// panicRetry retains a custom cancellation match when Temporary panics.
+type panicRetry struct{ cancelMatcher }
+
+// Temporary simulates a broken caller method.
+func (panicRetry) Temporary() bool { panic("temporary") }
+
+// recoveredCase compares the custom match to the original read wrapper.
+func recoveredCase(name string, raw error) networkCase {
+	return networkCase{name: name, respond: failedRead(raw), check: func(t *testing.T, err error) {
+		t.Helper()
+		original := fmt.Errorf("read response: %w", raw)
+		wantCanceled(t, original)
+		wantCanceled(t, err)
+		wantFailure(t, err)
+	}}
+}
+
+// branchCases checks independent matches on original and projected causes.
+func branchCases() []networkCase {
+	nilJoin := prefixJoin{context.Canceled, (*os.SyscallError)(nil), io.EOF}
+	call := &os.SyscallError{Err: os.ErrDeadlineExceeded}
+	dial := &net.OpError{Err: errors.Join(syscall.ECONNRESET, &os.SyscallError{Err: syscall.ETIMEDOUT})}
+	split := errors.Join(timeoutOnlyError{}, temporaryError{})
+	return []networkCase{
+		{name: "transport typed nil sibling", cause: func(*http.Request) error { return nilJoin }, check: allOf(wantCanceled, wantEOF)},
+		{name: "body typed nil sibling", respond: failedRead(nilJoin), check: allOf(wantCanceled, wantEOF, wantMatch((*os.SyscallError)(nil)))},
+		{name: "body typed nil before matcher", respond: failedRead(prefixJoin{(*net.OpError)(nil), cancelMatcher{}}), check: wantCanceled},
+		{name: "body separate timeout answer", respond: failedRead(split), check: allOf(wantTimeout(true), wantNetTemporary(true))},
+		{name: "body joined dial children", respond: failedRead(dial), check: wantDialChildren},
+		{name: "body direct syscall", respond: failedRead(&net.OpError{Err: call}), check: deadlinePair(true, true)},
+		{name: "body wrapped syscall", respond: failedRead(&net.OpError{Err: fmt.Errorf("wrapped: %w", call)}), check: deadlinePair(false, true)},
+		{name: "body wrapped OS deadline", respond: failedRead(&net.OpError{Err: &os.SyscallError{Err: fmt.Errorf("wrapped: %w", os.ErrDeadlineExceeded)}}), check: deadlinePair(false, false)},
+		{name: "body dial wrapped OS deadline", respond: failedRead(&net.OpError{Err: fmt.Errorf("wrapped: %w", os.ErrDeadlineExceeded)}), check: allOf(dialFlags(false, false), wantDialDeadline)},
+		recoveredCase("body recovered Timeout matcher", panicTimer{}),
+		recoveredCase("body recovered Temporary matcher", panicRetry{}),
+		dnsDeadlineCase("body DNS deadline", true),
+		dnsDeadlineCase("body DNS sibling deadline", false),
+		projectionCase("body projected syscall", false),
+		{name: "body projected syscall under dial", respond: failedRead(&net.OpError{Err: suppliedError{cause: &os.SyscallError{Err: syscall.ECONNREFUSED}}}), check: wantProjectedChild},
+		{name: "body typed nil beside timeout", respond: failedRead(prefixJoin{(*net.OpError)(nil), timeoutError{}}), check: wantBothFlags},
+		projectionCase("body projected dial", true),
+		visitedPair(syscall.ECONNREFUSED, false), visitedPair(syscall.ECONNREFUSED, true),
+		visitedPair(syscall.ETIMEDOUT, false), visitedPair(syscall.ETIMEDOUT, true),
+	}
+}
+
+// wantDialChildren checks membership independently on both typed causes.
+func wantDialChildren(t *testing.T, err error) {
+	t.Helper()
+	var op *net.OpError
+	var call *os.SyscallError
+	if !errors.As(err, &op) || !errors.As(op, &call) {
+		t.Fatal("missing nested syscall")
+	}
+	wantMatch(syscall.ECONNRESET)(t, op)
+	wantMatch(syscall.ETIMEDOUT)(t, op)
+	if op.Timeout() || !call.Timeout() || errors.Is(call, syscall.ECONNRESET) {
+		t.Error("joined dial changed syscall ownership or timeout")
+	}
+}
+
+// wantDialDeadline requires the OS sentinel on the extracted dial.
+func wantDialDeadline(t *testing.T, err error) {
+	t.Helper()
+	var op *net.OpError
+	if !errors.As(err, &op) || !errors.Is(op, os.ErrDeadlineExceeded) {
+		t.Error("missing dial deadline")
+	}
+}
+
+// deadlinePair checks each timeout independently of the OS deadline match.
+func deadlinePair(dial, sys bool) func(*testing.T, error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		wantDialDeadline(t, err)
+		var op *net.OpError
+		var call *os.SyscallError
+		if !errors.As(err, &op) || !errors.As(op, &call) {
+			t.Fatal("missing nested syscall")
+		}
+		if op.Timeout() != dial || call.Timeout() != sys || !errors.Is(call, os.ErrDeadlineExceeded) {
+			t.Error("changed deadline answers")
+		}
+	}
+}
+
+// visitedPair places a complete branch before an optional cutoff.
+func visitedPair(errno syscall.Errno, cut bool) networkCase {
+	call := &os.SyscallError{Err: errno}
+	op := &net.OpError{Err: call}
+	join := prefixJoin{op}
+	if cut {
+		join = append(join, &singleCycle{})
+	}
+	return networkCase{name: fmt.Sprintf("body visited pair %d cut %t", errno, cut), respond: failedRead(join), check: func(t *testing.T, err error) {
+		t.Helper()
+		wantRebuiltPair(op, call)(t, err)
+		var got *net.OpError
+		var nested, outer *os.SyscallError
+		if !errors.As(err, &got) || !errors.As(got, &nested) || !errors.As(err, &outer) {
+			t.Fatal("lost visited pair")
+		}
+		for _, cause := range []error{got, nested, outer} {
+			wantMatch(errno)(t, cause)
+			wantTimeout(errno.Timeout())(t, cause)
+		}
+	}}
+}
+
+// dnsDeadlineCase keeps a deadline only on its own DNS branch.
+func dnsDeadlineCase(name string, own bool) networkCase {
+	dns := &net.DNSError{IsNotFound: true, Name: "private", Server: "private"}
+	var raw error = dns
+	if own {
+		dns.UnwrapErr = fmt.Errorf("lookup: %w", context.DeadlineExceeded)
+	} else {
+		raw = errors.Join(dns, context.DeadlineExceeded)
+	}
+	return networkCase{name: name, respond: failedRead(raw), check: func(t *testing.T, err error) {
+		t.Helper()
+		wantDNSCause(t, err)
+		wantMatch(context.DeadlineExceeded)(t, err)
+		var got *net.DNSError
+		if !errors.As(err, &got) || errors.Is(got, context.DeadlineExceeded) != own {
+			t.Error("wrong DNS deadline ownership")
+		}
+	}}
+}
+
+// wantProjectedChild checks the dial's own custom lookup without promoting a match.
+func wantProjectedChild(t *testing.T, err error) {
+	t.Helper()
+	var op *net.OpError
+	if !errors.As(err, &op) {
+		t.Fatal("missing dial")
+	}
+	wantSyscallCause(t, op)
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(op, syscall.ECONNREFUSED) {
+		t.Error("projected child added a refusal match")
+	}
+}
+
+// projectionCase keeps a typed diagnostic separate from request matches.
+func projectionCase(name string, dial bool) networkCase {
+	raw := suppliedError{cause: &os.SyscallError{Err: syscall.ECONNREFUSED}}
+	if dial {
+		raw.cause = &net.OpError{Err: syscall.ECONNREFUSED}
+	}
+	return networkCase{name: name, respond: failedRead(raw), check: func(t *testing.T, err error) {
+		t.Helper()
+		if dial {
+			wantDial(t, err)
+		} else {
+			wantSyscallCause(t, err)
+		}
+		if errors.Is(err, syscall.ECONNREFUSED) != errors.Is(raw, syscall.ECONNREFUSED) {
+			t.Error("projected refusal became a request match")
+		}
+	}}
+}
+
+// countedMatcher records even unsuccessful private matches.
+type countedMatcher struct {
+	cancelMatcher
+	calls int
+}
+
+// Is counts every target before delegating.
+func (m *countedMatcher) Is(target error) bool {
+	m.calls++
+	return m.cancelMatcher.Is(target)
+}
+
+// discardedCloseBody fails independently on read and close.
+type discardedCloseBody struct{ *failedBody }
+
+// Close supplies a timeout which the client discards.
+func (discardedCloseBody) Close() error { return context.DeadlineExceeded }
+
+// discardedCloseCase verifies that only the read failure reaches callers.
+func discardedCloseCase() networkCase {
+	return networkCase{name: "discarded close deadline", respond: func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: discardedCloseBody{&failedBody{err: io.ErrUnexpectedEOF}}}, nil
+	}, check: func(t *testing.T, err error) {
+		t.Helper()
+		wantMatch(io.ErrUnexpectedEOF)(t, err)
+		if errors.Is(err, context.DeadlineExceeded) || errors.As(err, new(net.Error)) {
+			t.Error("unexpected close match or network flag")
+		}
+	}}
+}
+
+// joinedCases exercises independent read, decode and close answers on clients that join failures.
+func joinedCases(key string, body func(io.Reader, error) io.ReadCloser) []networkCase {
+	if body == nil {
+		return []networkCase{discardedCloseCase()}
+	}
+	response := func(reader io.Reader, cause error) roundTripFunc {
+		return func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: body(reader, cause)}, nil
+		}
+	}
+	decode := func(name string, cause error, temporary bool) networkCase {
+		return networkCase{name: "JSON syntax with close " + name, respond: response(strings.NewReader("{"), cause), check: allOf(wantSyntaxOffset, wantMatch(cause), wantNetAnswer(true), wantCloseFlags(temporary))}
+	}
+	sentinel := errors.New("close failed")
+	closeCase := func(name string, cause error, class string, match bool) networkCase {
+		return networkCase{name: name, respond: response(&failedBody{err: io.ErrUnexpectedEOF}, cause), check: func(t *testing.T, err error) {
+			t.Helper()
+			wantClass("close response body: "+class)(t, err)
+			if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, sentinel) != match {
+				t.Error("unexpected read or close sentinel match")
+			}
+		}}
+	}
+	dns := &net.DNSError{Err: key, Name: key, IsTimeout: true, IsNotFound: true}
+	quoted := closeCase("close quotes key", errors.Join(sentinel, dns), "timeout", true)
+	quoted.check = allOf(quoted.check, wantDNSCause, wantBothFlags, wantCloseFlags(true))
+	matcher := &countedMatcher{}
+	truncated := closeCase("close truncated matcher", errors.Join(matcher, &singleCycle{}), "protocol error", false)
+	truncated.check = allOf(truncated.check, func(t *testing.T, err error) {
+		t.Helper()
+		_, closeErr := joinedPair(t, err)
+		wantNoCustomCancel(t, closeErr)
+		if errors.Is(err, context.Canceled) || matcher.calls != 0 {
+			t.Error("called truncated matcher")
+		}
+	})
+	return []networkCase{
+		quoted, truncated,
+		decode("deadline", context.DeadlineExceeded, true),
+		decode("timeout", timeoutOnlyError{}, false),
+		{name: "read network before close timeout", respond: response(&failedBody{err: temporaryError{}}, timeoutError{}), check: wantNetTemporary(true)},
+		closeCase("close typed nil sibling", prefixJoin{(*os.SyscallError)(nil), sentinel}, "protocol error", true),
+		closeCase("close Is panic", (*cancelMatcher)(nil), "connection failed", false),
+		closeCase("close Unwrap panic", (*net.OpError)(nil), "connection failed", false),
+		closeCase("close unwrap cycle", errors.Join(sentinel, &singleCycle{}), "protocol error", true),
+	}
+}
+
+// wantCloseFlags verifies which branch supplied the public network answer.
+func wantCloseFlags(temporary bool) func(*testing.T, error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		first, last := joinedPair(t, err)
+		if errors.As(first, new(net.Error)) {
+			t.Error("plain failure masked close flags")
+		}
+		wantNetAnswer(true)(t, last)
+		if temporary {
+			wantBothFlags(t, last)
+		} else {
+			wantNotTemporary(t, last)
+		}
 	}
 }
 
@@ -583,12 +980,12 @@ func responseCases(key string) []networkCase {
 	check := allOf(wantBothFlags, wantMatch(io.ErrUnexpectedEOF))
 	return []networkCase{
 		{name: "transport caller network flags", cause: func(*http.Request) error { return caller }, check: check},
-		{name: "body As temporary only", respond: failedRead(suppliedTemporary{temporaryOnly{}}), check: wantTemporaryOnly},
+		{name: "body As temporary only", respond: failedRead(suppliedTemporary{temporaryOnly{}}), check: wantNetTemporary(true)},
 		{name: "body As temporary cycle", respond: failedRead(suppliedTemporary{struct {
 			temporaryOnly
 			*singleCycle
 		}{singleCycle: &singleCycle{}}}), check: wantNetTemporary(false)},
-		{name: "body temporary only", respond: failedRead(temporaryOnly{}), check: wantTemporaryOnly},
+		{name: "body temporary only", respond: failedRead(temporaryOnly{}), check: wantNetTemporary(true)},
 		{name: "body caller network flags", respond: failedRead(caller), check: check},
 		{name: "body closed connection", respond: failedRead(net.ErrClosed), check: wantMatch(net.ErrClosed)},
 		{name: "body read after close", respond: failedRead(http.ErrBodyReadAfterClose), check: wantMatch(http.ErrBodyReadAfterClose)},
@@ -634,7 +1031,7 @@ func identityCases(key string) []networkCase {
 
 // dialErrnoCase checks the request match independently of the rebuilt dial and syscall.
 func dialErrnoCase(name string, errno syscall.Errno, checks ...func(*testing.T, error)) networkCase {
-	checks = append(checks, wantDial, wantSyscallCause, wantPrivateErrno(errno))
+	checks = append(checks, wantDial, wantSyscallCause, wantPrivateErrno(errno, false))
 	return networkCase{name: name, cause: func(*http.Request) error {
 		return &net.OpError{Op: "dial", Err: &os.SyscallError{Syscall: "connect", Err: errno}}
 	}, check: allOf(checks...)}
@@ -695,7 +1092,7 @@ func (e forbiddenMethods) Timeout() bool { e.t.Error("called Timeout"); return t
 func (e forbiddenMethods) Temporary() bool { e.t.Error("called Temporary"); return true }
 
 // prefixCases exercises the trusted flags and identities available before a cutoff.
-func prefixCases(t *testing.T) []networkCase {
+func prefixCases(t *testing.T, extra int) []networkCase {
 	t.Helper()
 	foreign := forbiddenMethods{t}
 	cut := func(leaf error) roundTripFunc {
@@ -709,19 +1106,20 @@ func prefixCases(t *testing.T) []networkCase {
 	for i := range wide {
 		wide[i] = io.EOF
 	}
-	wide[0], wide[1], wide[63] = foreign, visited, unseen
+	last := errors.New("last visited")
+	wide[0], wide[1], wide[62-extra], wide[63-extra] = foreign, visited, last, unseen
 	aliases := prefixJoin{syscall.EEXIST, syscall.ENOENT, syscall.ENOSYS}
 	return []networkCase{
 		{name: "cut with errno aliases", respond: cut(aliases), check: allOf(wantMatch(os.ErrExist), wantMatch(os.ErrNotExist), wantMatch(errors.ErrUnsupported))},
-		{name: "cut with dial identity", respond: cut(dial), check: allOf(wantMatch(dial), wantMatch(call), wantMatch(syscall.EACCES), wantMatch(os.ErrPermission), wantNoCustomCancel)},
+		{name: "cut with dial identity", respond: cut(dial), check: allOf(wantMatch(dial), wantMatch(call), wantMatch(syscall.EACCES), wantMatch(os.ErrPermission), wantNoCustomCancel, wantRebuiltPair(dial, call))},
 		{name: "cut with caller identity", respond: failedRead(wide), check: func(t *testing.T, err error) {
 			t.Helper()
-			if !errors.Is(err, visited) || errors.Is(err, unseen) {
+			if !errors.Is(err, visited) || !errors.Is(err, last) || errors.Is(err, unseen) {
 				t.Error("caller match crossed the visit limit")
 			}
 		}},
 		{name: "cut before foreign methods", respond: cut(io.EOF), check: allOf(wantEOF, wantNetTemporary(false))},
-		{name: "cut with errno", respond: cut(syscall.ETIMEDOUT), check: wantBothFlags},
+		{name: "cut with errno", respond: cut(syscall.ETIMEDOUT), check: allOf(wantBothFlags, wantMatch(syscall.ETIMEDOUT))},
 		{name: "cut with dns", respond: cut(&net.DNSError{IsTemporary: true}), check: allOf(wantNetTemporary(true), wantDNSTemporary)},
 		{name: "cut with os deadline", respond: cut(os.ErrDeadlineExceeded), check: allOf(wantBothFlags, wantOSDeadline)},
 		{name: "cut with context deadline", respond: cut(context.DeadlineExceeded), check: allOf(wantBothFlags, wantMatch(context.DeadlineExceeded))},
@@ -753,7 +1151,7 @@ func boundaryCases() []networkCase {
 			return errors.Join(syscall.Errno(12345), syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT, io.ErrUnexpectedEOF)
 		}, check: func(t *testing.T, err error) {
 			t.Helper()
-			wantPrivateErrno(12345)(t, err)
+			wantPrivateErrno(12345, true)(t, err)
 			wantClass("timeout")(t, err)
 			for _, target := range []error{syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT, io.ErrUnexpectedEOF} {
 				if !errors.Is(err, target) {
@@ -900,6 +1298,9 @@ func wantNestedErrno(t *testing.T, err error) {
 		t.Error("dial borrowed the first syscall's reset errno")
 	}
 	wantOnlyErrno(t, nested, syscall.ETIMEDOUT, syscall.ECONNRESET, syscall.ECONNREFUSED)
+	if op.Timeout() || !nested.Timeout() || !errors.Is(op, syscall.ECONNREFUSED) {
+		t.Error("dial lost its sibling refusal or changed a timeout")
+	}
 	if !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Error("request lost the sibling refusal")
 	}
@@ -1098,9 +1499,10 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const defaultKey = "network-probe-key-2b6e"
 	cases := allCases(defaultKey)
+	cases = append(cases, joinedCases(defaultKey, nil)...)
 	checkJSONTargets(t, navidrome.DecodeCauseForTest, nil)
-	cases = append(cases, decodeCases(`{"subsonic-response":{"genres":{"genre":[{"songCount":`, `}]}}}`, "int")...)
-	cases = append(cases, prefixCases(t)...)
+	cases = append(cases, decodeCases("navidrome", `{"subsonic-response":{"genres":{"genre":[{"songCount":`, `}]}}}`, "int")...)
+	cases = append(cases, prefixCases(t, 0)...)
 	cases = append(cases, bodyReadCase(defaultKey, "u", "navidrome: read response: "), limitCase(1))
 	cases = append(cases, valueCases()...)
 	cases = append(cases, pointerCases()...)
@@ -1406,6 +1808,7 @@ func allCases(key string) []networkCase {
 	cases = append(cases, identityCases(key)...)
 	cases = append(cases, boundaryCases()...)
 	cases = append(cases, typedCases()...)
+	cases = append(cases, branchCases()...)
 	cases = append(cases, fieldCases()...)
 	cases = append(cases, classCases(key)...)
 	cases = append(cases, nilAndWrapCases()...)
@@ -1492,7 +1895,7 @@ func methodCases() []networkCase {
 		{name: "timeout wrapper over cancel and typed nil dial error", cause: func(*http.Request) error {
 			var opErr *net.OpError
 			return wrapError{err: errors.Join(context.Canceled, opErr), timeout: true}
-		}, check: wantFailure},
+		}, check: allOf(wantCanceled, wantNetTemporary(false))},
 		{name: "timeout wrapper over cancel", cause: func(*http.Request) error {
 			return wrapError{err: context.Canceled, timeout: true}
 		}, check: wantCancelTimeout(true)},
@@ -1540,7 +1943,7 @@ func methodCases() []networkCase {
 		{name: "errno beyond the bound before a valid one", cause: func(r *http.Request) error {
 			dnsErr := &net.DNSError{Err: "no such host", Name: r.URL.String(), IsNotFound: true}
 			return &net.OpError{Op: "dial", Net: "tcp", Err: errors.Join(dnsErr, syscall.Errno(1<<16), syscall.ECONNREFUSED)}
-		}, check: allOf(wantDNSCause, wantRefused, wantPrivateErrno(syscall.Errno(1<<16)))},
+		}, check: allOf(wantDNSCause, wantRefused, wantPrivateErrno(syscall.Errno(1<<16), true))},
 		{name: "dns error over errno", cause: func(r *http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: r.URL.String(), IsNotFound: true, UnwrapErr: syscall.ECONNREFUSED}}
 		}, check: allOf(wantDNSCause, wantRefused)},
@@ -1560,8 +1963,8 @@ func siblingCases() []networkCase {
 		{name: "body caller timeout last", respond: failedRead(errors.Join(syscall.ECONNREFUSED, timeoutError{})), check: allOf(wantClass("timeout"), wantNetAnswer(false))},
 		{name: "body supplied timeout first", respond: failedRead(errors.Join(suppliedError{cause: timeoutError{}}, syscall.ECONNREFUSED)), check: allOf(wantClass("timeout"), wantNetAnswer(true))},
 		{name: "body supplied timeout last", respond: failedRead(errors.Join(syscall.ECONNREFUSED, suppliedError{cause: timeoutError{}})), check: allOf(wantClass("timeout"), wantNetAnswer(false))},
-		{name: "body DNS timeout first", respond: failedRead(errors.Join(slow, failed)), check: allOf(wantClass("timeout"), wantNetAnswer(true))},
-		{name: "body DNS timeout last", respond: failedRead(errors.Join(failed, slow)), check: allOf(wantClass("timeout"), wantNetAnswer(false))},
+		{name: "body DNS timeout first", respond: failedRead(errors.Join(slow, failed)), check: allOf(wantClass("timeout"), wantBothFlags)},
+		{name: "body DNS timeout last", respond: failedRead(errors.Join(failed, slow)), check: allOf(wantClass("timeout"), wantNetTemporary(false))},
 		{name: "dns error beside a dial error", cause: func(r *http.Request) error {
 			dial := &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}
 			return errors.Join(dial, &net.DNSError{Err: "no such host", Name: r.URL.String(), IsNotFound: true})
@@ -1648,6 +2051,10 @@ func wantSyscallTimeout(want bool) func(t *testing.T, err error) {
 			t.Fatal("missing dial error")
 		}
 		wantSyscallCause(t, op)
+		var call *os.SyscallError
+		if !errors.As(op, &call) || call.Timeout() != want || op.Timeout() != want {
+			t.Error("wrong extracted timeout")
+		}
 		if !errors.Is(op, syscall.ECONNREFUSED) {
 			t.Errorf("dial lost its refused syscall: %v", op)
 		}
@@ -1748,7 +2155,7 @@ func addressCases(key string) []networkCase {
 		}, check: wantRefused},
 		{name: "key bytes as errno", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.Errno(0x6b6579)}}
-		}, check: wantPrivateErrno(0x6b6579)},
+		}, check: wantPrivateErrno(0x6b6579, false)},
 		{name: "port above tcp range", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 65536}, Err: syscall.ECONNREFUSED}
 		}, check: wantRefused},
@@ -1797,11 +2204,15 @@ func wantNoDNSServer(t *testing.T, err error) {
 }
 
 // wantPrivateErrno requires identity matching without exposing the number in rebuilt causes or text.
-func wantPrivateErrno(v syscall.Errno) func(*testing.T, error) {
+func wantPrivateErrno(v syscall.Errno, mixed bool) func(*testing.T, error) {
 	return func(t *testing.T, err error) {
 		t.Helper()
 		wantMatch(v)(t, err)
-		if errors.Is(errors.Unwrap(errors.Unwrap(err)), v) {
+		var got syscall.Errno
+		if errors.As(err, &got) && (!mixed || got == v) {
+			t.Error("private errno exposed by As")
+		}
+		if exposesErrno(err, v) {
 			t.Error("rebuilt cause exposes a private errno")
 		}
 		if bytes.Contains([]byte(err.Error()), []byte(strconv.FormatUint(uint64(v), 10))) {
@@ -1836,10 +2247,10 @@ func temporaryCases(key string) []networkCase {
 		}, check: allOf(wantNetTemporary(true), wantDNSTemporary)},
 		{name: "plain wrapper over temporary dns error in dial error", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: fmt.Errorf("lookup: %w", temporaryDNS())}
-		}, check: allOf(wantDial, wantNetTemporary(false), wantDNSTemporary)},
+		}, check: allOf(wantDial, wantNetTemporary(false), wantDNSTemporary, dialFlags(false, false))},
 		{name: "temporary dns error in dial error", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: temporaryDNS()}
-		}, check: allOf(wantDial, wantNetTemporary(true), wantDNSTemporary)},
+		}, check: allOf(wantDial, wantNetTemporary(true), wantDNSTemporary, dialFlags(false, true))},
 		{name: "withheld temporary error", cause: func(*http.Request) error {
 			return temporaryError{}
 		}, check: wantNetTemporary(true)},

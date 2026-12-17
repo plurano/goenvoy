@@ -33,19 +33,23 @@ Shared helpers beside `BaseClient`: [metadata/oauth.go](oauth.go) `OAuthState[CB
 - **Error body**: JSON envelope per provider — TMDB/TVDB have well-defined shapes; others vary.
 - **Rate limits**: non-negligible for most — see each service `AGENTS.md`. Clients currently do **not** implement built-in retry/backoff; callers must add own `http.Client` / middleware.
 - **Date format**: RFC 3339 preferred; some providers use `YYYY-MM-DD` only. Parse defensively.
-- Transport classifier scope: metadata `BaseClient`, `googlebooks`, `mobygames`, `rawg`, `retroachievements`, `screenscraper`, `steam`, `audiodb`, `deezer`, `lastfm`, `omdb`, `mediaserver/navidrome`.
+
+### Transport classifier scope
+
+- Clients: metadata `BaseClient`, `googlebooks`, `mobygames`, `rawg`, `retroachievements`, `screenscraper`, `steam`, `audiodb`, `deezer`, `lastfm`, `omdb`, `mediaserver/navidrome`.
   - Outside scope: raw `http.Client.Do` calls in `tpdb`, `kitsu`, `mal`.
   - Transport errors (`http.Client.Do`), response read/decode errors: fixed text, class word `canceled`, `deadline`, `timeout`, `connection failed`, `protocol error`.
   - `errors.Is` matches any value identical to any visited node, plus `syscall.Errno.Is` aliases of visited errnos.
   - Private matcher hides foreign nodes from formatting, `Unwrap` and `errors.As`. Public causes may retain `context.Canceled`, `io.EOF`, selected errnos and nested `os.ErrDeadlineExceeded`.
   - Decode causes via `errors.As`: rebuilt `*json.SyntaxError` keeps `Offset`. `*json.UnmarshalTypeError` keeps `Offset`, `Type`, exact `Value` only (`bool`, `number`, `string`, `array`, `object`, `null`). Other values, `Struct`, `Field` empty. `*json.UnmarshalFieldError` and `*json.InvalidUnmarshalError` keep only `Type`. Keep `Type` by default. Nil or non-runtime implementation, unnamed struct in type tree, or walk beyond 64 nodes -> decoder destination type. Stop at named types. No other decode causes exposed.
-  - Complete walk allows custom `Is` matches. Caller's first `net.Error` supplies `Timeout` and `Temporary` flags. Without `net.Error`, match each flag independently. Plain decode failures leave joined close flags reachable.
-  - Custom `As` results get independent bounded walks before delegation.
+  - Complete walk allows custom `Is` matches even after flag panic. First `net.Error` supplies both network flags. Earlier timeout-only match keeps own answer. Decode preserves independent flag interfaces.
+  - Body close errors joined by `mobygames`, `rawg`, `retroachievements`, `screenscraper`, `steam`, `deezer` only. Plain read/decode failures leave joined close flags reachable. `BaseClient`, `googlebooks`, `audiodb`, `lastfm`, `mediaserver/navidrome` discard close errors. `omdb` decodes after successful `DoRawURL` only.
+  - Custom `As` projections get independent bounded walks. Projected network causes add no request `Is` matches.
   - Cyclic or over-bound walk skips foreign methods after traversal. Flags only from visited standard leaves (errno, DNS, OS or context deadline).
-  - Rebuilt dial and syscall errors keep only own bounded causes (safe errno, OS deadline or timeout flag). Fixed text. DNS flags separately reachable.
-  - Extracted dial and syscall errors exclude context deadline and sibling causes. Extracted dial errors omit original `Temporary` answer.
+  - Rebuilt dial and syscall errors keep visited branch matches (safe errnos, OS deadline) independently of immediate timeout answers. Rebuilt DNS errors keep own flags and branch-local context deadline.
+  - Extracted dial and syscall errors exclude context deadline and unrelated siblings. Dial keeps immediate `Temporary` answer on complete walks.
   - `Unwrap() error` returns nil, sole cause or fixed-order join. Each traversal visits at most 64 nodes.
-  - Classifier: foreign method panic -> `recover`, `connection failed`, no causes.
+  - Typed nils: retain identity, skip receiver and ancestor delegation. Foreign method panic -> `recover`, `connection failed`, no public causes.
 
 ## Modules in this category
 
