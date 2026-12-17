@@ -326,25 +326,37 @@ func decodeCause(err error, dst any) error {
 	return &failure.publicCause
 }
 
-// jsonCause rebuilds one decoder error without consulting foreign As methods.
-func jsonCause(node error, dst any) error {
-	switch orig := node.(type) { //nolint:errorlint // Why: only concrete visited nodes can supply decoder fields.
-	case *json.SyntaxError:
-		if orig != nil {
-			return &json.SyntaxError{Offset: orig.Offset}
+// jsonMatch checks one visited node and allows custom matches only after a complete walk.
+func jsonMatch[T error](node error, complete bool) T {
+	direct, ok := node.(T) //nolint:errorlint // Why: errors.As would traverse the original children again.
+	if ok || !complete {
+		return direct
+	}
+	var supplied T
+	if customAs(node, &supplied) {
+		return supplied
+	}
+	return direct
+}
+
+// jsonCauses rebuilds each matching decoder error in visitation order.
+func (w *transportWalk) jsonCauses(dst any) []error {
+	var causes []error
+	for _, node := range w.nodes {
+		if orig := jsonMatch[*json.SyntaxError](node, w.complete); orig != nil {
+			causes = append(causes, &json.SyntaxError{Offset: orig.Offset})
 		}
-	case *json.UnmarshalTypeError:
-		return jsonTypeCause(orig, dst)
-	case *json.UnmarshalFieldError: //nolint:staticcheck // Why: custom decoders can still return this deprecated error.
-		if orig != nil {
-			return &json.UnmarshalFieldError{Type: jsonErrorType(orig.Type, dst)} //nolint:staticcheck // Why: preserve errors.As compatibility without response fields.
+		if orig := jsonMatch[*json.UnmarshalTypeError](node, w.complete); orig != nil {
+			causes = append(causes, jsonTypeCause(orig, dst))
 		}
-	case *json.InvalidUnmarshalError:
-		if orig != nil {
-			return &json.InvalidUnmarshalError{Type: jsonErrorType(orig.Type, dst)}
+		if orig := jsonMatch[*json.UnmarshalFieldError](node, w.complete); orig != nil { //nolint:staticcheck // Why: custom decoders can still return this deprecated error.
+			causes = append(causes, &json.UnmarshalFieldError{Type: jsonErrorType(orig.Type, dst)}) //nolint:staticcheck // Why: preserve errors.As compatibility without response fields.
+		}
+		if orig := jsonMatch[*json.InvalidUnmarshalError](node, w.complete); orig != nil {
+			causes = append(causes, &json.InvalidUnmarshalError{Type: jsonErrorType(orig.Type, dst)})
 		}
 	}
-	return nil
+	return causes
 }
 
 // jsonTypeCause keeps exact kind names and omits literals and field paths.
@@ -409,7 +421,9 @@ func appendTypeChildren(nodes []reflect.Type, t reflect.Type) []reflect.Type {
 	return nil
 }
 
-// classify reports whether the walk found network flags and retains only visited identities on panic.
+// classify reports whether the walk found network flags. After a panic, the matcher
+// retains visited identities and errno aliases. If the walk completed, it can still
+// call foreign Is methods, even after a panic in Timeout.
 func (e *withheldError) classify(err error, decoding bool, dst any) (hasFlags bool) {
 	var walk transportWalk
 	e.match = walk.matches
@@ -432,12 +446,7 @@ func (e *withheldError) classify(err error, decoding bool, dst any) (hasFlags bo
 	connection := e.networkCauses(&walk)
 	e.class = walk.transportClass(e.causes, e.timeout, connection)
 	if decoding {
-		e.causes = nil
-		for _, node := range walk.nodes {
-			if cause := jsonCause(node, dst); cause != nil {
-				e.causes = append(e.causes, cause)
-			}
-		}
+		e.causes = walk.jsonCauses(dst)
 	}
 	return hasFlags
 }

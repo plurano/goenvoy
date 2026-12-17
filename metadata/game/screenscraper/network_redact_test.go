@@ -258,6 +258,62 @@ type typeTarget struct{ err error }
 // UnmarshalJSON supplies a custom cause without formatting it.
 func (d *typeTarget) UnmarshalJSON([]byte) error { return d.err }
 
+// suppliedSyntax exposes a decoder error only through As.
+type suppliedSyntax struct {
+	syntax *json.SyntaxError
+	calls  int
+}
+
+// Error returns a marker that must stay private.
+func (*suppliedSyntax) Error() string { return "foreign-decoder-marker" }
+
+// As counts every call and panics on a syntax lookup when no value is configured.
+func (e *suppliedSyntax) As(target any) bool {
+	e.calls++
+	p, ok := target.(**json.SyntaxError)
+	if ok {
+		if e.syntax == nil {
+			panic("syntax lookup")
+		}
+		*p = e.syntax
+	}
+	return ok
+}
+
+// checkJSONAs checks custom decoder matches, incomplete walks and panic recovery.
+func checkJSONAs(t *testing.T, classify func(error, any) error, decode func(string, any) error) {
+	t.Helper()
+	t.Run("JSON custom As", func(t *testing.T) {
+		t.Parallel()
+		foreign := &suppliedSyntax{syntax: &json.SyntaxError{Offset: 37}}
+		err := decode("{}", &typeTarget{err: foreign})
+		var got *json.SyntaxError
+		if !errors.As(err, &got) || got == nil {
+			t.Fatal("missing custom JSON syntax match")
+		}
+		if got == foreign.syntax || got.Offset != foreign.syntax.Offset || got.Error() != "" {
+			t.Error("expected a fresh syntax error retaining only the offset")
+		}
+		checkTypeText(t, err, foreign.Error())
+	})
+	t.Run("JSON cyclic As", func(t *testing.T) {
+		t.Parallel()
+		foreign := &suppliedSyntax{syntax: &json.SyntaxError{Offset: 37}}
+		// Why: json.Unmarshal itself can follow the cycle before the classifier runs.
+		err := classify(errors.Join(foreign, &singleCycle{}), new(int))
+		if errors.As(err, new(*json.SyntaxError)) || foreign.calls != 0 {
+			t.Error("incomplete walk consulted or exposed a custom match")
+		}
+	})
+	t.Run("JSON panicking As", func(t *testing.T) {
+		t.Parallel()
+		err := classify(&suppliedSyntax{}, new(int))
+		if err.Error() != "connection failed" || errors.Unwrap(err) != nil {
+			t.Error("expected a connection failure without causes")
+		}
+	})
+}
+
 // checkJSONTypes exercises runtime types, foreign implementations and both sides of the walk limit.
 func checkJSONTypes(t *testing.T, decode func(string, any) error) {
 	t.Helper()
@@ -356,6 +412,7 @@ func checkJSONTargets(t *testing.T, classify func(error, any) error, decode func
 			return classify(json.Unmarshal([]byte(body), dst), dst)
 		}
 	}
+	checkJSONAs(t, classify, decode)
 	checkJSONTypes(t, decode)
 	t.Run("JSON custom destination", func(t *testing.T) {
 		t.Parallel()
