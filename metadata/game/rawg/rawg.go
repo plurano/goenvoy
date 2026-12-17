@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"syscall"
@@ -81,7 +82,7 @@ func (c *Client) get(ctx context.Context, endpoint string, params url.Values, v 
 	}
 
 	if err := json.Unmarshal(data, v); err != nil {
-		return fmt.Errorf("rawg: decode response: %w", decodeCause(err))
+		return fmt.Errorf("rawg: decode response: %w", decodeCause(err, v))
 	}
 	return nil
 }
@@ -258,23 +259,28 @@ func (e *bodyCloseError) Unwrap() error { return e.cause }
 
 // withheldError replaces a foreign error with a fixed class and independently printable causes.
 type withheldError struct {
-	class              string
-	causes             []error
-	match              func(error) bool
+	publicCause
 	timeout, temporary bool
 }
 
+// publicCause retains safe matches without masking a joined network error.
+type publicCause struct {
+	class  string
+	causes []error
+	match  func(error) bool
+}
+
 // Error returns the failure class.
-func (e *withheldError) Error() string { return e.class }
+func (e *publicCause) Error() string { return e.class }
 
 // Timeout reports the selected network or timeout-only answer, using trusted flags after truncation.
 func (e *withheldError) Timeout() bool { return e.timeout }
 
-// Temporary reports the first network answer or the trusted temporary flag after truncation.
+// Temporary reports the network or temporary-only answer, using trusted flags after truncation.
 func (e *withheldError) Temporary() bool { return e.temporary }
 
 // Is consults the private snapshot without exposing its nodes to formatting, As or Unwrap.
-func (e *withheldError) Is(target error) (match bool) {
+func (e *publicCause) Is(target error) (match bool) {
 	defer func() {
 		if recover() != nil { //nolint:forbidigo // Why: a foreign Is method can panic on the caller's target.
 			match = false
@@ -284,7 +290,7 @@ func (e *withheldError) Is(target error) (match bool) {
 }
 
 // Unwrap exposes a single cause directly and joins independent causes in fixed order.
-func (e *withheldError) Unwrap() error {
+func (e *publicCause) Unwrap() error {
 	switch len(e.causes) {
 	case 0:
 		return nil
@@ -298,44 +304,46 @@ func (e *withheldError) Unwrap() error {
 // transportCause classifies a request or response failure without formatting it.
 func transportCause(err error) *withheldError {
 	var failure withheldError
-	failure.classify(err, false)
+	failure.classify(err, false, nil)
 	return &failure
 }
 
 // decodeCause exposes only rebuilt JSON errors from the bounded walk.
-func decodeCause(err error) error {
+func decodeCause(err error, dst any) error {
 	var failure withheldError
-	failure.classify(err, true)
-	return &failure
+	if failure.classify(err, true, dst) {
+		return &failure
+	}
+	return &failure.publicCause
 }
 
 // jsonCause rebuilds one decoder error without consulting foreign As methods.
-func jsonCause(node error) error {
+func jsonCause(node error, dst any) error {
 	switch orig := node.(type) { //nolint:errorlint // Why: only concrete visited nodes can supply decoder fields.
 	case *json.SyntaxError:
 		if orig != nil {
 			return &json.SyntaxError{Offset: orig.Offset}
 		}
 	case *json.UnmarshalTypeError:
-		return jsonTypeCause(orig)
+		return jsonTypeCause(orig, dst)
 	case *json.UnmarshalFieldError: //nolint:staticcheck // Why: custom decoders can still return this deprecated error.
-		if orig != nil && orig.Type != nil {
-			return &json.UnmarshalFieldError{Type: orig.Type} //nolint:staticcheck // Why: preserve errors.As compatibility without response fields.
+		if orig != nil {
+			return &json.UnmarshalFieldError{Type: jsonErrorType(orig.Type, dst)} //nolint:staticcheck // Why: preserve errors.As compatibility without response fields.
 		}
 	case *json.InvalidUnmarshalError:
 		if orig != nil {
-			return &json.InvalidUnmarshalError{Type: orig.Type}
+			return &json.InvalidUnmarshalError{Type: jsonErrorType(orig.Type, dst)}
 		}
 	}
 	return nil
 }
 
 // jsonTypeCause keeps exact kind names and omits literals and field paths.
-func jsonTypeCause(orig *json.UnmarshalTypeError) error {
-	if orig == nil || orig.Type == nil {
+func jsonTypeCause(orig *json.UnmarshalTypeError, dst any) error {
+	if orig == nil {
 		return nil
 	}
-	cause := &json.UnmarshalTypeError{Type: orig.Type, Offset: orig.Offset}
+	cause := &json.UnmarshalTypeError{Type: jsonErrorType(orig.Type, dst), Offset: orig.Offset}
 	switch orig.Value {
 	case "bool", "number", "string", "array", "object", "null":
 		cause.Value = orig.Value
@@ -343,18 +351,68 @@ func jsonTypeCause(orig *json.UnmarshalTypeError) error {
 	return cause
 }
 
-// classify discards partial flags and public causes on panic but retains visited identities.
-func (e *withheldError) classify(err error, decoding bool) {
+// jsonErrorType preserves runtime types whose printed form cannot include anonymous struct tags.
+func jsonErrorType(t reflect.Type, dst any) reflect.Type {
+	// Why: even Name can panic on a foreign implementation embedding a nil reflect.Type.
+	if reflect.TypeOf(t) != reflect.TypeOf(reflect.TypeOf(0)) || reflect.ValueOf(t).IsNil() {
+		return reflect.TypeOf(dst)
+	}
+	nodes := []reflect.Type{t}
+	for i := 0; i < len(nodes); i++ {
+		node := nodes[i]
+		if node.Name() != "" {
+			continue
+		}
+		nodes = appendTypeChildren(nodes, node)
+		if nodes == nil || len(nodes) > transportLimit {
+			return reflect.TypeOf(dst)
+		}
+	}
+	return t
+}
+
+// appendTypeChildren rejects unnamed structs and bounds wide function signatures before copying.
+func appendTypeChildren(nodes []reflect.Type, t reflect.Type) []reflect.Type {
+	switch t.Kind() {
+	case reflect.Invalid, reflect.Struct:
+		return nil
+	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128,
+		reflect.Interface, reflect.String, reflect.UnsafePointer:
+		return nodes
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Chan:
+		return append(nodes, t.Elem())
+	case reflect.Map:
+		return append(nodes, t.Key(), t.Elem())
+	case reflect.Func:
+		if t.NumIn()+t.NumOut() > transportLimit-len(nodes) {
+			return nil
+		}
+		for i := range t.NumIn() {
+			nodes = append(nodes, t.In(i))
+		}
+		for i := range t.NumOut() {
+			nodes = append(nodes, t.Out(i))
+		}
+		return nodes
+	}
+	return nil
+}
+
+// classify reports whether the walk found network flags and retains only visited identities on panic.
+func (e *withheldError) classify(err error, decoding bool, dst any) (hasFlags bool) {
 	var walk transportWalk
 	e.match = walk.matches
 	defer func() {
 		if recover() != nil { //nolint:forbidigo // Why: foreign methods can dereference typed nils (principles rule 1).
-			*e = withheldError{class: "connection failed", match: e.match}
+			*e = withheldError{publicCause: publicCause{class: "connection failed", match: e.match}}
+			hasFlags = false
 		}
 	}()
 
 	walk.visit(err)
-	e.timeout, e.temporary = walk.networkAnswers()
+	e.timeout, e.temporary, hasFlags = walk.networkAnswers()
 	// Why: sequential Unwrap callers expect cancellation before EOF when both are present.
 	if walk.matches(context.Canceled) {
 		e.causes = append(e.causes, context.Canceled)
@@ -367,14 +425,15 @@ func (e *withheldError) classify(err error, decoding bool) {
 	if decoding {
 		e.causes = nil
 		for _, node := range walk.nodes {
-			if cause := jsonCause(node); cause != nil {
+			if cause := jsonCause(node, dst); cause != nil {
 				e.causes = append(e.causes, cause)
 			}
 		}
 	}
+	return hasFlags
 }
 
-// transportLimit bounds each walk of foreign errors.
+// transportLimit bounds each error walk and each JSON type tree.
 const transportLimit = 64
 
 // transportWalk records visited nodes in depth-first order and trusted flags on truncation.
@@ -383,18 +442,25 @@ type transportWalk struct {
 	complete, timeout, temporary bool
 }
 
-// networkAnswers prefers a full network error over a timeout-only match on a complete walk.
-func (w *transportWalk) networkAnswers() (bool, bool) {
+// networkAnswers prefers the first network error and otherwise checks each flag independently.
+func (w *transportWalk) networkAnswers() (timeout, temporary, found bool) {
 	if !w.complete {
-		return w.timeout, w.temporary
+		return w.timeout, w.temporary, true
 	}
 	var network net.Error
 	if w.as(&network) && network != nil {
-		var temporary interface{ Temporary() bool } = network
-		return network.Timeout(), temporary.Temporary()
+		var retry interface{ Temporary() bool } = network
+		return network.Timeout(), retry.Temporary(), true
 	}
-	var timeout interface{ Timeout() bool }
-	return w.as(&timeout) && timeout != nil && timeout.Timeout(), false
+	var timer interface{ Timeout() bool }
+	var retry interface{ Temporary() bool }
+	if w.as(&timer) && timer != nil {
+		timeout, found = timer.Timeout(), true
+	}
+	if w.as(&retry) && retry != nil {
+		temporary, found = retry.Temporary(), true
+	}
+	return timeout, temporary, found
 }
 
 // keepLeafFlags collects only standard flags after an incomplete walk.
@@ -553,7 +619,7 @@ func (w *transportWalk) as(target any) bool {
 	return false
 }
 
-// assignNode cuts links from dial and syscall errors that would restart an incomplete walk.
+// assignNode checks flag interfaces and concrete network causes on a single node.
 func assignNode(node error, target any, complete bool) bool {
 	var ok bool
 	switch p := target.(type) {
@@ -561,6 +627,18 @@ func assignNode(node error, target any, complete bool) bool {
 		*p, ok = node.(net.Error) //nolint:errorlint // Why: match only this wrapper.
 	case *interface{ Timeout() bool }:
 		*p, ok = node.(interface{ Timeout() bool })
+	case *interface{ Temporary() bool }:
+		*p, ok = node.(interface{ Temporary() bool })
+	default:
+		return assignNetworkCause(node, target, complete)
+	}
+	return ok
+}
+
+// assignNetworkCause cuts links that would restart an incomplete walk.
+func assignNetworkCause(node error, target any, complete bool) bool {
+	var ok bool
+	switch p := target.(type) {
 	case **net.DNSError:
 		*p, ok = node.(*net.DNSError) //nolint:errorlint // Why: match only this wrapper.
 	case **net.OpError:
@@ -598,6 +676,18 @@ func checkSupplied(target any) {
 		if flags := incompleteAnswers(*p); flags != nil {
 			*p = flags
 		}
+	case *interface{ Temporary() bool }:
+		if flags := incompleteAnswers(*p); flags != nil {
+			*p = flags
+		}
+	default:
+		checkSuppliedCause(target)
+	}
+}
+
+// checkSuppliedCause keeps only bounded timeout answers on cyclic or overlong network causes.
+func checkSuppliedCause(target any) {
+	switch p := target.(type) {
 	case **net.OpError:
 		if flags := incompleteAnswers(*p); flags != nil {
 			*p = &net.OpError{Err: withheldTimeout(flags.timeout)}
@@ -610,12 +700,12 @@ func checkSupplied(target any) {
 }
 
 // incompleteAnswers replaces a supplied cycle or overlong chain with its trusted flags.
-func incompleteAnswers(value interface{ Timeout() bool }) *withheldError {
+func incompleteAnswers(value any) *withheldError {
 	walk := boundedTransport(value)
 	if walk.complete {
 		return nil
 	}
-	return &withheldError{class: "connection failed", timeout: walk.timeout, temporary: walk.temporary}
+	return &withheldError{publicCause: publicCause{class: "connection failed"}, timeout: walk.timeout, temporary: walk.temporary}
 }
 
 // visit records each identity before Unwrap and bounds both visits and pending children.
@@ -623,7 +713,7 @@ func (w *transportWalk) visit(current any) {
 	w.nodes = make([]error, 0, transportLimit)
 	var pending []error
 	for steps := range transportLimit {
-		// Why: a supplied timeout-only value can promote Unwrap without implementing error.
+		// Why: a supplied flag method can accompany Unwrap without implementing error.
 		if node, ok := current.(error); ok {
 			w.nodes = append(w.nodes, node)
 		}

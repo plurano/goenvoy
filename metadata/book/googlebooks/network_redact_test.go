@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"reflect"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -252,9 +253,111 @@ func (*echoTarget) UnmarshalJSON(body []byte) error {
 	return err
 }
 
-// checkJSONTargets exercises destinations unavailable through typed service endpoints.
-func checkJSONTargets(t *testing.T, decode func(string, any) error) {
+// typeTarget returns a caller-selected decoder error.
+type typeTarget struct{ err error }
+
+// UnmarshalJSON supplies a custom cause without formatting it.
+func (d *typeTarget) UnmarshalJSON([]byte) error { return d.err }
+
+// checkJSONTypes exercises runtime types, foreign implementations and both sides of the walk limit.
+func checkJSONTypes(t *testing.T, decode func(string, any) error) {
 	t.Helper()
+	const marker = "response-tag-marker"
+	type foreign struct{ reflect.Type }
+	type named struct{ Inner struct{} }
+	text := reflect.TypeOf("")
+	tagged := reflect.StructOf([]reflect.StructField{{Name: "A", Type: text, Tag: `json:"` + marker + `"`}})
+	args := make([]reflect.Type, 64)
+	for i := range args {
+		args[i] = text
+	}
+	for _, tc := range []struct {
+		name string
+		typ  reflect.Type
+		keep bool
+	}{
+		{"tag", tagged, false},
+		{"nil", nil, false},
+		{"embedded nil", foreign{}, false},
+		{"typed nil", (*foreign)(nil), false},
+		{"nil runtime pointer", reflect.Zero(reflect.TypeOf(text)).Interface().(reflect.Type), false},
+		{"map key", reflect.MapOf(tagged, text), false},
+		{"map value", reflect.MapOf(text, reflect.PointerTo(tagged)), false},
+		{"func input", reflect.FuncOf([]reflect.Type{text, reflect.SliceOf(tagged)}, nil, false), false},
+		{"func output", reflect.FuncOf(nil, []reflect.Type{text, reflect.ChanOf(reflect.BothDir, reflect.ArrayOf(1, tagged))}, false), false},
+		{"named", reflect.TypeOf(named{}), true},
+		{"pointer", reflect.TypeOf(&named{}), true},
+		{"string", text, true},
+		{"slice", reflect.TypeOf([]named{}), true},
+		{"map", reflect.TypeOf(map[string]named{}), true},
+		{"64 nodes", reflect.FuncOf(args[:63], nil, false), true},
+		{"65 nodes", reflect.FuncOf(args, nil, false), false},
+	} {
+		t.Run("JSON type "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			dst := &typeTarget{err: &json.UnmarshalTypeError{Type: tc.typ}}
+			err := decode(`"`+marker+`"`, dst)
+			want := reflect.TypeOf(dst)
+			if tc.keep {
+				want = tc.typ
+			}
+			var got *json.UnmarshalTypeError
+			if !errors.As(err, &got) || got == nil {
+				t.Fatal("missing rebuilt JSON type error")
+			}
+			checkTypeText(t, err, marker)
+			if got.Type != want {
+				t.Fatal("wrong rebuilt JSON type")
+			}
+			checkTypeText(t, got, marker)
+		})
+	}
+	checkOtherJSONTypes(t, decode, tagged)
+}
+
+// checkTypeText checks both direct and formatted error text.
+func checkTypeText(t *testing.T, err error, marker string) {
+	t.Helper()
+	for _, text := range []string{err.Error(), fmt.Sprintf("%v", err), fmt.Sprintf("%+v", err), fmt.Sprintf("%#v", err)} {
+		if strings.Contains(text, marker) || strings.Contains(text, "PANIC") {
+			t.Error("unsafe JSON error formatting")
+		}
+	}
+}
+
+// checkOtherJSONTypes checks replacement in both remaining type-bearing JSON causes.
+func checkOtherJSONTypes(t *testing.T, decode func(string, any) error, tagged reflect.Type) {
+	t.Helper()
+	t.Run("JSON invalid type", func(t *testing.T) {
+		t.Parallel()
+		dst := &typeTarget{err: &json.InvalidUnmarshalError{Type: tagged}}
+		var invalid *json.InvalidUnmarshalError
+		if !errors.As(decode("{}", dst), &invalid) || invalid == nil || invalid.Type != reflect.TypeOf(dst) {
+			t.Error("expected destination type for invalid unmarshal")
+		}
+	})
+	t.Run("JSON field type", func(t *testing.T) {
+		t.Parallel()
+		dst := &typeTarget{err: &json.UnmarshalFieldError{Type: tagged}} //nolint:staticcheck // Why: simulate a legacy custom decoder.
+		var field *json.UnmarshalFieldError                              //nolint:staticcheck // Why: verify compatibility with legacy decoders.
+		if !errors.As(decode("{}", dst), &field) || field == nil || field.Type != reflect.TypeOf(dst) {
+			t.Error("expected destination type for field error")
+		}
+	})
+}
+
+// checkJSONTargets exercises destinations unavailable through typed service endpoints.
+func checkJSONTargets(t *testing.T, classify func(error, any) error, decode func(string, any) error) {
+	t.Helper()
+	t.Run("JSON map key mismatch", mapKeyMismatch(classify))
+	t.Run("JSON joined errors", joinedJSONErrors(classify))
+	t.Run("JSON kinds", jsonKinds(classify))
+	if decode == nil {
+		decode = func(body string, dst any) error {
+			return classify(json.Unmarshal([]byte(body), dst), dst)
+		}
+	}
+	checkJSONTypes(t, decode)
 	t.Run("JSON custom destination", func(t *testing.T) {
 		t.Parallel()
 		const marker = "response-marker"
@@ -297,7 +400,7 @@ func wantRebuiltMismatch(t *testing.T, err error, raw *json.UnmarshalTypeError, 
 }
 
 // jsonKinds checks exact kind matches, including values containing a literal.
-func jsonKinds(decode func(error) error) func(*testing.T) {
+func jsonKinds(decode func(error, any) error) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
 		mismatch := jsonMismatch(t)
@@ -309,14 +412,14 @@ func jsonKinds(decode func(error) error) func(*testing.T) {
 				if strings.Contains(kind, "marker") {
 					want = ""
 				}
-				wantRebuiltMismatch(t, decode(raw), raw, want, "marker")
+				wantRebuiltMismatch(t, decode(raw, new(int)), raw, want, "marker")
 			})
 		}
 	}
 }
 
 // joinedJSONErrors checks the closed set of public causes independently of identity matching.
-func joinedJSONErrors(decode func(error) error) func(*testing.T) {
+func joinedJSONErrors(decode func(error, any) error) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
 		const marker = "response-marker"
@@ -325,7 +428,7 @@ func joinedJSONErrors(decode func(error) error) func(*testing.T) {
 		field := &json.UnmarshalFieldError{Key: marker, Type: mismatch.Type} //nolint:staticcheck // Why: simulate a legacy custom decoder.
 		field.Field.Name = marker
 		dns := &net.DNSError{Name: marker}
-		err := decode(errors.Join(dns, mismatch, field))
+		err := decode(errors.Join(dns, mismatch, field), new(int))
 		if !errors.Is(err, dns) || errors.As(err, new(*net.DNSError)) {
 			t.Error("non-JSON cause must match privately")
 		}
@@ -341,7 +444,7 @@ func joinedJSONErrors(decode func(error) error) func(*testing.T) {
 }
 
 // mapKeyMismatch checks that a server-chosen map key cannot escape through a JSON field path.
-func mapKeyMismatch(decode func(error) error) func(*testing.T) {
+func mapKeyMismatch(decode func(error, any) error) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
 		const marker = "server-map-key"
@@ -349,11 +452,12 @@ func mapKeyMismatch(decode func(error) error) func(*testing.T) {
 			Counts map[string]int `json:"Counts"`
 		}
 		body := []byte(`{"Counts":{"` + marker + `":"wrong"}}`)
-		err := json.Unmarshal(body, &result{})
+		dst := &result{}
+		err := json.Unmarshal(body, dst)
 		if err == nil {
 			t.Fatal("expected JSON type mismatch")
 		}
-		mismatch := wantJSONMismatch(t, decode(err), "string", marker)
+		mismatch := wantJSONMismatch(t, decode(err, dst), "string", marker)
 		if mismatch.Type == nil || mismatch.Type.String() != "int" {
 			t.Error("lost JSON map value type")
 		}
@@ -383,12 +487,51 @@ func decodeCases(prefix, suffix, fieldType string) []networkCase {
 	}
 }
 
+// temporaryOnly reports a retryable read failure without implementing net.Error.
+type temporaryOnly struct{}
+
+// Error returns fixed text.
+func (temporaryOnly) Error() string { return "retry read" }
+
+// Temporary reports a retryable failure.
+func (temporaryOnly) Temporary() bool { return true }
+
+// suppliedTemporary provides a Temporary match without exposing it through Unwrap.
+type suppliedTemporary struct{ value interface{ Temporary() bool } }
+
+// Error returns fixed text.
+func (suppliedTemporary) Error() string { return "read failed" }
+
+// As supplies the independent temporary answer.
+func (e suppliedTemporary) As(target any) bool {
+	p, ok := target.(*interface{ Temporary() bool })
+	if ok {
+		*p = e.value
+	}
+	return ok
+}
+
+// wantTemporaryOnly checks the caller's independent Temporary answer.
+func wantTemporaryOnly(t *testing.T, err error) {
+	t.Helper()
+	var temporary interface{ Temporary() bool }
+	if !errors.As(err, &temporary) || !temporary.Temporary() {
+		t.Error("lost temporary-only read failure")
+	}
+}
+
 // responseCases checks client sentinels and caller-provided network answers.
 func responseCases(key string) []networkCase {
 	caller := callerError{timeoutError{text: key}}
 	check := allOf(wantBothFlags, wantMatch(io.ErrUnexpectedEOF))
 	return []networkCase{
 		{name: "transport caller network flags", cause: func(*http.Request) error { return caller }, check: check},
+		{name: "body As temporary only", respond: failedRead(suppliedTemporary{temporaryOnly{}}), check: wantTemporaryOnly},
+		{name: "body As temporary cycle", respond: failedRead(suppliedTemporary{struct {
+			temporaryOnly
+			*singleCycle
+		}{singleCycle: &singleCycle{}}}), check: wantNetTemporary(false)},
+		{name: "body temporary only", respond: failedRead(temporaryOnly{}), check: wantTemporaryOnly},
 		{name: "body caller network flags", respond: failedRead(caller), check: check},
 		{name: "body closed connection", respond: failedRead(net.ErrClosed), check: wantMatch(net.ErrClosed)},
 		{name: "body read after close", respond: failedRead(http.ErrBodyReadAfterClose), check: wantMatch(http.ErrBodyReadAfterClose)},
@@ -898,12 +1041,7 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const defaultKey = "network-probe-key-2b6e"
 	cases := allCases(defaultKey)
-	t.Run("JSON map key mismatch", mapKeyMismatch(googlebooks.DecodeCauseForTest))
-	t.Run("JSON joined errors", joinedJSONErrors(googlebooks.DecodeCauseForTest))
-	t.Run("JSON kinds", jsonKinds(googlebooks.DecodeCauseForTest))
-	checkJSONTargets(t, func(body string, dst any) error {
-		return googlebooks.DecodeCauseForTest(json.Unmarshal([]byte(body), dst))
-	})
+	checkJSONTargets(t, googlebooks.DecodeCauseForTest, nil)
 	cases = append(cases, decodeCases(`{"totalItems":`, `}`, "int")...)
 	cases = append(cases, prefixCases(t)...)
 	cases = append(cases, bodyReadCase(defaultKey, "key", "googlebooks: read response: "), limitCase(1))
