@@ -319,8 +319,8 @@ func checkJSONAs(t *testing.T, classify func(error, any) error, decode func(stri
 		if !errors.As(err, &got) || got == nil {
 			t.Fatal("missing custom JSON syntax match")
 		}
-		if got == foreign.syntax || got.Offset != foreign.syntax.Offset || got.Error() != "" {
-			t.Error("expected a fresh syntax error retaining only the offset")
+		if got == foreign.syntax || got.Offset != 0 || got.Error() != "" {
+			t.Error("expected a fresh syntax error without a custom offset")
 		}
 		checkTypeText(t, err, foreign.Error())
 	})
@@ -341,11 +341,15 @@ func checkJSONAs(t *testing.T, classify func(error, any) error, decode func(stri
 }
 
 // checkJSONTypes exercises runtime types, foreign implementations and both sides of the walk limit.
-func checkJSONTypes(t *testing.T, decode func(string, any) error) {
+func checkJSONTypes(t *testing.T, classify func(error, any) error, decode func(string, any) error) {
 	t.Helper()
 	const marker = "response-tag-marker"
-	type foreign struct{ reflect.Type }
+	type foreign struct {
+		reflect.Type
+		Data []byte
+	}
 	type named struct{ Inner struct{} }
+	type namedArray [2]int
 	text := reflect.TypeOf("")
 	tagged := reflect.StructOf([]reflect.StructField{{Name: "A", Type: text, Tag: `json:"` + marker + `"`}})
 	args := make([]reflect.Type, 64)
@@ -358,8 +362,11 @@ func checkJSONTypes(t *testing.T, decode func(string, any) error) {
 		keep bool
 	}{
 		{"tag", tagged, false},
+		{"array", reflect.ArrayOf(49321, text), false},
+		{"nested array", reflect.TypeFor[map[string][]*[49321]byte](), false},
 		{"nil", nil, false},
 		{"embedded nil", foreign{}, false},
+		{"foreign runtime wrapper", foreign{Type: text}, false},
 		{"typed nil", (*foreign)(nil), false},
 		{"nil runtime pointer", reflect.Zero(reflect.TypeOf(text)).Interface().(reflect.Type), false},
 		{"map key", reflect.MapOf(tagged, text), false},
@@ -367,6 +374,7 @@ func checkJSONTypes(t *testing.T, decode func(string, any) error) {
 		{"func input", reflect.FuncOf([]reflect.Type{text, reflect.SliceOf(tagged)}, nil, false), false},
 		{"func output", reflect.FuncOf(nil, []reflect.Type{text, reflect.ChanOf(reflect.BothDir, reflect.ArrayOf(1, tagged))}, false), false},
 		{"named", reflect.TypeOf(named{}), true},
+		{"named array", reflect.TypeFor[namedArray](), true},
 		{"pointer", reflect.TypeOf(&named{}), true},
 		{"string", text, true},
 		{"slice", reflect.TypeOf([]named{}), true},
@@ -376,21 +384,18 @@ func checkJSONTypes(t *testing.T, decode func(string, any) error) {
 	} {
 		t.Run("JSON type "+tc.name, func(t *testing.T) {
 			t.Parallel()
-			dst := &typeTarget{err: &json.UnmarshalTypeError{Type: tc.typ}}
-			err := decode(`"`+marker+`"`, dst)
-			want := reflect.TypeOf(dst)
-			if tc.keep {
-				want = tc.typ
+			raw := &json.UnmarshalTypeError{Type: tc.typ}
+			wantNoJSONType(t, decode(`"`+marker+`"`, &typeTarget{err: raw}), marker)
+			var dst any = new(int)
+			if reflect.TypeOf(tc.typ) == reflect.TypeOf(text) && !reflect.ValueOf(tc.typ).IsNil() {
+				dst = reflect.New(tc.typ).Interface()
 			}
-			var got *json.UnmarshalTypeError
-			if !errors.As(err, &got) || got == nil {
-				t.Fatal("missing rebuilt JSON type error")
+			err := classify(raw, dst)
+			if !tc.keep {
+				wantNoJSONType(t, err, marker)
+				return
 			}
-			checkTypeText(t, err, marker)
-			if got.Type != want {
-				t.Fatal("wrong rebuilt JSON type")
-			}
-			checkTypeText(t, got, marker)
+			wantRebuiltMismatch(t, err, raw, "", marker)
 		})
 	}
 	checkOtherJSONTypes(t, decode, tagged)
@@ -406,28 +411,245 @@ func checkTypeText(t *testing.T, err error, marker string) {
 	}
 }
 
-// checkOtherJSONTypes checks replacement in both remaining type-bearing JSON causes.
+// checkOtherJSONTypes checks suppression in both remaining type-bearing JSON causes.
 func checkOtherJSONTypes(t *testing.T, decode func(string, any) error, tagged reflect.Type) {
 	t.Helper()
 	t.Run("JSON invalid type", func(t *testing.T) {
 		t.Parallel()
 		dst := &typeTarget{err: &json.InvalidUnmarshalError{Type: tagged}}
-		var invalid *json.InvalidUnmarshalError
-		if !errors.As(decode("{}", dst), &invalid) || invalid == nil || invalid.Type != reflect.TypeOf(dst) {
-			t.Error("expected destination type for invalid unmarshal")
-		}
+		wantNoJSONType(t, decode("{}", dst), "response-tag-marker")
 	})
 	t.Run("JSON field type", func(t *testing.T) {
 		t.Parallel()
 		dst := &typeTarget{err: &json.UnmarshalFieldError{Type: tagged, Key: "marker", Field: tagged.Field(0)}} //nolint:staticcheck // Why: simulate a legacy custom decoder.
-		var field *json.UnmarshalFieldError                                                                     //nolint:staticcheck // Why: verify compatibility with legacy decoders.
-		if !errors.As(decode("{}", dst), &field) || field == nil || field.Type != reflect.TypeOf(dst) {
-			t.Fatal("expected destination type for field error")
+		wantNoJSONType(t, decode("{}", dst), "response-tag-marker")
+	})
+}
+
+// wantNoJSONType rejects all three public type channels and checks every text form.
+func wantNoJSONType(t *testing.T, err error, marker string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("missing decode error")
+	}
+	checkTypeText(t, err, marker)
+	checkTypeText(t, err, "49321")
+	var mismatch *json.UnmarshalTypeError
+	var field *json.UnmarshalFieldError //nolint:staticcheck // Why: legacy custom decoders can still supply this type.
+	var invalid *json.InvalidUnmarshalError
+	for _, target := range []any{&mismatch, &field, &invalid} {
+		if errors.As(err, target) {
+			t.Errorf("unexpected JSON type match for %T", target)
+			cause := reflect.ValueOf(target).Elem().Interface().(error)
+			checkTypeText(t, cause, marker)
+			checkTypeText(t, cause, "49321")
 		}
-		if field.Key != "" || !reflect.ValueOf(field.Field).IsZero() {
-			t.Error("retained JSON field metadata")
+	}
+}
+
+// arrayTarget encodes a response number in a runtime type or offset.
+type arrayTarget struct{ kind string }
+
+// UnmarshalJSON builds a diagnostic from a numeric response.
+func (a *arrayTarget) UnmarshalJSON(body []byte) error {
+	n, err := strconv.Atoi(string(body))
+	if err != nil || n != 49321 {
+		return errors.New("unexpected test input")
+	}
+	typ := reflect.ArrayOf(n, reflect.TypeFor[byte]())
+	switch a.kind {
+	case "field":
+		return &json.UnmarshalFieldError{Type: typ} //nolint:staticcheck // Why: exercise a legacy custom decoder.
+	case "invalid":
+		return &json.InvalidUnmarshalError{Type: typ}
+	case "syntax":
+		return &json.SyntaxError{Offset: int64(n)}
+	}
+	return &json.UnmarshalTypeError{Type: typ}
+}
+
+// textTarget accepts the same number through the text decoder.
+type textTarget struct{}
+
+// UnmarshalText returns a type built from the unquoted input.
+func (*textTarget) UnmarshalText(body []byte) error { return new(arrayTarget).UnmarshalJSON(body) }
+
+// checkJSONDecoders plants runtime array lengths, struct tags and syntax offsets.
+func checkJSONDecoders(t *testing.T, decode func(string, any) error) {
+	t.Helper()
+	const marker = "response-tag-marker"
+	tagged := reflect.StructOf([]reflect.StructField{{Name: "X", Type: reflect.TypeFor[int](), Tag: `json:"` + marker + `"`}})
+	for _, tc := range []struct {
+		name, body string
+		dst        any
+	}{
+		{"P1 array", "49321", new(arrayTarget)},
+		{"P1 text", `"49321"`, new(textTarget)},
+		{"P1 struct", `{"X":49321}`, new(struct{ X arrayTarget })},
+		{"P1 slice", "[49321]", new([]arrayTarget)},
+		{"P1 map", `{"x":49321}`, new(map[string]arrayTarget)},
+		{"P1 pointer", "49321", new(*arrayTarget)},
+		{"P1 field", "49321", &arrayTarget{kind: "field"}},
+		{"P1 invalid", "49321", &arrayTarget{kind: "invalid"}},
+		{"P2 tag", "true", reflect.New(tagged).Interface()},
+		{"unnamed struct", "true", new(struct{ X int })},
+		{"unnamed array", "true", new([49321]byte)},
+	} {
+		t.Run("JSON "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := decode(tc.body, tc.dst)
+			wantNoJSONType(t, err, marker)
+			if err.Error() != "protocol error" && err.Error() != "metadata: decode response: protocol error" {
+				t.Errorf("unexpected decode text %q", err)
+			}
+		})
+	}
+	t.Run("JSON custom syntax", func(t *testing.T) {
+		t.Parallel()
+		err := decode("49321", &arrayTarget{kind: "syntax"})
+		var syntax *json.SyntaxError
+		if !errors.As(err, &syntax) || syntax == nil || syntax.Offset != 0 {
+			t.Fatal("expected syntax match with zero offset")
+		}
+		checkTypeText(t, err, "49321")
+		checkTypeText(t, syntax, "49321")
+	})
+}
+
+// checkJSONDestinations isolates decoder detection from membership and formatting.
+func checkJSONDestinations(t *testing.T, classify func(error, any) error) {
+	t.Helper()
+	for _, tc := range []struct {
+		name string
+		dst  any
+	}{
+		{"JSON pointer receiver", new(struct {
+			X int
+			Y arrayTarget
+		})},
+		{"nested slice", new(struct {
+			X int
+			Y []arrayTarget
+		})},
+		{"nested array", new(struct {
+			X int
+			Y [1]arrayTarget
+		})},
+		{"map value", new(map[int]arrayTarget)},
+		{"map key", new(map[textTarget]int)},
+		{"nested pointer", new(struct {
+			X int
+			Y **arrayTarget
+		})},
+		{"nil", nil},
+	} {
+		t.Run("JSON destination "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			typ := reflect.TypeFor[int]()
+			raw := errors.Join(&json.UnmarshalTypeError{Type: typ}, &json.InvalidUnmarshalError{Type: typ}, &json.UnmarshalFieldError{Type: typ}) //nolint:staticcheck // Why: legacy custom decoders can still supply field errors.
+			wantNoJSONType(t, classify(raw, tc.dst), "marker")
+		})
+	}
+	t.Run("JSON interface type outside destination", func(t *testing.T) {
+		t.Parallel()
+		dst := new(any)
+		raw := &json.UnmarshalTypeError{Type: reflect.TypeFor[float64](), Value: "bool"}
+		wantNoJSONType(t, classify(raw, dst), "marker")
+		raw = &json.UnmarshalTypeError{Type: reflect.TypeFor[float64](), Value: "number 49321"}
+		wantNoJSONType(t, classify(raw, new(int)), "marker")
+	})
+	checkJSONBounds(t, classify)
+}
+
+// checkJSONBounds covers exact membership, recursive types and the traversal limit.
+func checkJSONBounds(t *testing.T, classify func(error, any) error) {
+	t.Helper()
+	t.Run("JSON v2 decoder", func(t *testing.T) {
+		t.Parallel()
+		if _, ok := reflect.TypeFor[*json.Number]().MethodByName("UnmarshalJSONFrom"); ok {
+			raw := jsonMismatch(t)
+			wantNoJSONType(t, classify(raw, new(struct {
+				X int
+				N json.Number
+			})), "marker")
 		}
 	})
+	t.Run("JSON unrelated type", func(t *testing.T) {
+		t.Parallel()
+		typ := reflect.TypeFor[string]()
+		err := errors.Join(&json.UnmarshalTypeError{Type: typ}, &json.InvalidUnmarshalError{Type: typ}, &json.UnmarshalFieldError{Type: typ}) //nolint:staticcheck // Why: exercise all three type-bearing causes.
+		wantNoJSONType(t, classify(err, new(int)), "marker")
+	})
+	t.Run("JSON recursive destination", func(t *testing.T) {
+		t.Parallel()
+		raw := jsonMismatch(t)
+		type recursive struct {
+			Next *recursive
+			X    int
+		}
+		wantRebuiltMismatch(t, classify(raw, new(recursive)), raw, "object", "marker")
+	})
+	t.Run("JSON wide destination", func(t *testing.T) {
+		t.Parallel()
+		fields := make([]reflect.StructField, 254)
+		for i := range fields {
+			fields[i] = reflect.StructField{Name: "F" + strconv.Itoa(i), Type: reflect.TypeFor[int]()}
+		}
+		dst := reflect.New(reflect.StructOf(fields)).Interface()
+		wantNoJSONType(t, classify(jsonMismatch(t), dst), "marker")
+	})
+	t.Run("JSON destination bound", func(t *testing.T) {
+		t.Parallel()
+		typ := reflect.TypeFor[int]()
+		for range 253 {
+			typ = reflect.SliceOf(typ)
+		}
+		raw := jsonMismatch(t)
+		wantRebuiltMismatch(t, classify(raw, reflect.New(typ).Interface()), raw, "object", "marker")
+		dst := reflect.New(reflect.SliceOf(typ)).Interface()
+		wantNoJSONType(t, classify(raw, dst), "marker")
+		var syntax *json.SyntaxError
+		if !errors.As(classify(&json.SyntaxError{Offset: 49321}, dst), &syntax) || syntax.Offset != 0 {
+			t.Fatal("expected zero offset at destination bound")
+		}
+	})
+}
+
+// checkRealJSONTypes compares rebuilt causes with encoding/json for ordinary destinations.
+func checkRealJSONTypes(t *testing.T, decode func(string, any) error) {
+	t.Helper()
+	type record struct{ X int }
+	type standard struct {
+		Time time.Time
+		Raw  json.RawMessage
+		X    int
+	}
+	for _, tc := range []struct {
+		name, body, kind string
+		dst              any
+	}{
+		{"string", "true", "bool", new(string)},
+		{"number", `"x"`, "string", new(int)},
+		{"bool", "[]", "array", new(bool)},
+		{"slice", "{}", "object", new([]string)},
+		{"map", "[]", "array", new(map[string]int)},
+		{"map key", `{"bad":1}`, "", new(map[int]int)},
+		{"named struct", "true", "bool", new(record)},
+		{"nested field", `{"Y":{"X":true}}`, "bool", new(struct{ Y record })},
+		{"pointer field", `{"X":true}`, "bool", new(struct{ X *int })},
+		{"overflow", "49321", "", new(int8)},
+		{"interface overflow", "1e9999", "", new(any)},
+		{"standard decoders", `{"X":true}`, "bool", new(standard)},
+	} {
+		t.Run("JSON real "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			var raw *json.UnmarshalTypeError
+			if !errors.As(json.Unmarshal([]byte(tc.body), tc.dst), &raw) {
+				t.Fatal("expected a decoder type mismatch")
+			}
+			wantRebuiltMismatch(t, decode(tc.body, tc.dst), raw, tc.kind, "49321")
+		})
+	}
 }
 
 // checkJSONTargets exercises destinations unavailable through typed service endpoints.
@@ -466,15 +688,15 @@ func checkJSONTargets(t *testing.T, classify func(error, any) error, decode func
 	})
 	checkDecodeFlags(t, decode)
 	checkJSONAs(t, classify, decode)
-	checkJSONTypes(t, decode)
+	checkJSONTypes(t, classify, decode)
+	checkJSONDecoders(t, decode)
+	checkJSONDestinations(t, classify)
+	checkRealJSONTypes(t, decode)
 	t.Run("JSON custom destination", func(t *testing.T) {
 		t.Parallel()
 		const marker = "response-marker"
 		err := decode(`{"`+marker+`":1}`, &echoTarget{})
-		got := wantJSONMismatch(t, err, "object", marker)
-		if got.Type == nil || got.Type.String() != "int" || got.Offset != 1 {
-			t.Error("lost custom decoder type or offset")
-		}
+		wantNoJSONType(t, err, marker)
 	})
 	t.Run("JSON invalid destination", func(t *testing.T) {
 		t.Parallel()
@@ -619,6 +841,7 @@ func decodeCases(module, prefix, suffix, fieldType string) []networkCase {
 	}
 	const marker = "823156798231567982315679"
 	return []networkCase{
+		{name: "JSON largest response", body: "[", check: allOf(message, wantSyntaxOffset)},
 		{name: "JSON syntax", body: "{", check: allOf(message, wantSyntaxOffset)},
 		{name: "JSON number mismatch", body: prefix + marker + suffix, check: func(t *testing.T, err error) {
 			t.Helper()
@@ -2283,6 +2506,10 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			err := func(ctx context.Context) error {
+				if tt.name == "JSON largest response" {
+					_, err := c.SearchAlbum(ctx, "x", 1)
+					return err
+				}
 				_, err := c.GetArtistInfo(ctx, "Cher")
 				return err
 			}(ctx)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/golusoris/goenvoy/metadata"
 )
@@ -380,31 +382,38 @@ func (w *transportWalk) jsonCauses(e *publicCause, dst any) {
 		return !ok
 	})
 	e.causes = nil
+	types := jsonDestinationTypes(dst)
 	for i, node := range w.nodes {
 		if i+1 == w.nilTypePosition {
 			node = (*json.UnmarshalTypeError)(nil)
 		}
 		if orig := jsonMatch[*json.SyntaxError](node, w.complete, e); orig != nil {
-			e.causes = append(e.causes, &json.SyntaxError{Offset: orig.Offset})
+			syntax := new(json.SyntaxError)
+			if types != nil {
+				syntax.Offset = orig.Offset
+			}
+			e.causes = append(e.causes, syntax)
 		}
-		if orig := jsonMatch[*json.UnmarshalTypeError](node, w.complete, e); orig != nil {
-			e.causes = append(e.causes, jsonTypeCause(orig, dst))
-		}
-		if orig := jsonMatch[*json.UnmarshalFieldError](node, w.complete, e); orig != nil { //nolint:staticcheck // Why: custom decoders can still return this deprecated error.
-			e.causes = append(e.causes, &json.UnmarshalFieldError{Type: jsonErrorType(orig.Type, dst)}) //nolint:staticcheck // Why: preserve errors.As compatibility without response fields.
-		}
-		if orig := jsonMatch[*json.InvalidUnmarshalError](node, w.complete, e); orig != nil {
-			e.causes = append(e.causes, &json.InvalidUnmarshalError{Type: jsonErrorType(orig.Type, dst)})
-		}
+		types.appendCauses(e, node, w.complete)
+	}
+}
+
+// appendCauses rebuilds type-bearing diagnostics only for checked destination types.
+func (types jsonTypes) appendCauses(e *publicCause, node error, complete bool) {
+	if orig := jsonMatch[*json.UnmarshalTypeError](node, complete, e); orig != nil && types.keepMismatch(orig) {
+		e.causes = append(e.causes, jsonTypeCause(orig))
+	}
+	if orig := jsonMatch[*json.UnmarshalFieldError](node, complete, e); orig != nil && types.keep(orig.Type) { //nolint:staticcheck // Why: custom decoders can still return this deprecated error.
+		e.causes = append(e.causes, &json.UnmarshalFieldError{Type: orig.Type}) //nolint:staticcheck // Why: preserve errors.As compatibility without response fields.
+	}
+	if orig := jsonMatch[*json.InvalidUnmarshalError](node, complete, e); orig != nil && types.keep(orig.Type) {
+		e.causes = append(e.causes, &json.InvalidUnmarshalError{Type: orig.Type})
 	}
 }
 
 // jsonTypeCause keeps exact kind names and omits literals and field paths.
-func jsonTypeCause(orig *json.UnmarshalTypeError, dst any) error {
-	if orig == nil {
-		return nil
-	}
-	cause := &json.UnmarshalTypeError{Type: jsonErrorType(orig.Type, dst), Offset: orig.Offset}
+func jsonTypeCause(orig *json.UnmarshalTypeError) error {
+	cause := &json.UnmarshalTypeError{Type: orig.Type, Offset: orig.Offset}
 	switch orig.Value {
 	case "bool", "number", "string", "array", "object", "null":
 		cause.Value = orig.Value
@@ -412,11 +421,114 @@ func jsonTypeCause(orig *json.UnmarshalTypeError, dst any) error {
 	return cause
 }
 
-// jsonErrorType preserves runtime types whose printed form cannot include anonymous struct tags.
-func jsonErrorType(t reflect.Type, dst any) reflect.Type {
-	// Why: even Name can panic on a foreign implementation embedding a nil reflect.Type.
-	if reflect.TypeOf(t) != reflect.TypeOf(reflect.TypeOf(0)) || reflect.ValueOf(t).IsNil() {
-		return reflect.TypeOf(dst)
+// jsonDestinationLimit bounds static type visits, including repeated fields.
+// Why: Navidrome needs 130 static entries and server data cannot grow the tree.
+const jsonDestinationLimit = 256
+
+// jsonTypes contains the static destination types, or nil for an untrusted tree.
+type jsonTypes map[reflect.Type]bool
+
+// jsonDestinationTypes visits each distinct type once, including recursive fields.
+func jsonDestinationTypes(dst any) jsonTypes {
+	root := reflect.TypeOf(dst)
+	if root == nil {
+		return nil
+	}
+	types := make(jsonTypes)
+	nodes := []reflect.Type{root}
+	for i := 0; i < len(nodes); i++ {
+		t := nodes[i]
+		if types[t] {
+			continue
+		}
+		if customJSONDecoder(t) {
+			return nil
+		}
+		types[t] = true
+		nodes = appendJSONChildren(nodes, t)
+		if nodes == nil || len(nodes) >= jsonDestinationLimit {
+			return nil
+		}
+	}
+	return types
+}
+
+// appendJSONChildren bounds field expansion before allocating space for a wide struct.
+func appendJSONChildren(nodes []reflect.Type, t reflect.Type) []reflect.Type {
+	switch t.Kind() {
+	case reflect.Array, reflect.Slice, reflect.Pointer, reflect.Chan:
+		return append(nodes, t.Elem())
+	case reflect.Map:
+		return append(nodes, t.Key(), t.Elem())
+	case reflect.Struct:
+		if t.NumField() >= jsonDestinationLimit-len(nodes) {
+			return nil
+		}
+		for i := range t.NumField() {
+			nodes = append(nodes, t.Field(i).Type)
+		}
+	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128,
+		reflect.Func, reflect.Interface, reflect.String, reflect.UnsafePointer:
+		return nodes
+	case reflect.Invalid:
+		return nil
+	}
+	return nodes
+}
+
+// customJSONDecoder checks both method sets except for the two trusted standard decoders.
+func customJSONDecoder(t reflect.Type) bool {
+	// Why: pointer receivers are checked when the walk reaches their element.
+	if t.Kind() == reflect.Pointer || t == reflect.TypeFor[time.Time]() || t == reflect.TypeFor[json.RawMessage]() {
+		return false
+	}
+	for _, candidate := range [...]reflect.Type{t, reflect.PointerTo(t)} {
+		if candidate.Implements(reflect.TypeFor[json.Unmarshaler]()) ||
+			candidate.Implements(reflect.TypeFor[encoding.TextUnmarshaler]()) || jsonFromDecoder(candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+// jsonFromDecoder checks the v2 method signature without importing a Go 1.27 package on Go 1.26.
+func jsonFromDecoder(t reflect.Type) bool {
+	m, ok := t.MethodByName("UnmarshalJSONFrom")
+	if !ok {
+		return false
+	}
+	// Why: json.Number exposes the decoder parameter exactly when the v2 API is enabled.
+	ref, ok := reflect.TypeFor[*json.Number]().MethodByName("UnmarshalJSONFrom")
+	if !ok {
+		return true
+	}
+	receiver := 1
+	if t.Kind() == reflect.Interface {
+		receiver = 0
+	}
+	return m.Type.NumIn() == receiver+1 && m.Type.In(receiver) == ref.Type.In(1) &&
+		m.Type.NumOut() == 1 && m.Type.Out(0) == reflect.TypeFor[error]()
+}
+
+// keepMismatch also permits the decoder's float64 overflow for an empty interface.
+func (types jsonTypes) keepMismatch(orig *json.UnmarshalTypeError) bool {
+	if orig.Type == reflect.TypeFor[float64]() && strings.HasPrefix(orig.Value, "number ") {
+		for t := range types {
+			if t.Kind() == reflect.Interface && t.NumMethod() == 0 {
+				return true
+			}
+		}
+	}
+	return types.keep(orig.Type)
+}
+
+// keep rejects foreign implementations before lookup and checks only the printed type.
+func (types jsonTypes) keep(t reflect.Type) bool {
+	// Why: a foreign reflect.Type can be unhashable or embed a nil implementation.
+	if reflect.TypeOf(t) != reflect.TypeOf(reflect.TypeFor[int]()) || !types[t] {
+		return false
 	}
 	nodes := []reflect.Type{t}
 	for i := 0; i < len(nodes); i++ {
@@ -426,23 +538,23 @@ func jsonErrorType(t reflect.Type, dst any) reflect.Type {
 		}
 		nodes = appendTypeChildren(nodes, node)
 		if nodes == nil || len(nodes) > transportLimit {
-			return reflect.TypeOf(dst)
+			return false
 		}
 	}
-	return t
+	return true
 }
 
-// appendTypeChildren rejects unnamed structs and bounds wide function signatures before copying.
+// appendTypeChildren rejects unnamed structs and arrays and bounds wide function signatures before copying.
 func appendTypeChildren(nodes []reflect.Type, t reflect.Type) []reflect.Type {
 	switch t.Kind() {
-	case reflect.Invalid, reflect.Struct:
+	case reflect.Invalid, reflect.Struct, reflect.Array:
 		return nil
 	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
 		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128,
 		reflect.Interface, reflect.String, reflect.UnsafePointer:
 		return nodes
-	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Chan:
+	case reflect.Pointer, reflect.Slice, reflect.Chan:
 		return append(nodes, t.Elem())
 	case reflect.Map:
 		return append(nodes, t.Key(), t.Elem())
@@ -501,7 +613,7 @@ func (e *withheldError) classify(err error, request, decoding bool, dst any) (re
 	return e.withFlags(flags)
 }
 
-// transportLimit bounds each error walk and each JSON type tree.
+// transportLimit bounds each error walk and each printed JSON type.
 const transportLimit = 64
 
 // transportWalk records visited nodes in depth-first order and trusted flags on truncation.
