@@ -300,7 +300,7 @@ func (e *publicCause) Is(target error) (match bool) {
 	return e.match != nil && e.match(target)
 }
 
-// Unwrap exposes a single cause directly and joins independent causes in fixed order.
+// Unwrap exposes a single cause directly and joins independent causes in recorded order.
 func (e *publicCause) Unwrap() error {
 	switch len(e.causes) {
 	case 0:
@@ -319,7 +319,7 @@ func (e *publicCause) As(target any) bool {
 		return true
 	}
 	for _, node := range e.projected {
-		if assignNetworkCause(node, target) {
+		if assignProjection(node, target) {
 			return true
 		}
 	}
@@ -356,37 +356,45 @@ type temporaryCause struct {
 // Temporary reports the first independent retry answer.
 func (e *temporaryCause) Temporary() bool { return e.temporary }
 
-// jsonMatch checks one visited node and allows custom matches only after a complete walk.
-func jsonMatch[T error](node error, complete bool) T {
-	direct, ok := node.(T) //nolint:errorlint // Why: errors.As would traverse the original children again.
-	if ok || !complete {
-		return direct
+// jsonMatch preserves a first typed nil through As without exposing an unprintable child.
+func jsonMatch[T error](node error, complete bool, e *publicCause) T {
+	match, ok := node.(T) //nolint:errorlint // Why: errors.As would traverse the original children again.
+	if !ok && (!complete || !customAs(node, &match)) {
+		var zero T
+		return zero
 	}
-	var supplied T
-	if customAs(node, &supplied) {
-		return supplied
+	if nilCause(match) && !slices.ContainsFunc(e.causes, func(cause error) bool {
+		return reflect.TypeOf(cause) == reflect.TypeOf(match)
+	}) {
+		e.projected = append(e.projected, match)
 	}
-	return direct
+	return match
 }
 
 // jsonCauses rebuilds each matching decoder error in visitation order.
-func (w *transportWalk) jsonCauses(dst any) []error {
-	var causes []error
-	for _, node := range w.nodes {
-		if orig := jsonMatch[*json.SyntaxError](node, w.complete); orig != nil {
-			causes = append(causes, &json.SyntaxError{Offset: orig.Offset})
+func (w *transportWalk) jsonCauses(e *publicCause, dst any) {
+	e.projected = slices.DeleteFunc(e.causes, func(cause error) bool {
+		_, ok := cause.(syscall.Errno) //nolint:errorlint // Why: only direct allowlisted values qualify.
+		return !ok
+	})
+	e.causes = nil
+	for i, node := range w.nodes {
+		if i+1 == w.nilTypePosition {
+			node = (*json.UnmarshalTypeError)(nil)
 		}
-		if orig := jsonMatch[*json.UnmarshalTypeError](node, w.complete); orig != nil {
-			causes = append(causes, jsonTypeCause(orig, dst))
+		if orig := jsonMatch[*json.SyntaxError](node, w.complete, e); orig != nil {
+			e.causes = append(e.causes, &json.SyntaxError{Offset: orig.Offset})
 		}
-		if orig := jsonMatch[*json.UnmarshalFieldError](node, w.complete); orig != nil { //nolint:staticcheck // Why: custom decoders can still return this deprecated error.
-			causes = append(causes, &json.UnmarshalFieldError{Type: jsonErrorType(orig.Type, dst)}) //nolint:staticcheck // Why: preserve errors.As compatibility without response fields.
+		if orig := jsonMatch[*json.UnmarshalTypeError](node, w.complete, e); orig != nil {
+			e.causes = append(e.causes, jsonTypeCause(orig, dst))
 		}
-		if orig := jsonMatch[*json.InvalidUnmarshalError](node, w.complete); orig != nil {
-			causes = append(causes, &json.InvalidUnmarshalError{Type: jsonErrorType(orig.Type, dst)})
+		if orig := jsonMatch[*json.UnmarshalFieldError](node, w.complete, e); orig != nil { //nolint:staticcheck // Why: custom decoders can still return this deprecated error.
+			e.causes = append(e.causes, &json.UnmarshalFieldError{Type: jsonErrorType(orig.Type, dst)}) //nolint:staticcheck // Why: preserve errors.As compatibility without response fields.
+		}
+		if orig := jsonMatch[*json.InvalidUnmarshalError](node, w.complete, e); orig != nil {
+			e.causes = append(e.causes, &json.InvalidUnmarshalError{Type: jsonErrorType(orig.Type, dst)})
 		}
 	}
-	return causes
 }
 
 // jsonTypeCause keeps exact kind names and omits literals and field paths.
@@ -471,6 +479,7 @@ func (e *withheldError) classify(err error, request, decoding bool, dst any) (re
 	flags := walk.networkAnswers()
 	if request && len(walk.identities) > 0 && !flags.network.found {
 		flags.network = flagAnswer{found: true, timeout: flags.timer.timeout, temporary: flags.retry.temporary}
+		flags.direct = flags.network
 		flags.timer.found, flags.retry.found = true, true
 	}
 	// Why: sequential Unwrap callers expect cancellation before EOF when both are present.
@@ -483,8 +492,7 @@ func (e *withheldError) classify(err error, request, decoding bool, dst any) (re
 	connection := e.networkCauses(&walk) || walk.onlyDroppedLeaves()
 	e.class = walk.transportClass(e.causes, flags, connection)
 	if decoding {
-		e.causes = walk.jsonCauses(dst)
-		e.projected = nil
+		walk.jsonCauses(&e.publicCause, dst)
 	}
 	return e.withFlags(flags)
 }
@@ -499,6 +507,7 @@ type transportWalk struct {
 	identities                   []error
 	complete, timeout, temporary bool
 	droppedRoot                  bool
+	nilTypePosition              int
 }
 
 // flagAnswer distinguishes a missing interface from a negative answer.
@@ -508,21 +517,17 @@ type flagAnswer struct {
 
 // flagMatches records each lookup independently in traversal order.
 type flagMatches struct {
-	network, timer, retry flagAnswer
+	network, direct, timer, retry flagAnswer
 }
 
 // networkAnswers snapshots the first answer for each interface without replaying Unwrap.
 func (w *transportWalk) networkAnswers() flagMatches {
 	if !w.complete {
 		trusted := flagAnswer{found: true, timeout: w.timeout, temporary: w.temporary}
-		return flagMatches{network: trusted, timer: trusted, retry: trusted}
+		return flagMatches{network: trusted, direct: trusted, timer: trusted, retry: trusted}
 	}
 	var flags flagMatches
-	var network net.Error
-	if matchFlag(w, &network) && network != nil {
-		var retry interface{ Temporary() bool } = network
-		flags.network = flagAnswer{found: true, timeout: network.Timeout(), temporary: retry.Temporary()}
-	}
+	flags.network, flags.direct = w.networkFlags()
 	var timer interface{ Timeout() bool }
 	if matchFlag(w, &timer) && timer != nil {
 		flags.timer = flagAnswer{found: true, timeout: timer.Timeout()}
@@ -534,16 +539,41 @@ func (w *transportWalk) networkAnswers() flagMatches {
 	return flags
 }
 
+// networkFlags separates an exact custom As match from the first structural network match.
+func (w *transportWalk) networkFlags() (first, direct flagAnswer) {
+	snapshot := func(network net.Error) flagAnswer {
+		var retry interface{ Temporary() bool } = network
+		return flagAnswer{found: true, timeout: network.Timeout(), temporary: retry.Temporary()}
+	}
+	for _, node := range w.nodes {
+		var network net.Error
+		if assignMatch(node, &network) {
+			direct = snapshot(network)
+			if !first.found {
+				first = direct
+			}
+			break
+		}
+		if !first.found && customAs(node, &network) && network != nil {
+			first = snapshot(network)
+		}
+	}
+	return first, direct
+}
+
 // withFlags exposes only the methods found, leaving missing answers to later joined errors.
 func (e *withheldError) withFlags(flags flagMatches) error {
 	cause := e.publicCause
-	if flags.network.found {
-		e.timeout, e.temporary = flags.network.timeout, flags.network.temporary
-		if flags.timer.found && flags.retry.found && flags.timer.timeout == e.timeout && flags.retry.temporary == e.temporary {
+	if flags.direct.found {
+		e.timeout, e.temporary = flags.direct.timeout, flags.direct.temporary
+		if flags.network == flags.direct && flags.timer.timeout == e.timeout && flags.retry.temporary == e.temporary {
 			return e
 		}
-		// Why: a custom As can supply net.Error without supplying either narrower interface.
-		cause.network = e
+		cause = publicCause{class: e.class, causes: []error{e}}
+	}
+	if flags.network != flags.direct {
+		// Why: a custom As can supply net.Error without supplying the same answer to caller-defined interfaces.
+		cause.network = &withheldError{publicCause: e.publicCause, timeout: flags.network.timeout, temporary: flags.network.temporary}
 	}
 	if flags.retry.found {
 		retry := &temporaryCause{publicCause: cause, temporary: flags.retry.temporary}
@@ -582,11 +612,7 @@ func (w *transportWalk) keepFlags(timeout, temporary bool) {
 func (e *withheldError) networkCauses(walk *transportWalk) bool {
 	before := len(e.causes)
 	errnos := []error{syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT}
-	for _, errno := range errnos {
-		if walk.matches(errno) {
-			e.causes = append(e.causes, walk.matchedCause(errno))
-		}
-	}
+	e.causes = append(e.causes, walk.errnoCauses(errnos)...)
 	if call, branch, projected := networkMatch[*os.SyscallError](walk); call != nil {
 		e.addDiagnostic(branch.rebuildSyscall(call, errnos), projected)
 	}
@@ -689,14 +715,25 @@ func (w *transportWalk) matchedCause(sentinel error) error {
 	}}
 }
 
-// safeCauses keeps only allowlisted matches in this branch.
-func (w *transportWalk) safeCauses(errnos []error) []error {
+// errnoCauses emits distinct visited errnos before any matches supplied only through Is.
+func (w *transportWalk) errnoCauses(errnos []error) []error {
 	var causes []error
+	for _, node := range w.nodes {
+		if slices.Contains(errnos, node) && !slices.Contains(causes, node) {
+			causes = append(causes, node)
+		}
+	}
 	for _, errno := range errnos {
-		if w.matches(errno) {
+		if !slices.Contains(causes, errno) && w.matches(errno) {
 			causes = append(causes, w.matchedCause(errno))
 		}
 	}
+	return causes
+}
+
+// safeCauses keeps only allowlisted matches in this branch.
+func (w *transportWalk) safeCauses(errnos []error) []error {
+	causes := w.errnoCauses(errnos)
 	if w.matches(os.ErrDeadlineExceeded) {
 		causes = append(causes, w.matchedCause(os.ErrDeadlineExceeded))
 	}
@@ -821,9 +858,19 @@ func assignMatch[T any](node error, target *T) bool {
 	return ok
 }
 
-// assignNetworkCause matches only rebuilt projections of the requested type.
-func assignNetworkCause(node error, target any) bool {
+// assignProjection matches only sanitized projections of the requested type.
+func assignProjection(node error, target any) bool {
 	switch p := target.(type) {
+	case *syscall.Errno:
+		return assignMatch(node, p)
+	case **json.SyntaxError:
+		return assignMatch(node, p)
+	case **json.UnmarshalTypeError:
+		return assignMatch(node, p)
+	case **json.UnmarshalFieldError: //nolint:staticcheck // Why: legacy custom decoders can return this type.
+		return assignMatch(node, p)
+	case **json.InvalidUnmarshalError:
+		return assignMatch(node, p)
 	case **net.DNSError:
 		return assignMatch(node, p)
 	case **net.OpError:
@@ -920,6 +967,9 @@ func (w *transportWalk) skipNil(i int) {
 		w.droppedRoot = true
 		return
 	}
+	if w.nilTypePosition == 0 && sameError(w.nodes[i], (*json.UnmarshalTypeError)(nil)) {
+		w.nilTypePosition = i + 1
+	}
 	w.droppedRoot = w.droppedRoot || w.depths[i] == 0
 	w.identities = append(w.identities, w.nodes[i])
 	w.nodes[i] = nil
@@ -992,6 +1042,11 @@ func (w *transportWalk) transportChildren(current any) []error {
 	}
 	switch cause := current.(type) {
 	case interface{ Unwrap() error }:
+		// Why: JSON v2's Unwrap dereferences a nil type error. Preserve its first position for As only.
+		if typed, ok := current.(*json.UnmarshalTypeError); ok && typed == nil {
+			w.skipNil(len(w.nodes) - 1)
+			return nil
+		}
 		if child := cause.Unwrap(); child != nil {
 			return []error{child}
 		}

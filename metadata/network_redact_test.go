@@ -436,13 +436,21 @@ func checkJSONTargets(t *testing.T, classify func(error, any) error, decode func
 	t.Run("JSON typed nil before close timeout", func(t *testing.T) {
 		t.Parallel()
 		var raw *json.SyntaxError
-		err := classify(raw, new(int))
+		err := decode("{}", &typeTarget{err: raw})
+		compareSyntax(t, t.Name(), raw, err)
 		compareRaw(errors.Join(raw, timeoutError{}), wantBothFlags)(t, errors.Join(err, timeoutError{}))
 	})
 	t.Run("JSON dropped nil before close timeout", func(t *testing.T) {
 		t.Parallel()
 		err := classify((*os.SyscallError)(nil), new(int))
 		wantBothFlags(t, errors.Join(err, timeoutError{}))
+	})
+	t.Run("JSON typed nil matches", func(t *testing.T) {
+		t.Parallel()
+		checkNilJSON[*json.SyntaxError](t, classify)
+		checkNilJSON[*json.UnmarshalTypeError](t, classify)
+		checkNilJSON[*json.UnmarshalFieldError](t, classify) //nolint:staticcheck // Why: legacy custom decoders can return this type.
+		checkNilJSON[*json.InvalidUnmarshalError](t, classify)
 	})
 	checkDecodeFlags(t, decode)
 	checkJSONAs(t, classify, decode)
@@ -467,6 +475,25 @@ func checkJSONTargets(t *testing.T, classify func(error, any) error, decode func
 			t.Error("lost invalid destination type")
 		}
 	})
+}
+
+// checkNilJSON requires a nil match without calling the nil receiver during formatting.
+func checkNilJSON[T interface {
+	*V
+	error
+}, V any](t *testing.T, classify func(error, any) error) {
+	t.Helper()
+	var raw T
+	got := T(new(V))
+	err := classify(raw, new(int))
+	want := "protocol error"
+	// Why: JSON v2 adds Unwrap to UnmarshalTypeError, whose nil receiver was classified as a dropped leaf.
+	if _, unwraps := any(raw).(interface{ Unwrap() error }); unwraps {
+		want = "connection failed"
+	}
+	if !errors.As(err, &got) || got != nil || err.Error() != want {
+		t.Errorf("typed nil %T: got %q, want nil match with %q", raw, err.Error(), want)
+	}
 }
 
 // jsonMismatch obtains a real destination type from the decoder.
@@ -664,6 +691,13 @@ func flagKinds() []flagKind {
 		{"network-tt", &networkFlags{timeout: true, temporary: true}},
 		{"dns", &net.DNSError{}},
 		{"deadline", context.DeadlineExceeded},
+		{"refused", syscall.ECONNREFUSED},
+		{"timed-out", syscall.ETIMEDOUT},
+		{"reset", syscall.ECONNRESET},
+		{"private", syscall.EACCES},
+		{"syscall-reset", &os.SyscallError{Err: syscall.ECONNRESET}},
+		{"syntax", &json.SyntaxError{Offset: 3}},
+		{"syntax-nil", prefixJoin{(*json.SyntaxError)(nil)}},
 		{"typed-nil", (*networkFlags)(nil)},
 		{"syscall-plain", &os.SyscallError{Err: io.ErrUnexpectedEOF}},
 		{"projected-network", suppliedError{cause: timeoutError{}}},
@@ -676,9 +710,12 @@ func flagKinds() []flagKind {
 // flagResult records the observable answers of one errors.As lookup.
 type flagResult struct{ found, timeout, temporary bool }
 
+// callerNetwork requests the same methods through a caller-defined interface.
+type callerNetwork interface{ net.Error }
+
 // lookupFlags asks each interface independently, including when its answer is false.
-func lookupFlags(err error) [3]flagResult {
-	var result [3]flagResult
+func lookupFlags(err error) [4]flagResult {
+	var result [4]flagResult
 	var network net.Error
 	if errors.As(err, &network) {
 		var retry temporaryAsker = network
@@ -692,6 +729,11 @@ func lookupFlags(err error) [3]flagResult {
 	if errors.As(err, &retry) {
 		result[2] = flagResult{found: true, temporary: retry.Temporary()}
 	}
+	var caller callerNetwork
+	if errors.As(err, &caller) {
+		var temporary temporaryAsker = caller
+		result[3] = flagResult{found: true, timeout: caller.Timeout(), temporary: temporary.Temporary()}
+	}
 	return result
 }
 
@@ -699,10 +741,43 @@ func lookupFlags(err error) [3]flagResult {
 func compareFlags(t *testing.T, name string, raw, classified error) {
 	t.Helper()
 	want, got := lookupFlags(raw), lookupFlags(classified)
-	for i, lookup := range []string{"net.Error", "Timeout", "Temporary"} {
+	for i, lookup := range []string{"net.Error", "Timeout", "Temporary", "callerNetwork"} {
 		if got[i] != want[i] {
 			t.Errorf("%s %s: got %+v, want %+v", name, lookup, got[i], want[i])
 		}
+	}
+	if errors.Is(raw, context.DeadlineExceeded) != errors.Is(classified, context.DeadlineExceeded) {
+		t.Errorf("%s context.DeadlineExceeded match changed", name)
+	}
+	compareErrno(t, name, raw, classified)
+}
+
+// compareErrno checks the first public errno, including a later sibling of a private errno.
+func compareErrno(t *testing.T, name string, raw, classified error) {
+	t.Helper()
+	var want, got syscall.Errno
+	found := errors.As(raw, &want)
+	// Why: EACCES is outside the fixed allowlist, so only the other matrix operand can supply an errno.
+	if want == syscall.EACCES {
+		want, found = 0, false
+		for _, errno := range []syscall.Errno{syscall.ECONNREFUSED, syscall.ETIMEDOUT, syscall.ECONNRESET} {
+			if exposesErrno(raw, errno) {
+				want, found = errno, true
+				break
+			}
+		}
+	}
+	if errors.As(classified, &got) != found || got != want {
+		t.Errorf("%s syscall.Errno: got %d, want %d (match %t)", name, got, want, found)
+	}
+}
+
+// compareSyntax checks the first decoder match independently of any close error.
+func compareSyntax(t *testing.T, name string, raw, classified error) {
+	t.Helper()
+	var want, got *json.SyntaxError
+	if errors.As(raw, &want) != errors.As(classified, &got) || (want == nil) != (got == nil) {
+		t.Errorf("%s *json.SyntaxError match or nil value changed", name)
 	}
 }
 
@@ -743,6 +818,7 @@ func checkFlagMatrix(t *testing.T, transport func(error, bool) error, decode fun
 					classified = transport(raw, false)
 				case "decode":
 					classified = decode(raw, nil)
+					compareSyntax(t, name, raw, classified)
 				}
 				raw = fmt.Errorf("%s: %w", path, raw)
 				classified = fmt.Errorf("%s: %w", path, classified)
@@ -944,6 +1020,7 @@ func branchCases() []networkCase {
 		{name: "body typed nil before matcher", respond: failedRead(prefixJoin{(*net.OpError)(nil), cancelMatcher{}}), check: wantCanceled},
 		{name: "body separate timeout answer", respond: failedRead(split), check: allOf(wantTimeout(true), wantNetTemporary(true))},
 		{name: "body joined dial children", respond: failedRead(dial), check: wantDialChildren},
+		branchErrnoCase(),
 		{name: "body direct syscall", respond: failedRead(&net.OpError{Err: call}), check: deadlinePair(true, true)},
 		{name: "body wrapped syscall", respond: failedRead(&net.OpError{Err: fmt.Errorf("wrapped: %w", call)}), check: deadlinePair(false, true)},
 		{name: "body wrapped OS deadline", respond: failedRead(&net.OpError{Err: &os.SyscallError{Err: fmt.Errorf("wrapped: %w", os.ErrDeadlineExceeded)}}), check: deadlinePair(false, false)},
@@ -963,6 +1040,22 @@ func branchCases() []networkCase {
 		visitedPair(syscall.ECONNREFUSED, false), visitedPair(syscall.ECONNREFUSED, true),
 		visitedPair(syscall.ETIMEDOUT, false), visitedPair(syscall.ETIMEDOUT, true),
 	}
+}
+
+// branchErrnoCase compares visit order inside both rebuilt network branches.
+func branchErrnoCase() networkCase {
+	pair := errors.Join(syscall.ETIMEDOUT, syscall.ECONNREFUSED)
+	dial := &net.OpError{Err: errors.Join(pair, &os.SyscallError{Err: pair})}
+	return networkCase{name: "body branch errno order", respond: failedRead(dial), check: func(t *testing.T, err error) {
+		t.Helper()
+		var op *net.OpError
+		var call *os.SyscallError
+		if !errors.As(err, &op) || !errors.As(op, &call) {
+			t.Fatal("missing nested syscall")
+		}
+		compareErrno(t, "dial", pair, op)
+		compareErrno(t, "syscall", pair, call)
+	}}
 }
 
 // wantDialChildren checks membership independently on both typed causes.
