@@ -16,7 +16,7 @@ Subsonic-style token auth: `u`, `t` = md5(password+salt), `s` = salt, `v`, `c`, 
   - `errors.Is` matches any value identical to any visited node, plus `syscall.Errno.Is` aliases of visited errnos.
   - Private matcher hides foreign nodes from formatting, `Unwrap` and `errors.As`. Public causes may retain `context.Canceled`, `io.EOF`, selected errnos and nested `os.ErrDeadlineExceeded`.
   - Decode causes via `errors.As`: rebuilt `*json.SyntaxError` keeps `Offset`. `*json.UnmarshalTypeError` keeps `Offset`, `Type`, exact `Value` only (`bool`, `number`, `string`, `array`, `object`, `null`). Other values, `Struct`, `Field` empty. `*json.UnmarshalFieldError` and `*json.InvalidUnmarshalError` keep only `Type`. Keep `Type` by default. Nil or non-runtime implementation, unnamed struct in type tree, or walk beyond 64 nodes -> decoder destination type. Stop at named types. No other decode causes exposed.
-  - Complete walk allows custom `Is` matches even after flag panic. First `net.Error` supplies both network flags. Earlier timeout-only match keeps own answer. Decode preserves independent flag interfaces.
+  - Complete walk allows custom `Is` matches even after flag panic. First matches for `net.Error`, `Timeout` and `Temporary` stay independent across request, read and decode errors.
   - Response body closed on return. Close errors discarded.
   - Custom `As` projections get independent bounded walks. Projected network causes add no request `Is` matches.
   - Cyclic or over-bound walk skips foreign methods after traversal. Flags only from visited standard leaves (errno, DNS, OS or context deadline).

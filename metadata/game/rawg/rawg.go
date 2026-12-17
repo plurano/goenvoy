@@ -269,15 +269,16 @@ type publicCause struct {
 	causes    []error
 	projected []error
 	match     func(error) bool
+	network   *withheldError
 }
 
 // Error returns the failure class.
 func (e *publicCause) Error() string { return e.class }
 
-// Timeout reports the selected network or timeout-only answer, using trusted flags after truncation.
+// Timeout reports the network answer, using trusted flags after truncation.
 func (e *withheldError) Timeout() bool { return e.timeout }
 
-// Temporary reports the network or temporary-only answer, using trusted flags after truncation.
+// Temporary reports the network answer, using trusted flags after truncation.
 func (e *withheldError) Temporary() bool { return e.temporary }
 
 // Is consults the private snapshot without exposing its nodes to formatting, As or Unwrap.
@@ -304,6 +305,10 @@ func (e *publicCause) Unwrap() error {
 
 // As exposes rebuilt custom diagnostics without adding their children to the Is tree.
 func (e *publicCause) As(target any) bool {
+	if p, ok := target.(*net.Error); ok && e.network != nil {
+		*p = e.network
+		return true
+	}
 	for _, node := range e.projected {
 		if assignNetworkCause(node, target) {
 			return true
@@ -324,13 +329,13 @@ func decodeCause(err error, dst any) error {
 	return failure.classify(err, false, true, dst)
 }
 
-// timeoutCause preserves a narrower Timeout match ahead of a different network answer.
+// timeoutCause exposes a timeout answer without adding a Temporary method.
 type timeoutCause struct {
 	publicCause
 	timeout bool
 }
 
-// Timeout reports the first timeout-only answer.
+// Timeout reports the independent timeout answer.
 func (e *timeoutCause) Timeout() bool { return e.timeout }
 
 // temporaryCause exposes a retry answer without adding a Timeout method.
@@ -339,7 +344,7 @@ type temporaryCause struct {
 	temporary bool
 }
 
-// Temporary reports the decoder's retry answer.
+// Temporary reports the first independent retry answer.
 func (e *temporaryCause) Temporary() bool { return e.temporary }
 
 // jsonMatch checks one visited node and allows custom matches only after a complete walk.
@@ -455,10 +460,10 @@ func (e *withheldError) classify(err error, request, decoding bool, dst any) (re
 
 	walk.visit(err)
 	flags := walk.networkAnswers()
-	if request && len(walk.identities) > 0 {
-		flags.network = true
+	if request && len(walk.identities) > 0 && !flags.network.found {
+		flags.network = flagAnswer{found: true, timeout: flags.timer.timeout, temporary: flags.retry.temporary}
+		flags.timer.found, flags.retry.found = true, true
 	}
-	e.timeout, e.temporary = flags.timeout, flags.temporary
 	// Why: sequential Unwrap callers expect cancellation before EOF when both are present.
 	if walk.matches(context.Canceled) {
 		e.causes = append(e.causes, context.Canceled)
@@ -467,12 +472,12 @@ func (e *withheldError) classify(err error, request, decoding bool, dst any) (re
 		e.causes = append(e.causes, io.EOF)
 	}
 	connection := e.networkCauses(&walk) || walk.onlyDroppedLeaves()
-	e.class = walk.transportClass(e.causes, e.timeout, connection)
+	e.class = walk.transportClass(e.causes, flags, connection)
 	if decoding {
 		e.causes = walk.jsonCauses(dst)
 		e.projected = nil
 	}
-	return e.withFlags(flags, decoding || len(walk.identities) > 0)
+	return e.withFlags(flags)
 }
 
 // transportLimit bounds each error walk and each JSON type tree.
@@ -487,59 +492,61 @@ type transportWalk struct {
 	droppedRoot                  bool
 }
 
-// flagMatches distinguishes missing methods from false answers.
-type flagMatches struct {
-	network, timer, retry            bool
-	timeout, temporary, firstTimeout bool
+// flagAnswer distinguishes a missing interface from a negative answer.
+type flagAnswer struct {
+	found, timeout, temporary bool
 }
 
-// networkAnswers records the first match for each independent interface.
+// flagMatches records each lookup independently in traversal order.
+type flagMatches struct {
+	network, timer, retry flagAnswer
+}
+
+// networkAnswers snapshots the first answer for each interface without replaying Unwrap.
 func (w *transportWalk) networkAnswers() flagMatches {
 	if !w.complete {
-		return flagMatches{network: true, timeout: w.timeout, temporary: w.temporary}
+		trusted := flagAnswer{found: true, timeout: w.timeout, temporary: w.temporary}
+		return flagMatches{network: trusted, timer: trusted, retry: trusted}
 	}
 	var flags flagMatches
-	var timer interface{ Timeout() bool }
-	if w.as(&timer) && timer != nil {
-		flags.timer, flags.firstTimeout = true, timer.Timeout()
-	}
 	var network net.Error
-	if w.as(&network) && network != nil {
+	if matchFlag(w, &network) && network != nil {
 		var retry interface{ Temporary() bool } = network
-		flags.network, flags.timeout, flags.temporary = true, network.Timeout(), retry.Temporary()
-		return flags
+		flags.network = flagAnswer{found: true, timeout: network.Timeout(), temporary: retry.Temporary()}
 	}
-	flags.timeout = flags.firstTimeout
+	var timer interface{ Timeout() bool }
+	if matchFlag(w, &timer) && timer != nil {
+		flags.timer = flagAnswer{found: true, timeout: timer.Timeout()}
+	}
 	var retry interface{ Temporary() bool }
-	if w.as(&retry) && retry != nil {
-		flags.retry, flags.temporary = true, retry.Temporary()
+	if matchFlag(w, &retry) && retry != nil {
+		flags.retry = flagAnswer{found: true, temporary: retry.Temporary()}
 	}
 	return flags
 }
 
-// withFlags leaves a plain failure transparent to a later joined network error.
-func (e *withheldError) withFlags(flags flagMatches, independent bool) error {
-	if flags.network {
-		if flags.timer && flags.firstTimeout != e.timeout {
-			return &timeoutCause{publicCause: publicCause{class: e.class, causes: []error{e}}, timeout: flags.firstTimeout}
-		}
-		return e
-	}
-	if !flags.timer && !flags.retry {
-		return &e.publicCause
-	}
-	if !independent {
-		return e
-	}
+// withFlags exposes only the methods found, leaving missing answers to later joined errors.
+func (e *withheldError) withFlags(flags flagMatches) error {
 	cause := e.publicCause
-	if flags.retry {
-		retry := &temporaryCause{publicCause: cause, temporary: e.temporary}
-		if !flags.timer {
+	if flags.network.found {
+		e.timeout, e.temporary = flags.network.timeout, flags.network.temporary
+		if flags.timer.found && flags.retry.found && flags.timer.timeout == e.timeout && flags.retry.temporary == e.temporary {
+			return e
+		}
+		// Why: a custom As can supply net.Error without supplying either narrower interface.
+		cause.network = e
+	}
+	if flags.retry.found {
+		retry := &temporaryCause{publicCause: cause, temporary: flags.retry.temporary}
+		if !flags.timer.found {
 			return retry
 		}
 		cause = publicCause{class: e.class, causes: []error{retry}}
 	}
-	return &timeoutCause{publicCause: cause, timeout: e.timeout}
+	if flags.timer.found {
+		return &timeoutCause{publicCause: cause, timeout: flags.timer.timeout}
+	}
+	return &cause
 }
 
 // keepLeafFlags collects only standard flags after an incomplete walk.
@@ -568,7 +575,7 @@ func (e *withheldError) networkCauses(walk *transportWalk) bool {
 	errnos := []error{syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT}
 	for _, errno := range errnos {
 		if walk.matches(errno) {
-			e.causes = append(e.causes, errno)
+			e.causes = append(e.causes, walk.matchedCause(errno))
 		}
 	}
 	if call, branch, projected := networkMatch[*os.SyscallError](walk); call != nil {
@@ -663,16 +670,26 @@ func (w *transportWalk) dialCause(op *net.OpError, errnos []error) error {
 	return fixed
 }
 
+// matchedCause keeps an Is-only match from adding the sentinel's network methods.
+func (w *transportWalk) matchedCause(sentinel error) error {
+	if slices.Contains(w.nodes, sentinel) {
+		return sentinel
+	}
+	return &publicCause{class: "connection failed", match: func(target error) bool {
+		return sameError(sentinel, target)
+	}}
+}
+
 // safeCauses keeps only allowlisted matches in this branch.
 func (w *transportWalk) safeCauses(errnos []error) []error {
 	var causes []error
 	for _, errno := range errnos {
 		if w.matches(errno) {
-			causes = append(causes, errno)
+			causes = append(causes, w.matchedCause(errno))
 		}
 	}
 	if w.matches(os.ErrDeadlineExceeded) {
-		causes = append(causes, os.ErrDeadlineExceeded)
+		causes = append(causes, w.matchedCause(os.ErrDeadlineExceeded))
 	}
 	return causes
 }
@@ -683,7 +700,7 @@ func (w *transportWalk) rebuildSyscall(call *os.SyscallError, errnos []error) *o
 	if w.complete {
 		timeout = call.Timeout()
 	}
-	cause := &withheldError{publicCause: publicCause{class: "connection failed", causes: w.safeCauses(errnos)}, timeout: timeout}
+	cause := &timeoutCause{publicCause: publicCause{class: "connection failed", causes: w.safeCauses(errnos)}, timeout: timeout}
 	return &os.SyscallError{Syscall: "connect", Err: cause}
 }
 
@@ -718,13 +735,15 @@ func reportsTimeout(node error) bool {
 }
 
 // transportClass prioritizes deadlines and timeouts over connection failures regardless of join order.
-func (w *transportWalk) transportClass(causes []error, timeout, connection bool) string {
+func (w *transportWalk) transportClass(causes []error, flags flagMatches, connection bool) string {
 	switch {
 	case slices.Contains(causes, context.Canceled):
 		return "canceled"
 	case w.matches(context.DeadlineExceeded), w.matches(os.ErrDeadlineExceeded):
 		return "deadline"
-	case timeout, slices.Contains(causes, error(syscall.ETIMEDOUT)), w.complete && slices.ContainsFunc(w.nodes, reportsTimeout):
+	case flags.network.timeout, flags.timer.timeout, slices.ContainsFunc(causes, func(cause error) bool {
+		return errors.Is(cause, syscall.ETIMEDOUT)
+	}), w.complete && slices.ContainsFunc(w.nodes, reportsTimeout):
 		return "timeout"
 	case connection:
 		return "connection failed"
@@ -774,44 +793,36 @@ func sameError(node, target error) (equal bool) {
 	return node == target //nolint:errorlint // Why: errors.Is would traverse the original children again.
 }
 
-// as checks each node directly before allowing custom matches on a complete walk.
-func (w *transportWalk) as(target any) bool {
+// matchFlag checks each visited node on a complete walk before considering its custom matches.
+func matchFlag[T any](w *transportWalk, target *T) bool {
 	for _, node := range w.nodes {
-		if assignNode(node, target) || w.complete && customAs(node, target) {
+		if assignMatch(node, target) || w.complete && customAs(node, target) {
 			return true
 		}
 	}
 	return false
 }
 
-// assignNode checks flag interfaces on a single node.
-func assignNode(node error, target any) bool {
-	var ok bool
-	switch p := target.(type) {
-	case *net.Error:
-		*p, ok = node.(net.Error) //nolint:errorlint // Why: match only this wrapper.
-	case *interface{ Timeout() bool }:
-		*p, ok = node.(interface{ Timeout() bool })
-	case *interface{ Temporary() bool }:
-		*p, ok = node.(interface{ Temporary() bool })
-	default:
-		return false
+// assignMatch preserves the caller's target on a miss.
+func assignMatch[T any](node error, target *T) bool {
+	match, ok := node.(T)
+	if ok {
+		*target = match
 	}
 	return ok
 }
 
 // assignNetworkCause matches only rebuilt projections of the requested type.
 func assignNetworkCause(node error, target any) bool {
-	var ok bool
 	switch p := target.(type) {
 	case **net.DNSError:
-		*p, ok = node.(*net.DNSError) //nolint:errorlint // Why: match only this wrapper.
+		return assignMatch(node, p)
 	case **net.OpError:
-		*p, ok = node.(*net.OpError) //nolint:errorlint // Why: match only this wrapper.
+		return assignMatch(node, p)
 	case **os.SyscallError:
-		*p, ok = node.(*os.SyscallError) //nolint:errorlint // Why: match only this wrapper.
+		return assignMatch(node, p)
 	}
-	return ok
+	return false
 }
 
 // customAs checks the independent chain a foreign As may supply outside the original walk.

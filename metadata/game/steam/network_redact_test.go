@@ -182,13 +182,13 @@ func suppliedCases(key string) []networkCase {
 		{name: "body As embedded dial cycle", isolate: true, respond: body(embedded), check: dial},
 		{name: "body As timeout view cycle", isolate: true, respond: body(view), check: func(t *testing.T, err error) {
 			t.Helper()
-			wantNetTemporary(false)(t, err)
+			compareFlags(t, "bounded timeout view", networkLeaf{}, err)
 			if view.calls == 0 {
 				t.Error("skipped supplied timeout view")
 			}
 		}},
 		{name: "body As dial cycle", isolate: true, respond: body(op), check: dial},
-		{name: "body As syscall cycle", isolate: true, respond: body(call), check: allOf(wantClass("connection failed"), wantNetTemporary(false), wantNoSyscallTimeout)},
+		{name: "body As syscall cycle", isolate: true, respond: body(call), check: allOf(wantClass("connection failed"), wantFlagsLike(networkLeaf{}), wantNoSyscallTimeout)},
 		{name: "body As timeout at node 64", respond: body(chain), check: allOf(wantBothFlags, dialFlags(true, true))},
 		{name: "body As timeout at node 65", respond: body(&net.OpError{Err: chain}), check: allOf(wantNetTemporary(false), dialFlags(true, true))},
 	}
@@ -615,6 +615,175 @@ func joinedPair(t *testing.T, err error) (error, error) {
 	return pair[0], pair[1]
 }
 
+// retryFlag implements only Temporary.
+type retryFlag bool
+
+// Error returns fixed text.
+func (retryFlag) Error() string { return "retry flag" }
+
+// Temporary returns the configured answer.
+func (f retryFlag) Temporary() bool { return bool(f) }
+
+// networkFlags supplies both answers, including on a typed nil receiver.
+type networkFlags struct{ timeout, temporary bool }
+
+// Error returns fixed text.
+func (*networkFlags) Error() string { return "network flags" }
+
+// Timeout reports a timeout for a nil receiver.
+func (f *networkFlags) Timeout() bool { return f == nil || f.timeout }
+
+// Temporary reports a retryable failure for a nil receiver.
+func (f *networkFlags) Temporary() bool { return f == nil || f.temporary }
+
+// errnoMatcher matches a refusal without reporting network flags.
+type errnoMatcher struct{}
+
+// Error returns fixed text.
+func (errnoMatcher) Error() string { return "refused" }
+
+// Is matches only the refusal sentinel.
+func (errnoMatcher) Is(target error) bool { return target == syscall.ECONNREFUSED }
+
+// flagKind names a raw error in the comparison matrix.
+type flagKind struct {
+	name string
+	err  error
+}
+
+// flagKinds covers each method set, both values and independent custom matches.
+func flagKinds() []flagKind {
+	return []flagKind{
+		{"plain", io.ErrUnexpectedEOF},
+		{"timeout-true", timeoutOnlyError{}},
+		{"timeout-false", networkLeaf{}},
+		{"temporary-true", temporaryOnly{}},
+		{"temporary-false", retryFlag(false)},
+		{"network-ff", &networkFlags{}},
+		{"network-ft", &networkFlags{temporary: true}},
+		{"network-tf", &networkFlags{timeout: true}},
+		{"network-tt", &networkFlags{timeout: true, temporary: true}},
+		{"dns", &net.DNSError{}},
+		{"deadline", context.DeadlineExceeded},
+		{"typed-nil", (*networkFlags)(nil)},
+		{"syscall-plain", &os.SyscallError{Err: io.ErrUnexpectedEOF}},
+		{"projected-network", suppliedError{cause: timeoutError{}}},
+		{"projected-temporary", suppliedTemporary{temporaryOnly{}}},
+		{"custom-refusal", errnoMatcher{}},
+		{"syscall-custom", &os.SyscallError{Err: errnoMatcher{}}},
+	}
+}
+
+// flagResult records the observable answers of one errors.As lookup.
+type flagResult struct{ found, timeout, temporary bool }
+
+// lookupFlags asks each interface independently, including when its answer is false.
+func lookupFlags(err error) [3]flagResult {
+	var result [3]flagResult
+	var network net.Error
+	if errors.As(err, &network) {
+		var retry temporaryAsker = network
+		result[0] = flagResult{found: true, timeout: network.Timeout(), temporary: retry.Temporary()}
+	}
+	var timer interface{ Timeout() bool }
+	if errors.As(err, &timer) {
+		result[1] = flagResult{found: true, timeout: timer.Timeout()}
+	}
+	var retry interface{ Temporary() bool }
+	if errors.As(err, &retry) {
+		result[2] = flagResult{found: true, temporary: retry.Temporary()}
+	}
+	return result
+}
+
+// compareFlags checks the raw and classified branches in the order callers receive them.
+func compareFlags(t *testing.T, name string, raw, classified error) {
+	t.Helper()
+	want, got := lookupFlags(raw), lookupFlags(classified)
+	for i, lookup := range []string{"net.Error", "Timeout", "Temporary"} {
+		if got[i] != want[i] {
+			t.Errorf("%s %s: got %+v, want %+v", name, lookup, got[i], want[i])
+		}
+	}
+}
+
+// wantFlagsLike requires the same interfaces and values as the expected cause.
+func wantFlagsLike(raw error) func(*testing.T, error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		compareFlags(t, t.Name(), raw, err)
+	}
+}
+
+// checkFlagShapes enumerates every single error and both ordered pair shapes.
+func checkFlagShapes(check func(string, error, error)) {
+	kinds := flagKinds()
+	for _, a := range kinds {
+		check("single "+a.name, a.err, nil)
+		for _, b := range kinds {
+			check("join "+a.name+" "+b.name, errors.Join(a.err, b.err), nil)
+			check("with-close "+a.name+" "+b.name, a.err, b.err)
+		}
+	}
+}
+
+// checkFlagMatrix compares single, joined and separately classified failures on each path.
+func checkFlagMatrix(t *testing.T, transport func(error, bool) error, decode func(error, any) error) {
+	t.Helper()
+	for _, path := range []string{"request", "read", "decode"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			check := func(name string, raw, closeErr error) {
+				t.Helper()
+				var classified error
+				switch path {
+				case "request":
+					raw = &url.Error{Err: raw}
+					classified = transport(raw, true)
+				case "read":
+					classified = transport(raw, false)
+				case "decode":
+					classified = decode(raw, nil)
+				}
+				raw = fmt.Errorf("%s: %w", path, raw)
+				classified = fmt.Errorf("%s: %w", path, classified)
+				if closeErr != nil {
+					raw = errors.Join(raw, fmt.Errorf("close: %w", closeErr))
+					classified = errors.Join(classified, fmt.Errorf("close: %w", transport(closeErr, false)))
+				}
+				compareFlags(t, path+" "+name, raw, classified)
+			}
+			checkFlagShapes(check)
+		})
+	}
+}
+
+// checkProjectionMisses checks that failed lookups leave caller-owned pointers untouched.
+func checkProjectionMisses(t *testing.T, transport func(error, bool) error) {
+	t.Helper()
+	dial := suppliedError{cause: &net.OpError{Op: "dial", Net: "tcp", Err: io.EOF}}
+	for _, err := range []error{dial, transport(dial, false)} {
+		wantDial(t, err)
+		dns := &net.DNSError{}
+		got := dns
+		if errors.As(err, &got) || got != dns {
+			t.Errorf("%T projecting dial changed preset *net.DNSError", err)
+		}
+	}
+	lookup := (*nilMatcher)(nil)
+	for _, err := range []error{lookup, transport(lookup, false)} {
+		wantDNSCause(t, err)
+		op, call := &net.OpError{}, &os.SyscallError{}
+		gotOp, gotCall := op, call
+		if errors.As(err, &gotOp) || gotOp != op {
+			t.Errorf("%T projecting DNS changed preset *net.OpError", err)
+		}
+		if errors.As(err, &gotCall) || gotCall != call {
+			t.Errorf("%T projecting DNS changed preset *os.SyscallError", err)
+		}
+	}
+}
+
 // checkDecodeFlags compares independent decoder matches with the original error.
 func checkDecodeFlags(t *testing.T, decode func(string, any) error) {
 	t.Helper()
@@ -953,8 +1122,8 @@ func joinedCases(key string, body func(io.Reader, error) io.ReadCloser) []networ
 			return &http.Response{StatusCode: http.StatusOK, Body: body(reader, cause)}, nil
 		}
 	}
-	decode := func(name string, cause error, temporary bool) networkCase {
-		return networkCase{name: "JSON syntax with close " + name, respond: response(strings.NewReader("{"), cause), check: allOf(wantSyntaxOffset, wantMatch(cause), wantNetAnswer(true), wantCloseFlags(temporary))}
+	decode := func(name string, cause error) networkCase {
+		return networkCase{name: "JSON syntax with close " + name, respond: response(strings.NewReader("{"), cause), check: allOf(wantSyntaxOffset, wantMatch(cause), wantCloseFlags(cause))}
 	}
 	sentinel := errors.New("close failed")
 	closeCase := func(name string, cause error, class string, match bool) networkCase {
@@ -968,7 +1137,7 @@ func joinedCases(key string, body func(io.Reader, error) io.ReadCloser) []networ
 	}
 	dns := &net.DNSError{Err: key, Name: key, IsTimeout: true, IsNotFound: true}
 	quoted := closeCase("close quotes key", errors.Join(sentinel, dns), "timeout", true)
-	quoted.check = allOf(quoted.check, wantDNSCause, wantBothFlags, wantCloseFlags(true))
+	quoted.check = allOf(quoted.check, wantDNSCause, wantBothFlags, wantCloseFlags(dns))
 	matcher := &countedMatcher{}
 	truncated := closeCase("close truncated matcher", errors.Join(matcher, &singleCycle{}), "protocol error", false)
 	truncated.check = allOf(truncated.check, func(t *testing.T, err error) {
@@ -981,10 +1150,11 @@ func joinedCases(key string, body func(io.Reader, error) io.ReadCloser) []networ
 	})
 	return []networkCase{
 		quoted, truncated,
-		decode("deadline", context.DeadlineExceeded, true),
-		decode("timeout", timeoutOnlyError{}, false),
+		decode("deadline", context.DeadlineExceeded),
+		decode("timeout", timeoutOnlyError{}),
 		{name: "read typed nil before close timeout", respond: response(&failedBody{err: (*json.SyntaxError)(nil)}, timeoutError{}), check: compareRaw(errors.Join((*json.SyntaxError)(nil), timeoutError{}), wantBothFlags)},
 		{name: "read dropped nil before close timeout", respond: response(&failedBody{err: (*os.SyscallError)(nil)}, timeoutError{}), check: wantBothFlags},
+		{name: "read temporary before close deadline", respond: response(&failedBody{err: temporaryOnly{}}, context.DeadlineExceeded), check: wantFlagsLike(errors.Join(temporaryOnly{}, context.DeadlineExceeded))},
 		{name: "read network before close timeout", respond: response(&failedBody{err: temporaryError{}}, timeoutError{}), check: wantNetTemporary(true)},
 		closeCase("close typed nil sibling", prefixJoin{(*os.SyscallError)(nil), sentinel}, "protocol error", true),
 		closeCase("close Is panic", (*cancelMatcher)(nil), "connection failed", false),
@@ -994,19 +1164,15 @@ func joinedCases(key string, body func(io.Reader, error) io.ReadCloser) []networ
 }
 
 // wantCloseFlags verifies which branch supplied the public network answer.
-func wantCloseFlags(temporary bool) func(*testing.T, error) {
+func wantCloseFlags(raw error) func(*testing.T, error) {
 	return func(t *testing.T, err error) {
 		t.Helper()
 		first, last := joinedPair(t, err)
 		if errors.As(first, new(net.Error)) {
 			t.Error("plain failure masked close flags")
 		}
-		wantNetAnswer(true)(t, last)
-		if temporary {
-			wantBothFlags(t, last)
-		} else {
-			wantNotTemporary(t, last)
-		}
+		compareFlags(t, "close", raw, last)
+		compareFlags(t, "joined close", raw, err)
 	}
 }
 
@@ -1049,12 +1215,12 @@ func responseCases(key string) []networkCase {
 	check := allOf(wantBothFlags, wantMatch(io.ErrUnexpectedEOF))
 	return []networkCase{
 		{name: "transport caller network flags", cause: func(*http.Request) error { return caller }, check: check},
-		{name: "body As temporary only", respond: failedRead(suppliedTemporary{temporaryOnly{}}), check: wantNetTemporary(true)},
+		{name: "body As temporary only", respond: failedRead(suppliedTemporary{temporaryOnly{}}), check: wantFlagsLike(temporaryOnly{})},
 		{name: "body As temporary cycle", respond: failedRead(suppliedTemporary{struct {
 			temporaryOnly
 			*singleCycle
-		}{singleCycle: &singleCycle{}}}), check: wantNetTemporary(false)},
-		{name: "body temporary only", respond: failedRead(temporaryOnly{}), check: wantNetTemporary(true)},
+		}{singleCycle: &singleCycle{}}}), check: wantFlagsLike(retryFlag(false))},
+		{name: "body temporary only", respond: failedRead(temporaryOnly{}), check: wantFlagsLike(temporaryOnly{})},
 		{name: "body caller network flags", respond: failedRead(caller), check: check},
 		{name: "body closed connection", respond: failedRead(net.ErrClosed), check: wantMatch(net.ErrClosed)},
 		{name: "body read after close", respond: failedRead(http.ErrBodyReadAfterClose), check: wantMatch(http.ErrBodyReadAfterClose)},
@@ -1080,6 +1246,7 @@ func identityCases(key string) []networkCase {
 		dialErrnoCase("dial EPIPE", syscall.EPIPE),
 		dialErrnoCase("dial EADDRNOTAVAIL", syscall.EADDRNOTAVAIL),
 		{name: "body line too long", respond: failedRead(http.ErrLineTooLong), check: wantMatch(http.ErrLineTooLong)},
+		{name: "body refusal via Is", respond: failedRead(errnoMatcher{}), check: allOf(wantClass("connection failed"), wantMatch(syscall.ECONNREFUSED), wantFlagsLike(errnoMatcher{}))},
 		{name: "body custom Is", respond: failedRead(http.ErrNotSupported), check: wantMatch(errors.ErrUnsupported)},
 		{name: "body private identity", respond: failedRead(prefixJoin{private, &private}), check: func(t *testing.T, err error) {
 			t.Helper()
@@ -1202,7 +1369,7 @@ func boundaryCases() []networkCase {
 		{name: "timeout leaf with slice field", respond: func(*http.Request) (*http.Response, error) {
 			body := &failedBody{err: networkLeaf{v: []byte("leaf")}}
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
-		}, check: allOf(wantClass("timeout"), wantNetAnswer(true))},
+		}, check: allOf(wantClass("timeout"), wantFlagsLike(timeoutOnlyError{}))},
 		{name: "single unwrap cycle", cause: func(*http.Request) error {
 			return &singleCycle{}
 		}, check: wantClass("protocol error")},
@@ -1311,7 +1478,7 @@ func typedCases() []networkCase {
 		{name: "body timeout without temporary", respond: func(r *http.Request) (*http.Response, error) {
 			body := &failedBody{err: wrapError{err: errors.New(r.URL.String()), timeout: true}}
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
-		}, check: allOf(wantClass("timeout"), wantNetAnswer(true), wantNotTemporary)},
+		}, check: allOf(wantClass("timeout"), wantFlagsLike(timeoutOnlyError{}))},
 		{name: "body prefers network error", respond: func(*http.Request) (*http.Response, error) {
 			body := &failedBody{err: wrapError{err: temporaryError{}, timeout: true}}
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
@@ -1568,6 +1735,11 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	t.Parallel()
 	const defaultKey = "network-probe-key-2b6e"
 	cases := allCases(defaultKey)
+	checkFlagMatrix(t, steam.TransportCauseForTest, steam.DecodeCauseForTest)
+	t.Run("projection misses", func(t *testing.T) {
+		t.Parallel()
+		checkProjectionMisses(t, steam.TransportCauseForTest)
+	})
 	checkJSONTargets(t, steam.DecodeCauseForTest, nil)
 	cases = append(cases, decodeCases("steam", `{"response":{"player_count":`, `}}`, "int")...)
 	cases = append(cases, prefixCases(t, 0)...)
