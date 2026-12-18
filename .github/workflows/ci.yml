@@ -17,6 +17,10 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
+# Praetor engine that local hooks and Make targets run; .config/lefthook/engine.sh reads this pin.
+env:
+  PRAETOR_REF: 180573de3532bf3f2a6ab35735853da316287635
+
 permissions:
   contents: read
 
