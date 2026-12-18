@@ -357,3 +357,118 @@ func (c *authClient) parsedFieldURL(ctx context.Context) error {
 	// ruleid: request-url-in-later-error
 	return fmt.Errorf("get %v failed", c.parsed)
 }
+
+// savedThenReplaced copies an operation label, then replaces the variable with the request URL.
+func savedThenReplaced(ctx context.Context, operation, endpoint string) error {
+	saved := operation
+	operation = endpoint
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, operation, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	if req.ContentLength == 0 {
+		// ok: request-url-in-later-error
+		return fmt.Errorf("%s failed", saved)
+	}
+	return nil
+}
+
+// helperSavedThenReplaced does the same through the helper constructor.
+func helperSavedThenReplaced(ctx context.Context, operation, endpoint string) error {
+	saved := operation
+	operation = endpoint
+	req, err := newRequestWithContext(ctx, http.MethodGet, operation, nil)
+	if err != nil {
+		return err
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s %s failed", req.Method, saved)
+}
+
+// copyBuilds builds the request from the copy and reports the original.
+func copyBuilds(ctx context.Context, raw string) error {
+	saved := raw
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, saved, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	if req.ContentLength == 0 {
+		// ruleid: request-url-in-later-error
+		return fmt.Errorf("get %s", raw)
+	}
+	raw = "GET items"
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s failed", raw)
+}
+
+// helperCopyBuilds builds the request from the copy through the helper constructor.
+func helperCopyBuilds(ctx context.Context, raw string) error {
+	saved := raw
+	req, err := newRequestWithContext(ctx, http.MethodGet, saved, nil)
+	if err != nil {
+		return err
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("%s %s", req.Method, raw)
+}
+
+// copyReplacedFirst replaces the copy before it builds the request.
+func copyReplacedFirst(ctx context.Context, raw, endpoint string) error {
+	saved := raw
+	saved = endpoint
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, saved, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s %s", req.Method, raw)
+}
+
+// parsedSavedBefore copies the parsed URL text before building the request from it.
+func parsedSavedBefore(ctx context.Context, u *url.URL) error {
+	saved := u.String()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	if req.ContentLength == 0 {
+		// ruleid: request-url-in-later-error
+		return fmt.Errorf("get %s", saved)
+	}
+	saved = "GET items"
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s failed", saved)
+}
+
+// helperParsedAliasBefore aliases the parsed URL before the helper builds the request from its text.
+func helperParsedAliasBefore(ctx context.Context, u *url.URL) error {
+	saved := u
+	req, err := newRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return err
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("%s %v", req.Method, saved)
+}
+
+// parsedAliasBefore aliases the parsed URL before building the request from its text.
+func parsedAliasBefore(ctx context.Context, u *url.URL) error {
+	saved := u
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("%s %v", req.Method, saved)
+}
+
+// helperParsedSavedBefore copies the parsed URL text before the helper builds the request.
+func helperParsedSavedBefore(ctx context.Context, u *url.URL) error {
+	saved := u.String()
+	req, err := newRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return err
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("%s %s", req.Method, saved)
+}

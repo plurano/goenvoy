@@ -530,3 +530,47 @@ func (c *keyClient) logDo(ctx context.Context, logger *log.Logger, structured *s
 	}
 	return resp.Body.Close()
 }
+
+// namedBare returns the raw Do error through named results and a bare return.
+func (c *keyClient) namedBare(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		return
+	}
+	return
+}
+
+// namedBareRedacted sanitizes the named error before the bare return.
+func (c *keyClient) namedBareRedacted(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ok: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		err = c.redactError(err)
+		return
+	}
+	return
+}
+
+// namedBareTransportCause sanitizes the named error with transportCause before the bare return.
+func (c *keyClient) namedBareTransportCause(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ok: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		err = transportCause(err)
+		return
+	}
+	return
+}

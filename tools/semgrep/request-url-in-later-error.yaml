@@ -34,9 +34,62 @@ rules:
                   $SAVED = $URL
                   ...
                   $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $URL, $BODY)
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $URL.String(), $BODY)
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $URL.String(), $BODY)
+              - pattern: |
+                  $SAVED = $URL.String()
+                  ...
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $URL.String(), $BODY)
+              - pattern: |
+                  $SAVED = $URL.String()
+                  ...
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $URL.String(), $BODY)
+          # Why: a write to the constructor input between the copy and the call leaves the copy without the URL.
+          - pattern-not: |
+              $SAVED = $COPIED
+              ...
+              $URL = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
           - metavariable-regex:
               metavariable: $URL
               regex: ^\w+(\.\w+)*$
+          - focus-metavariable: $URL
+      # Why: when the copy builds the request, mark the original until a write replaces it.
+      - by-side-effect: true
+        exact: true
+        patterns:
+          - pattern-either:
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $SAVED, $BODY)
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $SAVED, $BODY)
+          # Why: a write to either value before the call means the request does not carry the original.
+          - pattern-not: |
+              $SAVED = $URL
+              ...
+              $SAVED = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $URL
+              ...
+              $URL = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^\w+$
           - focus-metavariable: $URL
       - patterns:
           - pattern-either:
