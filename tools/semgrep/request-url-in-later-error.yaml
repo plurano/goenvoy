@@ -62,11 +62,41 @@ rules:
               $URL, $SECOND = $OTHER
               ...
               $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $COPIED
+              ...
+              $URL, $SECOND, $THIRD = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $COPIED
+              ...
+              $FIRST, $URL = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $COPIED
+              ...
+              $FIRST, $URL, $THIRD = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $COPIED
+              ...
+              $URL, $SECOND = $OTHER, $MORE
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $COPIED
+              ...
+              $FIRST, $URL = $MORE, $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
           - metavariable-regex:
               metavariable: $URL
               regex: ^\w+(\.\w+)*$
           - focus-metavariable: $URL
-      # Why: a copy of compound URL text taken before a call built from the same text carries the URL.
+      # Why: a copy of compound URL text taken before a call built from the same text carries the URL; any write between them may change a part, so it ends the match.
       - exact: true
         patterns:
           - pattern-either:
@@ -78,11 +108,17 @@ rules:
                   $SAVED = $URL
                   ...
                   $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $URL, $BODY)
+          - pattern-not: |
+              $SAVED = $URL
+              ...
+              $WRITTEN = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
           - metavariable-regex:
               metavariable: $URL
               regex: ^(?!\w+(\.\w+)*$).*\W
           - focus-metavariable: $URL
-      # Why: when the copy builds the request, mark the original from the copy until a write replaces it; a write to either value before the call breaks the link.
+      # Why: when the copy builds the request, mark the original from the copy until a write replaces it; a write to either value before the call, breaks the link.
       - by-side-effect: true
         exact: true
         patterns:
@@ -111,6 +147,7 @@ rules:
               metavariable: $URL
               regex: ^\w+(\.\w+)*$
           - focus-metavariable: $URL
+      # Why: the request's URL field holds the same text as the constructor argument.
       - patterns:
           - pattern-either:
               - pattern-inside: |
@@ -159,6 +196,7 @@ rules:
               - pattern: $REQ, $ERR = http.NewRequestWithContext(...)
               - pattern: $REQ, $ERR = newRequestWithContext(...)
           - focus-metavariable: [$REQ]
+      # Why: the constructor error variable is reused for later errors, which carry no URL text.
       - by-side-effect: true
         patterns:
           - pattern-either:

@@ -495,13 +495,13 @@ func compoundSavedBefore(ctx context.Context, base, path string) error {
 	return fmt.Errorf("%s %s", req.Method, saved)
 }
 
-// build stands for a helper that turns an operation label into a request URL.
-func build(operation string) (string, error) { return "https://example.invalid/" + operation, nil }
+// buildURL stands for a helper that turns an operation label into a request URL.
+func buildURL(operation string) (string, error) { return "https://example.invalid/" + operation, nil }
 
 // tupleReplaced replaces the constructor input in a tuple assignment after the copy.
 func tupleReplaced(ctx context.Context, operation string) error {
 	saved := operation
-	operation, err := build(operation)
+	operation, err := buildURL(operation)
 	if err != nil {
 		return errors.New("build: invalid operation")
 	}
@@ -512,3 +512,66 @@ func tupleReplaced(ctx context.Context, operation string) error {
 	// ok: request-url-in-later-error
 	return fmt.Errorf("%s %s failed", req.Method, saved)
 }
+
+// compoundPartReplaced rewrites a part of the compound text between the copy and the call.
+func compoundPartReplaced(ctx context.Context, base, path string) error {
+	saved := base + path
+	base = "https://example.invalid"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s %s", req.Method, saved)
+}
+
+// tripleReplaced replaces the constructor input in a three-value assignment after the copy.
+func tripleReplaced(ctx context.Context, operation string) error {
+	saved := operation
+	operation, _, err := splitURL(operation)
+	if err != nil {
+		return errors.New("build: invalid operation")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, operation, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s %s failed", req.Method, saved)
+}
+
+// secondReplaced replaces the constructor input as the second value of an assignment.
+func secondReplaced(ctx context.Context, operation string) error {
+	saved := operation
+	err, operation := checkURL(operation)
+	if err != nil {
+		return errors.New("build: invalid operation")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, operation, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s %s failed", req.Method, saved)
+}
+
+// swapped swaps the constructor input with another value after the copy.
+func swapped(ctx context.Context, operation, endpoint string) error {
+	saved := operation
+	operation, endpoint = endpoint, operation
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, operation, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	if endpoint == "" {
+		return errors.New("no endpoint")
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s %s failed", req.Method, saved)
+}
+
+// splitURL stands for a helper with three results.
+func splitURL(operation string) (string, string, error) { return operation, "", nil }
+
+// checkURL stands for a helper that returns the error first.
+func checkURL(operation string) (error, string) { return nil, operation }
