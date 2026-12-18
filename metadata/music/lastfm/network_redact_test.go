@@ -2225,6 +2225,10 @@ func typedCases() []networkCase {
 			dns := &net.DNSError{Name: r.URL.String(), IsTimeout: true}
 			return &net.OpError{Op: "dial", Err: &os.SyscallError{Syscall: "connect", Err: dns}}
 		}, check: allOf(wantDNSTimeout(true, true), wantTypedTimeout)},
+		{name: "dial and syscall keep dns timeout over refusal and deadline", cause: func(r *http.Request) error {
+			dns := &net.DNSError{Name: r.URL.String(), IsTimeout: true, UnwrapErr: errors.Join(syscall.ECONNREFUSED, context.DeadlineExceeded)}
+			return &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: dns}}
+		}, check: allOf(wantRefused, wantSyscallCause, wantExtractedTimeoutRefused)},
 		{name: "dial keeps os deadline", cause: func(*http.Request) error {
 			return &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}
 		}, check: allOf(wantDial, wantDialOSDeadline)},
@@ -2561,6 +2565,32 @@ func wantRefused(t *testing.T, err error) {
 	wantDial(t, err)
 	if !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Errorf("error lost its refused dial cause: %v", err)
+	}
+}
+
+// wantExtractedTimeoutRefused checks the timeout answer and the refusal on the extracted dial and syscall, without the deadline.
+func wantExtractedTimeoutRefused(t *testing.T, err error) {
+	t.Helper()
+	var op *net.OpError
+	var call *os.SyscallError
+	if !errors.As(err, &op) || op == nil || !errors.As(err, &call) || call == nil {
+		t.Fatalf("missing dial or syscall error: %v", err)
+	}
+	wantTimeoutRefusedNoDeadline(t, "dial", op, op.Timeout())
+	wantTimeoutRefusedNoDeadline(t, "syscall", call, call.Timeout())
+}
+
+// wantTimeoutRefusedNoDeadline checks one extracted error for its timeout answer and the refusal, without the deadline.
+func wantTimeoutRefusedNoDeadline(t *testing.T, kind string, got error, timeout bool) {
+	t.Helper()
+	if !timeout {
+		t.Errorf("extracted %s lost its timeout answer", kind)
+	}
+	if !errors.Is(got, syscall.ECONNREFUSED) {
+		t.Errorf("extracted %s lost the refusal", kind)
+	}
+	if errors.Is(got, context.DeadlineExceeded) {
+		t.Errorf("extracted %s kept the context deadline", kind)
 	}
 }
 
