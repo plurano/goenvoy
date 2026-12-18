@@ -162,6 +162,42 @@ rules:
               $A.$FIELD = $OTHER
               ...
               $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A.$M(...).$N(...)
+              ...
+              $A = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A.$M(...).$N(...)
+              ...
+              $A.$FIELD = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A + $B
+              ...
+              $A, $MORE = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A + $B
+              ...
+              $B, $MORE = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A + $B
+              ...
+              $MORE, $A = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A + $B
+              ...
+              $MORE, $B = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
           - metavariable-regex:
               metavariable: $URL
               regex: ^(?!\w+(\.\w+)*$).*\W
@@ -205,6 +241,24 @@ rules:
                   $REQ, $ERR = newRequestWithContext(...)
                   ...
           - pattern-not-inside: |
+              $REQ = $OTHER
+              ...
+          - pattern: $REQ.URL
+      # Why: WithContext copies the request with the same URL, so the copy stays URL text until it is replaced again.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $REQ, $ERR = http.NewRequestWithContext(...)
+                  ...
+              - pattern-inside: |
+                  $REQ, $ERR = newRequestWithContext(...)
+                  ...
+          - pattern-inside: |
+              $REQ = $REQ.WithContext(...)
+              ...
+          - pattern-not-inside: |
+              $REQ = $REQ.WithContext(...)
+              ...
               $REQ = $OTHER
               ...
           - pattern: $REQ.URL
