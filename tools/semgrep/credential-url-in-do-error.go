@@ -684,3 +684,49 @@ func (c *keyClient) namedExplicitOnError(ctx context.Context) (resp *http.Respon
 	}
 	return
 }
+
+// namedErrorOnlyExplicit returns one explicit value when Do fails, so the bare return runs only on success.
+func (c *keyClient) namedErrorOnlyExplicit(ctx context.Context) (err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	var resp *http.Response
+	// ok: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		return transportCause(err)
+	}
+	err = resp.Body.Close()
+	return
+}
+
+// namedErrorFirst names err before another result.
+func (c *keyClient) namedErrorFirst(ctx context.Context) (err error, n int) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL"), 0
+	}
+	var resp *http.Response
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		return
+	}
+	return resp.Body.Close(), 1
+}
+
+// namedNestedRedactor wraps the redacted error, which keeps no URL.
+func (c *keyClient) namedNestedRedactor(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ok: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		err = fmt.Errorf("request: %w", transportCause(err))
+		return
+	}
+	return
+}
