@@ -2,6 +2,9 @@ package googlebooks
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,8 +14,11 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/golusoris/goenvoy/metadata"
 )
@@ -63,13 +69,13 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, v any)
 
 	resp, err := c.HTTPClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("googlebooks: request: %w", transportCause(err))
+		return fmt.Errorf("googlebooks: request: %w", transportCause(err, true))
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("googlebooks: read response: %w", err)
+		return fmt.Errorf("googlebooks: read response: %w", transportCause(err, false))
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -77,7 +83,7 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, v any)
 	}
 
 	if err := json.Unmarshal(body, v); err != nil {
-		return fmt.Errorf("googlebooks: decode response: %w", err)
+		return fmt.Errorf("googlebooks: decode response: %w", decodeCause(err, v))
 	}
 	return nil
 }
@@ -103,13 +109,13 @@ func (c *Client) post(ctx context.Context, path string, params url.Values) error
 
 	resp, err := c.HTTPClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("googlebooks: request: %w", transportCause(err))
+		return fmt.Errorf("googlebooks: request: %w", transportCause(err, true))
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("googlebooks: read response: %w", err)
+		return fmt.Errorf("googlebooks: read response: %w", transportCause(err, false))
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -333,403 +339,1004 @@ func (c *Client) GetSeriesMembers(ctx context.Context, seriesID string) (*Volume
 	return &resp, nil
 }
 
-// withheldError replaces a request failure cause whose text may repeat the request URL; it keeps only whether that cause was a timeout.
-type withheldError struct{ timeout bool }
-
-// Error reports that the cause was withheld.
-func (withheldError) Error() string {
-	return "transport failed; cause withheld because it may repeat the request URL"
+// withheldError replaces a foreign error with a fixed class and independently printable causes.
+type withheldError struct {
+	publicCause
+	timeout, temporary bool
 }
 
-// Timeout reports whether the withheld cause was a timeout.
-func (e withheldError) Timeout() bool { return e.timeout }
+// publicCause retains safe matches without masking a joined network error.
+type publicCause struct {
+	class     string
+	causes    []error
+	projected []error
+	match     func(error) bool
+	network   *withheldError
+}
 
-// Temporary reports the same as Timeout, as net/http timeout errors do.
-func (e withheldError) Temporary() bool { return e.timeout }
+// Error returns the failure class.
+func (e *publicCause) Error() string { return e.class }
 
-// transportCause returns the cause of a failed request, rebuilt from parts that cannot repeat the request URL, with the timeout answer and the context and EOF matches of the original cause.
-// Why: url.Error repeats the request URL, whose query may hold an API key; a redirect or a custom transport can put it into other causes too, such as a malformed Location, the host of a failed lookup or any text field of a network error.
-func transportCause(err error) error {
-	tree := causeTree(err)
-	for i, node := range tree {
-		if _, ok := node.err.(*url.Error); ok { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
-			original := below(tree, i)
-			timeout := timeoutAnswer(tree, i)
-			return netAnswered(classified(rebuiltCause(original), timeout, original), timeout)
+// Timeout reports the network answer, using trusted flags after truncation.
+func (e *withheldError) Timeout() bool { return e.timeout }
+
+// Temporary reports the network answer, using trusted flags after truncation.
+func (e *withheldError) Temporary() bool { return e.temporary }
+
+// Is consults the private snapshot without exposing its nodes to formatting, As or Unwrap.
+func (e *publicCause) Is(target error) (match bool) {
+	defer func() {
+		if recover() != nil { //nolint:forbidigo // Why: a foreign Is method can panic on the caller's target.
+			match = false
 		}
-	}
-	return err
+	}()
+	return e.match != nil && e.match(target)
 }
 
-// maxCauses bounds the causes read from one transport error.
-const maxCauses = 64
-
-// causeNode is one cause of a transport error, its depth below that error and whether no typed nil cause sits below it.
-type causeNode struct {
-	err   error
-	depth int
-	clean bool
-}
-
-// causeTree returns err and its causes in the order errors.As reads them, at most maxCauses causes in at most 2*maxCauses visits, without typed nil causes; a cause with a typed nil or an unread cause below it is not clean.
-// Why: a custom transport can return a typed nil error whose methods panic when read, even inside errors.As and errors.Is, and recover is allowed only in round trippers and JSON decoders.
-func causeTree(err error) []causeNode {
-	type pending struct {
-		err    error
-		parent int
-		depth  int
-	}
-	tree := make([]causeNode, 0, 8)
-	parents := make([]int, 0, 8)
-	stack := []pending{{err: err, parent: -1}}
-	for visits := 0; len(stack) > 0 && len(tree) < maxCauses && visits < 2*maxCauses; visits++ {
-		top := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if top.err == nil {
-			continue
-		}
-		if typedNil(top.err) {
-			markUnclean(tree, parents, top.parent)
-			continue
-		}
-		parents = append(parents, top.parent)
-		tree = append(tree, causeNode{err: top.err, depth: top.depth, clean: true})
-		causes := directCauses(top.err)
-		for k := min(len(causes), maxCauses) - 1; k >= 0; k-- {
-			stack = append(stack, pending{err: causes[k], parent: len(tree) - 1, depth: top.depth + 1})
-		}
-	}
-	for _, left := range stack {
-		if left.err != nil {
-			// Why: a cause left unread can be a typed nil, so the causes above it are not known to be clean; finished branches keep theirs.
-			markUnclean(tree, parents, left.parent)
-		}
-	}
-	return tree
-}
-
-// typedNil reports whether err holds a nil pointer, map, slice, channel or function.
-func typedNil(err error) bool {
-	v := reflect.ValueOf(err)
-	k := v.Kind()
-	return (k == reflect.Pointer || k == reflect.Map || k == reflect.Slice || k == reflect.Chan || k == reflect.Func || k == reflect.UnsafePointer) && v.IsNil()
-}
-
-// markUnclean marks tree[i] and every cause above it as not clean; it stops at a cause already marked, whose causes above are marked too.
-func markUnclean(tree []causeNode, parents []int, i int) {
-	for steps := 0; i >= 0 && tree[i].clean && steps < maxCauses; steps++ {
-		tree[i].clean = false
-		i = parents[i]
-	}
-}
-
-// directCauses returns the causes err unwraps to, as errors.As reads them.
-func directCauses(err error) []error {
-	switch e := err.(type) { //nolint:errorlint // Why: reads one cause; causeTree walks the rest.
-	case interface{ Unwrap() error }:
-		return []error{e.Unwrap()}
-	case interface{ Unwrap() []error }:
-		return e.Unwrap()
+// Unwrap exposes a single cause directly and joins independent causes in recorded order.
+func (e *publicCause) Unwrap() error {
+	switch len(e.causes) {
+	case 0:
+		return nil
+	case 1:
+		return e.causes[0]
 	default:
+		return errors.Join(e.causes...)
+	}
+}
+
+// As exposes rebuilt custom diagnostics without adding their children to the Is tree.
+func (e *publicCause) As(target any) bool {
+	if p, ok := target.(*net.Error); ok && e.network != nil {
+		*p = e.network
+		return true
+	}
+	for _, node := range e.projected {
+		if assignProjection(node, target) {
+			return true
+		}
+	}
+	return false
+}
+
+// transportCause classifies a request or response failure without formatting it.
+func transportCause(err error, request bool) error {
+	var failure withheldError
+	return failure.classify(err, request, false, nil)
+}
+
+// decodeCause exposes only rebuilt JSON errors from the bounded walk.
+func decodeCause(err error, dst any) error {
+	var failure withheldError
+	return failure.classify(err, false, true, dst)
+}
+
+// timeoutCause exposes a timeout answer without adding a Temporary method.
+type timeoutCause struct {
+	publicCause
+	timeout bool
+}
+
+// Timeout reports the independent timeout answer.
+func (e *timeoutCause) Timeout() bool { return e.timeout }
+
+// temporaryCause exposes a retry answer without adding a Timeout method.
+type temporaryCause struct {
+	publicCause
+	temporary bool
+}
+
+// Temporary reports the first independent retry answer.
+func (e *temporaryCause) Temporary() bool { return e.temporary }
+
+// jsonMatch preserves a first typed nil through As without exposing an unprintable child.
+func jsonMatch[T error](node error, complete bool, e *publicCause) T {
+	match, ok := node.(T) //nolint:errorlint // Why: errors.As would traverse the original children again.
+	if !ok && (!complete || !customAs(node, &match)) {
+		var zero T
+		return zero
+	}
+	if nilCause(match) && !slices.ContainsFunc(e.causes, func(cause error) bool {
+		return reflect.TypeOf(cause) == reflect.TypeOf(match)
+	}) {
+		e.projected = append(e.projected, match)
+	}
+	return match
+}
+
+// jsonCauses rebuilds each matching decoder error in visitation order.
+func (w *transportWalk) jsonCauses(e *publicCause, dst any) {
+	e.projected = slices.DeleteFunc(e.causes, func(cause error) bool {
+		_, ok := cause.(syscall.Errno) //nolint:errorlint // Why: only direct allowlisted values qualify.
+		return !ok
+	})
+	e.causes = nil
+	types := jsonDestinationTypes(dst)
+	for i, node := range w.nodes {
+		if i+1 == w.nilTypePosition {
+			node = (*json.UnmarshalTypeError)(nil)
+		}
+		if orig := jsonMatch[*json.SyntaxError](node, w.complete, e); orig != nil {
+			syntax := new(json.SyntaxError)
+			if types != nil {
+				syntax.Offset = orig.Offset
+			}
+			e.causes = append(e.causes, syntax)
+		}
+		types.appendCauses(e, node, w.complete)
+	}
+}
+
+// appendCauses rebuilds type-bearing diagnostics only for checked destination types.
+func (types jsonTypes) appendCauses(e *publicCause, node error, complete bool) {
+	if orig := jsonMatch[*json.UnmarshalTypeError](node, complete, e); orig != nil && types.keepMismatch(orig) {
+		e.causes = append(e.causes, jsonTypeCause(orig))
+	}
+	if orig := jsonMatch[*json.UnmarshalFieldError](node, complete, e); orig != nil && types.keep(orig.Type) { //nolint:staticcheck // Why: custom decoders can still return this deprecated error.
+		e.causes = append(e.causes, &json.UnmarshalFieldError{Type: orig.Type}) //nolint:staticcheck // Why: preserve errors.As compatibility without response fields.
+	}
+	if orig := jsonMatch[*json.InvalidUnmarshalError](node, complete, e); orig != nil && types.keep(orig.Type) {
+		e.causes = append(e.causes, &json.InvalidUnmarshalError{Type: orig.Type})
+	}
+}
+
+// jsonTypeCause keeps exact kind names and omits literals and field paths.
+func jsonTypeCause(orig *json.UnmarshalTypeError) error {
+	cause := &json.UnmarshalTypeError{Type: orig.Type, Offset: orig.Offset}
+	switch orig.Value {
+	case "bool", "number", "string", "array", "object", "null":
+		cause.Value = orig.Value
+	}
+	return cause
+}
+
+// jsonDestinationLimit bounds static type visits, including repeated fields.
+// Why: Navidrome needs 130 static entries and server data cannot grow the tree.
+const jsonDestinationLimit = 256
+
+// jsonTypes contains the static destination types, or nil for an untrusted tree.
+type jsonTypes map[reflect.Type]bool
+
+// jsonDestinationTypes visits each distinct type once, including recursive fields.
+func jsonDestinationTypes(dst any) jsonTypes {
+	root := reflect.TypeOf(dst)
+	if root == nil {
 		return nil
 	}
-}
-
-// below returns the causes under tree[i].
-func below(tree []causeNode, i int) []causeNode {
-	for end := i + 1; end < len(tree); end++ {
-		if tree[end].depth <= tree[i].depth {
-			return tree[i+1 : end]
+	types := make(jsonTypes)
+	nodes := []reflect.Type{root}
+	for i := 0; i < len(nodes); i++ {
+		t := nodes[i]
+		if types[t] {
+			continue
+		}
+		if customJSONDecoder(t) {
+			return nil
+		}
+		types[t] = true
+		nodes = appendJSONChildren(nodes, t)
+		if nodes == nil || len(nodes) >= jsonDestinationLimit {
+			return nil
 		}
 	}
-	return tree[i+1:]
+	return types
 }
 
-// timeoutAnswer returns what the Timeout method of tree[i] returns: url, dial and syscall errors pass the question to their cause, a DNS error answers from its field and any other cause is asked only when clean.
-func timeoutAnswer(tree []causeNode, i int) bool {
-	for range maxCauses {
-		switch e := tree[i].err.(type) { //nolint:errorlint // Why: reads one cause; causeTree walks the rest.
-		case *url.Error, *net.OpError, *os.SyscallError:
-			if i+1 == len(tree) || tree[i+1].depth != tree[i].depth+1 {
-				return false
+// appendJSONChildren bounds field expansion before allocating space for a wide struct.
+func appendJSONChildren(nodes []reflect.Type, t reflect.Type) []reflect.Type {
+	switch t.Kind() {
+	case reflect.Array, reflect.Slice, reflect.Pointer, reflect.Chan:
+		return append(nodes, t.Elem())
+	case reflect.Map:
+		return append(nodes, t.Key(), t.Elem())
+	case reflect.Struct:
+		if t.NumField() >= jsonDestinationLimit-len(nodes) {
+			return nil
+		}
+		for i := range t.NumField() {
+			nodes = append(nodes, t.Field(i).Type)
+		}
+	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128,
+		reflect.Func, reflect.Interface, reflect.String, reflect.UnsafePointer:
+		return nodes
+	case reflect.Invalid:
+		return nil
+	}
+	return nodes
+}
+
+// customJSONDecoder checks both method sets except for the two trusted standard decoders.
+func customJSONDecoder(t reflect.Type) bool {
+	// Why: pointer receivers are checked when the walk reaches their element.
+	if t.Kind() == reflect.Pointer || t == reflect.TypeFor[time.Time]() || t == reflect.TypeFor[json.RawMessage]() {
+		return false
+	}
+	for _, candidate := range [...]reflect.Type{t, reflect.PointerTo(t)} {
+		if candidate.Implements(reflect.TypeFor[json.Unmarshaler]()) ||
+			candidate.Implements(reflect.TypeFor[encoding.TextUnmarshaler]()) || jsonFromDecoder(candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+// jsonFromDecoder checks the v2 method signature without importing a Go 1.27 package on Go 1.26.
+func jsonFromDecoder(t reflect.Type) bool {
+	m, ok := t.MethodByName("UnmarshalJSONFrom")
+	if !ok {
+		return false
+	}
+	// Why: json.Number exposes the decoder parameter exactly when the v2 API is enabled.
+	ref, ok := reflect.TypeFor[*json.Number]().MethodByName("UnmarshalJSONFrom")
+	if !ok {
+		return true
+	}
+	receiver := 1
+	if t.Kind() == reflect.Interface {
+		receiver = 0
+	}
+	return m.Type.NumIn() == receiver+1 && m.Type.In(receiver) == ref.Type.In(1) &&
+		m.Type.NumOut() == 1 && m.Type.Out(0) == reflect.TypeFor[error]()
+}
+
+// keepMismatch also permits the decoder's float64 overflow for an empty interface.
+func (types jsonTypes) keepMismatch(orig *json.UnmarshalTypeError) bool {
+	if orig.Type == reflect.TypeFor[float64]() && strings.HasPrefix(orig.Value, "number ") {
+		for t := range types {
+			if t.Kind() == reflect.Interface && t.NumMethod() == 0 {
+				return true
 			}
-			i++
-		case *net.DNSError:
-			return e.IsTimeout
-		case interface{ Timeout() bool }:
-			return tree[i].clean && e.Timeout()
-		default:
+		}
+	}
+	return types.keep(orig.Type)
+}
+
+// keep rejects foreign implementations before lookup and checks only the printed type.
+func (types jsonTypes) keep(t reflect.Type) bool {
+	// Why: a foreign reflect.Type can be unhashable or embed a nil implementation.
+	if reflect.TypeOf(t) != reflect.TypeOf(reflect.TypeFor[int]()) || !types[t] {
+		return false
+	}
+	nodes := []reflect.Type{t}
+	for i := 0; i < len(nodes); i++ {
+		node := nodes[i]
+		if node.Name() != "" {
+			continue
+		}
+		nodes = appendTypeChildren(nodes, node)
+		if nodes == nil || len(nodes) > transportLimit {
 			return false
 		}
 	}
-	return false
+	return true
 }
 
-// treeTimeout returns the timeout answer of the first cause in tree with a Timeout method, as errors.As finds it, or false.
-func treeTimeout(tree []causeNode) bool {
-	for i, node := range tree {
-		if _, ok := node.err.(interface{ Timeout() bool }); ok {
-			return timeoutAnswer(tree, i)
-		}
-	}
-	return false
-}
-
-// treeMatches reports whether a cause in tree is target or, when clean, says through its Is method that it is.
-func treeMatches(tree []causeNode, target error) bool {
-	for _, node := range tree {
-		if node.err == target { //nolint:errorlint // Why: causeTree lists each cause; errors.Is would read past a typed nil.
-			return true
-		}
-		if is, ok := node.err.(interface{ Is(error) bool }); ok && node.clean && is.Is(target) {
-			return true
-		}
-	}
-	return false
-}
-
-// rebuiltCause returns the causes in tree rebuilt from parts that cannot repeat the request URL, in their original nesting and order, or what withheldOr returns when none is kept.
-// Why: a custom transport can join any causes at any level; rebuilding each cause over its own rebuilt causes keeps every kept cause in its branch, where selecting some would drop the others.
-func rebuiltCause(tree []causeNode) error {
-	built := make([]error, len(tree))
-	for i := len(tree) - 1; i >= 0; i-- {
-		built[i] = rebuiltNode(tree, i, keptBelow(tree, i, built))
-	}
-	return withheldOr(joined(keptBelow(tree, -1, built)), tree)
-}
-
-// classified returns cause, or a transportError around it when the original causes gave another timeout answer, through a Timeout method or through net.Error, or matched a keptSentinels entry that cause does not.
-func classified(cause error, timeout bool, original []causeNode) error {
-	missing := missingSentinels(cause, original)
-	if timeout == timeoutOf(cause) && timeout == netTimeoutOf(cause) && len(missing) == 0 {
-		return cause
-	}
-	return &transportError{cause: cause, timeout: timeout, sentinels: missing}
-}
-
-// levelCause returns cause, classified, for the Err field of a rebuilt dial or syscall error whose original answered timeout, wrapped once more when the rebuilt error, which reads only its immediate cause, would answer otherwise.
-func levelCause(cause error, timeout bool, original []causeNode) error {
-	kept := classified(cause, timeout, original)
-	immediate := false
-	if t, ok := kept.(interface{ Timeout() bool }); ok {
-		immediate = t.Timeout()
-	}
-	if immediate == timeout {
-		return kept
-	}
-	return &transportError{cause: kept, timeout: timeout}
-}
-
-// missingSentinels returns the keptSentinels entries that original matches and cause, which may be nil, does not.
-func missingSentinels(cause error, original []causeNode) []error {
-	missing := make([]error, 0, 5)
-	for _, known := range keptSentinels() {
-		if treeMatches(original, known) && !errors.Is(cause, known) {
-			missing = append(missing, known)
-		}
-	}
-	return missing
-}
-
-// netAnswered returns cause, or a transportError around it when no net.Error in it answers the timeout question, as the url.Error it replaces does.
-func netAnswered(cause error, timeout bool) error {
-	var netErr net.Error
-	if errors.As(cause, &netErr) {
-		return cause
-	}
-	return &transportError{cause: cause, timeout: timeout}
-}
-
-// transportError is a rebuilt cause that keeps the timeout answer and the sentinel matches of the original cause.
-type transportError struct {
-	cause     error
-	timeout   bool
-	sentinels []error
-}
-
-// Error returns the text of the rebuilt cause.
-func (e *transportError) Error() string { return e.cause.Error() }
-
-// Timeout reports whether the original cause was a timeout.
-func (e *transportError) Timeout() bool { return e.timeout }
-
-// Temporary reports the same as Timeout, as net/http timeout errors do.
-func (e *transportError) Temporary() bool { return e.timeout }
-
-// Unwrap returns the rebuilt cause and the sentinels the original cause matched that the rebuilt cause does not.
-func (e *transportError) Unwrap() []error { return append([]error{e.cause}, e.sentinels...) }
-
-// keptBelow returns the rebuilt causes in built that are not nil, of the causes directly below tree[i], or of the top causes of tree when i is -1, in original order.
-func keptBelow(tree []causeNode, i int, built []error) []error {
-	if len(tree) == 0 {
+// appendTypeChildren rejects unnamed structs and arrays and bounds wide function signatures before copying.
+func appendTypeChildren(nodes []reflect.Type, t reflect.Type) []reflect.Type {
+	switch t.Kind() {
+	case reflect.Invalid, reflect.Struct, reflect.Array:
 		return nil
-	}
-	start, end, depth := 0, len(tree), tree[0].depth
-	if i >= 0 {
-		start, end, depth = i+1, i+1+len(below(tree, i)), tree[i].depth+1
-	}
-	kept := make([]error, 0, 2)
-	for j := start; j < end; j++ {
-		if tree[j].depth == depth && built[j] != nil {
-			kept = append(kept, built[j])
+	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128,
+		reflect.Interface, reflect.String, reflect.UnsafePointer:
+		return nodes
+	case reflect.Pointer, reflect.Slice, reflect.Chan:
+		return append(nodes, t.Elem())
+	case reflect.Map:
+		return append(nodes, t.Key(), t.Elem())
+	case reflect.Func:
+		if t.NumIn()+t.NumOut() > transportLimit-len(nodes) {
+			return nil
 		}
-	}
-	return kept
-}
-
-// joined returns the errors in errs that are not nil: nil when none is left, the error itself when one is left, else their join.
-func joined(errs []error) error {
-	kept := make([]error, 0, len(errs))
-	for _, err := range errs {
-		if err != nil {
-			kept = append(kept, err)
+		for i := range t.NumIn() {
+			nodes = append(nodes, t.In(i))
 		}
-	}
-	if len(kept) == 1 {
-		return kept[0]
-	}
-	return errors.Join(kept...)
-}
-
-// rebuiltNode returns tree[i] rebuilt over kept, its own rebuilt causes: a dial, syscall or DNS error with known parts, a kept errno, nil for any other errno, or what rebuiltOther returns for any other cause.
-func rebuiltNode(tree []causeNode, i int, kept []error) error {
-	inner := joined(kept)
-	switch e := tree[i].err.(type) { //nolint:errorlint // Why: causeTree lists each cause; errors.As would read past a typed nil.
-	case *net.OpError:
-		return rebuiltDial(tree, i, e, inner)
-	case *os.SyscallError:
-		return rebuiltSyscall(tree, i, e, inner)
-	case *net.DNSError:
-		return rebuiltDNS(e, inner, below(tree, i))
-	case syscall.Errno:
-		if keptErrno(e) {
-			return e
+		for i := range t.NumOut() {
+			nodes = append(nodes, t.Out(i))
 		}
-		return nil
-	}
-	return rebuiltOther(tree[i].err, kept)
-}
-
-// rebuiltOther returns err when it is a kept sentinel, a join of kept when err holds several causes and kept is not empty, else kept joined, or nil.
-// Why: a join stays a join even with one kept cause, so a caller that looks for it still finds it; a single-cause wrapper adds none.
-func rebuiltOther(err error, kept []error) error {
-	for _, known := range keptSentinels() {
-		if err == known { //nolint:errorlint // Why: causeTree lists each cause; errors.Is would read past a typed nil.
-			return known
-		}
-	}
-	if _, multi := err.(interface{ Unwrap() []error }); multi && len(kept) > 0 {
-		return errors.Join(kept...)
-	}
-	return joined(kept)
-}
-
-// rebuiltDial returns opErr, the dial error at i in tree, with known words, port-only addresses and, as its cause, inner, classified against its own original causes.
-func rebuiltDial(tree []causeNode, i int, opErr *net.OpError, inner error) error {
-	op := knownWord(opErr.Op, "dial", "read", "write", "close", "proxyconnect", "local error", "remote error")
-	network := knownWord(opErr.Net, "tcp", "tcp4", "tcp6", "udp", "udp4", "udp6", "ip", "ip4", "ip6", "unix")
-	sub := below(tree, i)
-	// Why: errors.As hands callers this dial error, so its cause keeps the original's timeout answer.
-	return &net.OpError{Op: op, Net: network, Source: portAddr(opErr.Source), Addr: portAddr(opErr.Addr), Err: levelCause(withheldOr(inner, sub), timeoutAnswer(tree, i), sub)}
-}
-
-// rebuiltSyscall returns sysErr, the syscall error at i in tree, with a known name and, as its cause, inner, classified against its own original causes.
-func rebuiltSyscall(tree []causeNode, i int, sysErr *os.SyscallError, inner error) error {
-	name := knownWord(sysErr.Syscall, "connect", "connectex", "read", "write", "wsarecv", "wsasend", "recvfrom", "sendto", "socket", "setsockopt", "getsockopt")
-	sub := below(tree, i)
-	// Why: errors.As hands callers this syscall error, so its cause keeps the original's timeout answer.
-	return &os.SyscallError{Syscall: name, Err: levelCause(withheldOr(inner, sub), timeoutAnswer(tree, i), sub)}
-}
-
-// rebuiltDNS returns dnsErr without its host and server, with a known text, its own flags and, as its cause, inner joined with the kept sentinels that sub, its original causes, matches and inner does not.
-func rebuiltDNS(dnsErr *net.DNSError, inner error, sub []causeNode) error {
-	text := knownWord(dnsErr.Err, "no such host", "server misbehaving", "i/o timeout", "lame referral", "no answer from DNS server", "cannot unmarshal DNS message", "invalid DNS response", "no suitable address found")
-	unwrap := joined(append([]error{inner}, missingSentinels(inner, sub)...))
-	// Why: levelCause and classified keep a wrapper's own timeout answer on the error they return, so the DNS error keeps its own flag.
-	return &net.DNSError{Err: text, Name: "(host withheld)", IsTimeout: dnsErr.IsTimeout, IsTemporary: dnsErr.IsTemporary, IsNotFound: dnsErr.IsNotFound, UnwrapErr: unwrap}
-}
-
-// keptErrno reports whether errno is below 1<<16, as Linux and Windows socket errors are, or is syscall.ECONNREFUSED, which Windows Go sets at 1<<29 and above.
-// Why: a larger value can carry key bytes into the text and errors.As, so it is left out.
-func keptErrno(errno syscall.Errno) bool {
-	return errno < 1<<16 || errno == syscall.ECONNREFUSED
-}
-
-// withheldOr returns inner, or when it is nil the sentinels that tree matches, or a withheldError that keeps the timeout signal of tree.
-func withheldOr(inner error, tree []causeNode) error {
-	if inner != nil {
-		return inner
-	}
-	if known := sentinelCause(tree); known != nil {
-		return known
-	}
-	return withheldError{timeout: treeTimeout(tree)}
-}
-
-// keptSentinels returns the sentinels a rebuilt cause keeps matching: the context and OS deadlines, cancel and the EOF errors.
-func keptSentinels() [5]error {
-	return [...]error{context.DeadlineExceeded, os.ErrDeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF, io.EOF}
-}
-
-// sentinelCause returns the keptSentinels entries that tree matches, joined when there are several, or nil.
-func sentinelCause(tree []causeNode) error {
-	found := make([]error, 0, 5)
-	for _, known := range keptSentinels() {
-		if treeMatches(tree, known) {
-			found = append(found, known)
-		}
-	}
-	if len(found) == 1 {
-		return found[0]
-	}
-	return errors.Join(found...)
-}
-
-// timeoutOf reports whether a rebuilt cause, or a cause it wraps, says it is a timeout; like url.Error, it needs only a Timeout method.
-func timeoutOf(err error) bool {
-	var timeout interface{ Timeout() bool }
-	return errors.As(err, &timeout) && timeout.Timeout()
-}
-
-// netTimeoutOf reports whether the first net.Error in a rebuilt cause says it is a timeout.
-func netTimeoutOf(err error) bool {
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout()
-}
-
-// knownWord returns s when it is empty or one of words, the values the standard library writes into that field, else a placeholder.
-func knownWord(s string, words ...string) string {
-	if s == "" {
-		return s
-	}
-	for _, w := range words {
-		if s == w {
-			return s
-		}
-	}
-	return "(withheld)"
-}
-
-// portAddr returns a TCP or UDP address with only the port of addr in the TCP and UDP range, else nil.
-// Why: a custom transport can put key bytes into any IP, even a well-formed one, or into a zone, and errors.As hands the address to callers.
-func portAddr(addr net.Addr) net.Addr {
-	switch a := addr.(type) {
-	case *net.TCPAddr:
-		if a != nil {
-			return &net.TCPAddr{Port: portOf(a.Port)}
-		}
-	case *net.UDPAddr:
-		if a != nil {
-			return &net.UDPAddr{Port: portOf(a.Port)}
-		}
+		return nodes
 	}
 	return nil
 }
 
-// portOf returns port when it fits the TCP and UDP range, else 0.
-func portOf(port int) int {
-	if port < 0 || port > 65535 {
-		return 0
+// classify rebuilds safe causes and preserves independent flag lookups. After a panic, the matcher
+// retains visited identities and errno aliases. If the walk completed, it can still
+// call foreign Is methods, even after a panic in Timeout.
+func (e *withheldError) classify(err error, request, decoding bool, dst any) (result error) {
+	var walk transportWalk
+	e.match = walk.matches
+	defer func() {
+		if recover() != nil { //nolint:forbidigo // Why: foreign methods can dereference typed nils (principles rule 1).
+			*e = withheldError{publicCause: publicCause{class: "connection failed", match: e.match}}
+			result = e
+			if !request {
+				result = &e.publicCause
+			}
+		}
+	}()
+
+	walk.visit(err)
+	flags := walk.networkAnswers(request)
+	if request && len(walk.identities) > 0 && !flags.network.found {
+		flags.network = flagAnswer{found: true, timeout: flags.timer.timeout, temporary: flags.retry.temporary}
+		flags.direct = flags.network
+		flags.timer.found, flags.retry.found = true, true
 	}
-	return port
+	// Why: sequential Unwrap callers expect cancellation before EOF when both are present.
+	if walk.matches(context.Canceled) {
+		e.causes = append(e.causes, context.Canceled)
+	}
+	if walk.matches(io.EOF) {
+		e.causes = append(e.causes, io.EOF)
+	}
+	connection := e.networkCauses(&walk) || walk.onlyDroppedLeaves()
+	e.class = walk.transportClass(e.causes, flags, connection)
+	if decoding {
+		walk.jsonCauses(&e.publicCause, dst)
+	} else {
+		walk.trustCauses(&e.publicCause)
+	}
+	return e.withFlags(flags)
+}
+
+// transportLimit bounds each error walk and each printed JSON type.
+const transportLimit = 64
+
+// transportWalk records visited nodes in depth-first order and trusted flags on truncation.
+type transportWalk struct {
+	nodes                        []error
+	depths                       []int
+	identities                   []error
+	complete, timeout, temporary bool
+	droppedRoot, hasLeafFlags    bool
+	nilTypePosition              int
+}
+
+// flagAnswer distinguishes a missing interface from a negative answer.
+type flagAnswer struct {
+	found, timeout, temporary bool
+}
+
+// flagMatches records each lookup independently in traversal order.
+type flagMatches struct {
+	network, direct, timer, retry flagAnswer
+}
+
+// networkAnswers snapshots the first answer for each interface without replaying Unwrap.
+func (w *transportWalk) networkAnswers(request bool) flagMatches {
+	if !w.complete {
+		trusted := flagAnswer{found: request || w.hasLeafFlags, timeout: w.timeout, temporary: w.temporary}
+		return flagMatches{network: trusted, direct: trusted, timer: trusted, retry: trusted}
+	}
+	var flags flagMatches
+	flags.network, flags.direct = w.networkFlags()
+	var timer interface{ Timeout() bool }
+	if matchFlag(w, &timer) && timer != nil {
+		flags.timer = flagAnswer{found: true, timeout: timer.Timeout()}
+	}
+	var retry interface{ Temporary() bool }
+	if matchFlag(w, &retry) && retry != nil {
+		flags.retry = flagAnswer{found: true, temporary: retry.Temporary()}
+	}
+	return flags
+}
+
+// networkFlags separates an exact custom As match from the first structural network match.
+func (w *transportWalk) networkFlags() (first, direct flagAnswer) {
+	snapshot := func(network net.Error) flagAnswer {
+		var retry interface{ Temporary() bool } = network
+		return flagAnswer{found: true, timeout: network.Timeout(), temporary: retry.Temporary()}
+	}
+	for _, node := range w.nodes {
+		var network net.Error
+		if assignMatch(node, &network) {
+			direct = snapshot(network)
+			if !first.found {
+				first = direct
+			}
+			break
+		}
+		if !first.found && customAs(node, &network) && network != nil {
+			first = snapshot(network)
+		}
+	}
+	return first, direct
+}
+
+// withFlags exposes only the methods found, leaving missing answers to later joined errors.
+func (e *withheldError) withFlags(flags flagMatches) error {
+	cause := e.publicCause
+	if flags.direct.found {
+		e.timeout, e.temporary = flags.direct.timeout, flags.direct.temporary
+		if flags.network == flags.direct && flags.timer.timeout == e.timeout && flags.retry.temporary == e.temporary {
+			return e
+		}
+		cause = publicCause{class: e.class, causes: []error{e}}
+	}
+	if flags.network != flags.direct {
+		// Why: a custom As can supply net.Error without supplying the same answer to caller-defined interfaces.
+		cause.network = &withheldError{publicCause: e.publicCause, timeout: flags.network.timeout, temporary: flags.network.temporary}
+	}
+	if flags.retry.found {
+		retry := &temporaryCause{publicCause: cause, temporary: flags.retry.temporary}
+		if !flags.timer.found {
+			return retry
+		}
+		cause = publicCause{class: e.class, causes: []error{retry}}
+	}
+	if flags.timer.found {
+		return &timeoutCause{publicCause: cause, timeout: flags.timer.timeout}
+	}
+	return &cause
+}
+
+// keepLeafFlags collects only standard flags after an incomplete walk.
+func (w *transportWalk) keepLeafFlags(err error) {
+	switch node := err.(type) { //nolint:errorlint // Why: inspect only this visited node without invoking foreign methods.
+	case syscall.Errno:
+		w.keepFlags(node.Timeout(), node.Temporary())
+	case *net.DNSError:
+		w.keepFlags(node.IsTimeout, node.IsTemporary || node.IsTimeout)
+	default:
+		if sameError(err, os.ErrDeadlineExceeded) || sameError(err, context.DeadlineExceeded) {
+			w.keepFlags(true, true)
+		}
+	}
+}
+
+// keepFlags accumulates independent answers from visited standard library leaves.
+func (w *transportWalk) keepFlags(timeout, temporary bool) {
+	w.hasLeafFlags = true
+	w.timeout = w.timeout || timeout
+	w.temporary = w.temporary || temporary
+}
+
+// trustCauses keeps trust matches in visit order without adding synthetic Is matches.
+func (w *transportWalk) trustCauses(e *publicCause) {
+	for i, node := range w.nodes {
+		if _, ok := node.(*tls.CertificateVerificationError); ok { //nolint:errorlint // Why: only observed children may survive truncation.
+			var child error
+			if i+1 < len(w.nodes) && w.depths[i+1] > w.depths[i] {
+				child = w.nodes[i+1]
+			}
+			e.projected = append(e.projected, verificationCause(child))
+		} else if cause := certificateCause(node); cause != nil {
+			e.projected = append(e.projected, cause)
+		}
+		if w.complete {
+			e.projectTrust(node)
+		}
+	}
+}
+
+// projectTrust sanitizes custom As results independently of their original children.
+func (e *publicCause) projectTrust(node error) {
+	if _, ok := node.(interface{ As(any) bool }); !ok {
+		return
+	}
+	var verification *tls.CertificateVerificationError
+	if customAs(node, &verification) && verification != nil {
+		e.projected = append(e.projected, verificationCause(verification.Err))
+	}
+	var unknown x509.UnknownAuthorityError
+	if customAs(node, &unknown) {
+		e.projected = append(e.projected, x509.UnknownAuthorityError{})
+	}
+	var host x509.HostnameError
+	if customAs(node, &host) {
+		e.projected = append(e.projected, certificateCause(host))
+	}
+	var invalid x509.CertificateInvalidError
+	if customAs(node, &invalid) {
+		e.projected = append(e.projected, certificateCause(invalid))
+	}
+}
+
+// verificationCause omits the chain and replaces unrelated children with fixed text.
+func verificationCause(child error) error {
+	cause := certificateCause(child)
+	if cause == nil {
+		cause = errors.New("certificate verification failed")
+	}
+	return &tls.CertificateVerificationError{Err: cause}
+}
+
+// certificateCause rebuilds printable value errors without server names or certificates.
+func certificateCause(node error) error {
+	switch original := node.(type) { //nolint:errorlint // Why: inspect only the current node of the bounded walk.
+	case x509.UnknownAuthorityError:
+		return x509.UnknownAuthorityError{}
+	case x509.HostnameError:
+		return x509.HostnameError{Certificate: &x509.Certificate{}}
+	case x509.CertificateInvalidError:
+		cause := x509.CertificateInvalidError{Cert: &x509.Certificate{}, Reason: x509.InvalidReason(-1)}
+		if original.Reason >= x509.NotAuthorizedToSign && original.Reason <= x509.NoValidChains {
+			cause.Reason = original.Reason
+		}
+		return cause
+	}
+	return nil
+}
+
+// networkCauses adds platform errnos and fresh typed errors, reporting a connection failure.
+func (e *withheldError) networkCauses(walk *transportWalk) bool {
+	before := len(e.causes)
+	errnos := []error{syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ETIMEDOUT}
+	e.causes = append(e.causes, walk.errnoCauses(errnos)...)
+	if call, branch, projected := networkMatch[*os.SyscallError](walk); call != nil {
+		e.addDiagnostic(branch.rebuildSyscall(call, errnos), projected)
+	}
+	if op, branch, projected := networkMatch[*net.OpError](walk); op != nil {
+		e.addDiagnostic(&net.OpError{Op: "dial", Net: "tcp", Err: branch.dialCause(op, errnos)}, projected)
+	}
+	if dns, branch, projected := networkMatch[*net.DNSError](walk); dns != nil {
+		rebuilt := &net.DNSError{Err: "lookup failed", IsNotFound: dns.IsNotFound, IsTimeout: dns.IsTimeout, IsTemporary: dns.IsTemporary}
+		if branch.matches(context.DeadlineExceeded) {
+			rebuilt.UnwrapErr = context.DeadlineExceeded
+		}
+		e.addDiagnostic(rebuilt, projected)
+	}
+	return len(e.causes) > before || len(e.projected) > 0
+}
+
+// addDiagnostic keeps projections separate from causes observed during traversal.
+func (e *withheldError) addDiagnostic(cause error, projected bool) {
+	if projected {
+		e.projected = append(e.projected, cause)
+		return
+	}
+	e.causes = append(e.causes, cause)
+}
+
+// networkMatch returns the observed descendants or independently bounds a custom projection's child.
+func networkMatch[T interface {
+	error
+	Unwrap() error
+}](w *transportWalk) (T, transportWalk, bool) {
+	for i, node := range w.nodes {
+		if direct, ok := node.(T); ok { //nolint:errorlint // Why: inspect only this visited node.
+			return direct, w.below(i), false
+		}
+		var supplied T
+		if w.complete && customAs(node, &supplied) && !reflect.ValueOf(supplied).IsNil() {
+			branch := boundedTransport(supplied.Unwrap())
+			if branch.complete && len(branch.identities) > 0 && !safeFlags(supplied) {
+				continue
+			}
+			return supplied, branch, true
+		}
+	}
+	var zero T
+	return zero, transportWalk{}, false
+}
+
+// below isolates one depth-first branch without replaying foreign Unwrap methods.
+func (w *transportWalk) below(i int) transportWalk {
+	end := i + 1
+	for end < len(w.nodes) && w.depths[end] > w.depths[i] {
+		end++
+	}
+	return w.span(i+1, end)
+}
+
+// span restricts matching to a contiguous part of the observed prefix.
+func (w *transportWalk) span(start, end int) transportWalk {
+	return transportWalk{nodes: w.nodes[start:end], depths: w.depths[start:end], complete: w.complete}
+}
+
+// dialCause keeps sibling matches outside each syscall and preserves both immediate answers.
+func (w *transportWalk) dialCause(op *net.OpError, errnos []error) error {
+	var causes []error
+	start := 0
+	for i := 0; i < len(w.nodes); i++ {
+		call, ok := w.nodes[i].(*os.SyscallError) //nolint:errorlint // Why: rebuild only observed syscall branches.
+		if !ok {
+			continue
+		}
+		siblings := w.span(start, i)
+		causes = append(causes, siblings.safeCauses(errnos)...)
+		branch := w.below(i)
+		causes = append(causes, branch.rebuildSyscall(call, errnos))
+		i += len(branch.nodes)
+		start = i + 1
+	}
+	tail := w.span(start, len(w.nodes))
+	causes = append(causes, tail.safeCauses(errnos)...)
+	fixed := &withheldError{publicCause: publicCause{class: "connection failed", causes: causes}}
+	if call, branch, projected := networkMatch[*os.SyscallError](w); projected {
+		fixed.addDiagnostic(branch.rebuildSyscall(call, errnos), true)
+	}
+	if w.complete {
+		var retry interface{ Temporary() bool } = op
+		fixed.timeout, fixed.temporary = op.Timeout(), retry.Temporary()
+	} else {
+		fixed.timeout, fixed.temporary = w.immediateFlags()
+	}
+	return fixed
+}
+
+// matchedCause keeps an Is-only match from adding the sentinel's network methods.
+func (w *transportWalk) matchedCause(sentinel error) error {
+	if slices.Contains(w.nodes, sentinel) {
+		return sentinel
+	}
+	return &publicCause{class: "connection failed", match: func(target error) bool {
+		return sameError(sentinel, target)
+	}}
+}
+
+// errnoCauses emits distinct visited errnos before any matches supplied only through Is.
+func (w *transportWalk) errnoCauses(errnos []error) []error {
+	var causes []error
+	for _, node := range w.nodes {
+		if publicErrno(node) && !slices.Contains(causes, node) {
+			causes = append(causes, node)
+		}
+	}
+	for _, errno := range errnos {
+		if !slices.Contains(causes, errno) && w.matches(errno) {
+			causes = append(causes, w.matchedCause(errno))
+		}
+	}
+	return causes
+}
+
+// publicErrno rejects numeric fallbacks and values wider than a Windows message ID.
+func publicErrno(node error) bool {
+	errno, ok := node.(syscall.Errno) //nolint:errorlint // Why: only a directly visited errno may become public.
+	if !ok || uint64(errno) > 1<<32-1 {
+		return false
+	}
+	text := errno.Error()
+	return text != "" && !strings.HasPrefix(text, "errno ") && !strings.HasPrefix(text, "winapi error #")
+}
+
+// safeCauses keeps only platform errnos and deadline matches in this branch.
+func (w *transportWalk) safeCauses(errnos []error) []error {
+	causes := w.errnoCauses(errnos)
+	if w.matches(os.ErrDeadlineExceeded) {
+		causes = append(causes, w.matchedCause(os.ErrDeadlineExceeded))
+	}
+	return causes
+}
+
+// rebuildSyscall separates a syscall's immediate timeout answer from its safe matches.
+func (w *transportWalk) rebuildSyscall(call *os.SyscallError, errnos []error) *os.SyscallError {
+	timeout, _ := w.immediateFlags()
+	if w.complete {
+		timeout = call.Timeout()
+	}
+	cause := &timeoutCause{publicCause: publicCause{class: "connection failed", causes: w.safeCauses(errnos)}, timeout: timeout}
+	return &os.SyscallError{Syscall: "connect", Err: cause}
+}
+
+// immediateFlags follows only observed standard delegation links after truncation.
+func (w *transportWalk) immediateFlags() (bool, bool) {
+	for i, node := range w.nodes {
+		switch node.(type) { //nolint:errorlint // Why: never delegate to foreign methods after truncation.
+		case *os.SyscallError, *net.OpError:
+			if i+1 == len(w.nodes) || w.depths[i+1] <= w.depths[i] {
+				return false, false
+			}
+		default:
+			var leaf transportWalk
+			leaf.keepLeafFlags(node)
+			return leaf.timeout, leaf.temporary
+		}
+	}
+	return false, false
+}
+
+// reportsTimeout checks one cause on a complete walk independently of the first network answer.
+func reportsTimeout(node error) bool {
+	if timeout, ok := node.(interface{ Timeout() bool }); ok && timeout.Timeout() {
+		return true
+	}
+	var network net.Error
+	if customAs(node, &network) && network != nil && network.Timeout() {
+		return true
+	}
+	var timeout interface{ Timeout() bool }
+	return customAs(node, &timeout) && timeout != nil && timeout.Timeout()
+}
+
+// transportClass prioritizes deadlines and timeouts over connection failures regardless of join order.
+func (w *transportWalk) transportClass(causes []error, flags flagMatches, connection bool) string {
+	switch {
+	case slices.Contains(causes, context.Canceled):
+		return "canceled"
+	case w.matches(context.DeadlineExceeded), w.matches(os.ErrDeadlineExceeded):
+		return "deadline"
+	case flags.network.timeout, flags.timer.timeout, slices.ContainsFunc(causes, func(cause error) bool {
+		return errors.Is(cause, syscall.ETIMEDOUT)
+	}), w.complete && slices.ContainsFunc(w.nodes, reportsTimeout):
+		return "timeout"
+	case connection:
+		return "connection failed"
+	default:
+		return "protocol error"
+	}
+}
+
+// matches checks every identity and errno alias before consulting foreign methods.
+func (w *transportWalk) matches(target error) bool {
+	for _, node := range w.identities {
+		if sameError(node, target) {
+			return true
+		}
+	}
+	return w.matchesNodes(target)
+}
+
+// matchesNodes considers only nodes with safe receivers for custom matches.
+func (w *transportWalk) matchesNodes(target error) bool {
+	for _, node := range w.nodes {
+		if sameError(node, target) {
+			return true
+		}
+		if errno, ok := node.(syscall.Errno); ok && errno.Is(target) { //nolint:errorlint // Why: only a visited errno can safely match after truncation.
+			return true
+		}
+	}
+	if !w.complete {
+		return false
+	}
+	for _, node := range w.nodes {
+		if m, ok := node.(interface{ Is(error) bool }); ok && m.Is(target) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameError compares one node and treats uncomparable values as unequal.
+func sameError(node, target error) (equal bool) {
+	defer func() {
+		if recover() != nil { //nolint:forbidigo // Why: foreign errors can contain slices or other uncomparable fields.
+			equal = false
+		}
+	}()
+	return node == target //nolint:errorlint // Why: errors.Is would traverse the original children again.
+}
+
+// matchFlag checks each visited node on a complete walk before considering its custom matches.
+func matchFlag[T any](w *transportWalk, target *T) bool {
+	for _, node := range w.nodes {
+		if assignMatch(node, target) || w.complete && customAs(node, target) {
+			return true
+		}
+	}
+	return false
+}
+
+// assignMatch preserves the caller's target on a miss.
+func assignMatch[T any](node error, target *T) bool {
+	match, ok := node.(T)
+	if ok {
+		*target = match
+	}
+	return ok
+}
+
+// assignProjection matches only sanitized projections of the requested type.
+func assignProjection(node error, target any) bool {
+	switch p := target.(type) {
+	case *syscall.Errno:
+		return assignMatch(node, p)
+	case **json.SyntaxError:
+		return assignMatch(node, p)
+	case **json.UnmarshalTypeError:
+		return assignMatch(node, p)
+	case **json.UnmarshalFieldError: //nolint:staticcheck // Why: legacy custom decoders can return this type.
+		return assignMatch(node, p)
+	case **json.InvalidUnmarshalError:
+		return assignMatch(node, p)
+	case **net.DNSError:
+		return assignMatch(node, p)
+	case **net.OpError:
+		return assignMatch(node, p)
+	case **os.SyscallError:
+		return assignMatch(node, p)
+	}
+	return assignTrust(node, target)
+}
+
+// assignTrust matches only the four rebuilt trust diagnostics.
+func assignTrust(node error, target any) bool {
+	switch p := target.(type) {
+	case **tls.CertificateVerificationError:
+		return assignMatch(node, p)
+	case *x509.UnknownAuthorityError:
+		return assignMatch(node, p)
+	case *x509.HostnameError:
+		return assignMatch(node, p)
+	case *x509.CertificateInvalidError:
+		return assignMatch(node, p)
+	}
+	return false
+}
+
+// customAs checks the independent chain a foreign As may supply outside the original walk.
+func customAs(node error, target any) bool {
+	m, custom := node.(interface{ As(any) bool })
+	if !custom || !m.As(target) {
+		return false
+	}
+	checkSupplied(target)
+	return true
+}
+
+// checkSupplied cuts delegation through a match whose own traversal did not finish.
+func checkSupplied(target any) {
+	switch p := target.(type) {
+	case *net.Error:
+		if flags := incompleteAnswers(*p); flags != nil {
+			*p = flags
+		}
+	case *interface{ Timeout() bool }:
+		if flags := incompleteAnswers(*p); flags != nil {
+			*p = flags
+		}
+	case *interface{ Temporary() bool }:
+		if flags := incompleteAnswers(*p); flags != nil {
+			*p = flags
+		}
+	}
+}
+
+// incompleteAnswers replaces a supplied cycle or overlong chain with its trusted flags.
+func incompleteAnswers(value any) *withheldError {
+	walk := boundedTransport(value)
+	if walk.complete && !walk.droppedRoot {
+		// Why: a projected flag interface without Error is absent from nodes.
+		_, recorded := value.(error)
+		if recorded || !nilCause(value) && len(walk.identities) == 0 || safeFlags(value) {
+			return nil
+		}
+	}
+	return &withheldError{publicCause: publicCause{class: "connection failed"}, timeout: walk.timeout, temporary: walk.temporary}
+}
+
+// pendingCause tracks depth without retaining a foreign child slice.
+type pendingCause struct {
+	value any
+	depth int
+}
+
+// visit records each identity before Unwrap and bounds both visits and pending children.
+func (w *transportWalk) visit(current any) {
+	pending := []pendingCause{{value: current}}
+	for steps := range transportLimit {
+		item := pending[0]
+		pending = pending[1:]
+		pending = w.visitNode(item, pending, transportLimit-steps)
+		if len(pending) == 0 {
+			w.complete = true
+			w.checkNilFlags()
+			break
+		}
+	}
+	if !w.complete || len(w.identities) > 0 {
+		for _, node := range w.nodes {
+			w.keepLeafFlags(node)
+		}
+	}
+}
+
+// onlyDroppedLeaves recognizes failed branches even through transparent wrappers.
+func (w *transportWalk) onlyDroppedLeaves() bool {
+	if len(w.identities) == 0 {
+		return false
+	}
+	for i, node := range w.nodes {
+		if node != nil && (i+1 == len(w.nodes) || w.depths[i+1] <= w.depths[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// skipNil retains a panicking receiver for identity matches only.
+func (w *transportWalk) skipNil(i int) {
+	if i < 0 {
+		w.droppedRoot = true
+		return
+	}
+	if w.nilTypePosition == 0 && sameError(w.nodes[i], (*json.UnmarshalTypeError)(nil)) {
+		w.nilTypePosition = i + 1
+	}
+	w.droppedRoot = w.droppedRoot || w.depths[i] == 0
+	w.identities = append(w.identities, w.nodes[i])
+	w.nodes[i] = nil
+}
+
+// checkNilFlags checks nil receivers and ancestors of dropped nodes only after a complete walk.
+func (w *transportWalk) checkNilFlags() {
+	for i := len(w.nodes) - 1; i >= 0; i-- {
+		node := w.nodes[i]
+		if node == nil {
+			continue
+		}
+		if !nilCause(node) && (len(w.identities) == 0 || !slices.Contains(w.below(i).nodes, nil)) {
+			continue
+		}
+		if !safeFlags(node) {
+			w.skipNil(i)
+		}
+	}
+}
+
+// safeFlags reports whether both flag methods can run without a nil dereference.
+func safeFlags(value any) (ok bool) {
+	defer func() {
+		if recover() != nil { //nolint:forbidigo // Why: a flag method may delegate to a nil receiver.
+			ok = false
+		}
+	}()
+	if timer, found := value.(interface{ Timeout() bool }); found {
+		timer.Timeout()
+	}
+	if retry, found := value.(interface{ Temporary() bool }); found {
+		retry.Temporary()
+	}
+	return true
+}
+
+// nilCause recognizes typed nil receivers before any method can be called.
+func nilCause(value any) bool {
+	v := reflect.ValueOf(value)
+	k := v.Kind()
+	return (k == reflect.Pointer || k == reflect.Map || k == reflect.Slice || k == reflect.Chan || k == reflect.Func || k == reflect.UnsafePointer) && v.IsNil()
+}
+
+// visitNode records the receiver and keeps one extra pending node to detect truncation.
+func (w *transportWalk) visitNode(item pendingCause, pending []pendingCause, remaining int) []pendingCause {
+	if node, ok := item.value.(error); ok {
+		w.nodes = append(w.nodes, node)
+		w.depths = append(w.depths, item.depth)
+	}
+	children := w.transportChildren(item.value)
+	if len(children) == 0 {
+		return pending
+	}
+	next := make([]pendingCause, 0, min(remaining, len(children)+len(pending)))
+	for _, child := range children[:min(remaining, len(children))] {
+		next = append(next, pendingCause{value: child, depth: item.depth + 1})
+	}
+	return append(next, pending[:min(len(pending), remaining-len(next))]...)
+}
+
+// transportChildren unwraps a single node without consulting its other methods.
+func (w *transportWalk) transportChildren(current any) []error {
+	if nilCause(current) {
+		defer func() {
+			if recover() != nil { //nolint:forbidigo // Why: nil Unwrap can panic before returning children.
+				w.skipNil(len(w.nodes) - 1)
+			}
+		}()
+	}
+	switch cause := current.(type) {
+	case interface{ Unwrap() error }:
+		// Why: JSON v2's Unwrap dereferences a nil type error. Preserve its first position for As only.
+		if typed, ok := current.(*json.UnmarshalTypeError); ok && typed == nil {
+			w.skipNil(len(w.nodes) - 1)
+			return nil
+		}
+		if child := cause.Unwrap(); child != nil {
+			return []error{child}
+		}
+	case interface{ Unwrap() []error }:
+		return cause.Unwrap()
+	}
+	return nil
+}
+
+// boundedTransport visits a separate cause supplied by a network error or custom As.
+func boundedTransport(value any) transportWalk {
+	var walk transportWalk
+	walk.visit(value)
+	return walk
 }
