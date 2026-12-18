@@ -730,3 +730,30 @@ func (c *keyClient) namedNestedRedactor(ctx context.Context) (resp *http.Respons
 	}
 	return
 }
+
+// namedJoinedRaw joins the redacted error with the raw one, which keeps the URL.
+func (c *keyClient) namedJoinedRaw(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		err = errors.Join(transportCause(err), err)
+		return
+	}
+	return
+}
+
+// namedDiscarded drops the Do error before the bare return, so the caller never sees it.
+func (c *keyClient) namedDiscarded(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ok: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	err = nil
+	return
+}

@@ -575,3 +575,67 @@ func splitURL(operation string) (string, string, error) { return operation, "", 
 
 // checkURL stands for a helper that returns the error first.
 func checkURL(operation string) (error, string) { return nil, operation }
+
+// parsedQueryChanged changes the parsed URL after the snapshot, so the snapshot no longer holds the request text.
+func parsedQueryChanged(ctx context.Context, u *url.URL) error {
+	saved := u.String()
+	u.RawQuery = "v=1"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s %s", req.Method, saved)
+}
+
+// parsedAliasChanged keeps a pointer alias, which sees the field write.
+func parsedAliasChanged(ctx context.Context, u *url.URL) error {
+	saved := u
+	u.RawQuery = "v=1"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("%s %s", req.Method, saved)
+}
+
+// compoundUnrelatedWrite writes an unrelated value between the copy and the call.
+func compoundUnrelatedWrite(ctx context.Context, base, path string) error {
+	saved := base + path
+	n := 0
+	_ = n
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("%s %s", req.Method, saved)
+}
+
+// compoundLastPartReplaced rewrites the last part of a three-part compound text.
+func compoundLastPartReplaced(ctx context.Context, base, path string) error {
+	saved := base + "?q=" + path
+	path = "items"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"?q="+path, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s %s", req.Method, saved)
+}
+
+// requestReplaced replaces the request before it is sent, so req.URL no longer holds the constructor text.
+func requestReplaced(ctx context.Context, hc *http.Client, target string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	req = &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "health"}}
+	resp, err := hc.Do(req)
+	if err != nil {
+		// ok: request-url-in-later-error
+		return fmt.Errorf("get %s: failed", req.URL)
+	}
+	return resp.Body.Close()
+}
