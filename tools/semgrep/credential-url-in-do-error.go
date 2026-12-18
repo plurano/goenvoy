@@ -757,3 +757,19 @@ func (c *keyClient) namedDiscarded(ctx context.Context) (resp *http.Response, er
 	err = nil
 	return
 }
+
+// namedRedactedThenWrapped redacts the error before wrapping it, so the wrap keeps no URL.
+func (c *keyClient) namedRedactedThenWrapped(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ok: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		err = transportCause(err)
+		err = errors.Join(errors.New("get"), err)
+		return
+	}
+	return
+}

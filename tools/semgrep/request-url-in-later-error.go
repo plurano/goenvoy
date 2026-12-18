@@ -639,3 +639,42 @@ func requestReplaced(ctx context.Context, hc *http.Client, target string) error 
 	}
 	return resp.Body.Close()
 }
+
+// chainedReceiverChanged changes the parsed URL behind a chained snapshot.
+func chainedReceiverChanged(ctx context.Context, u *url.URL, p string) error {
+	saved := u.JoinPath(p).String()
+	u.Path = "items"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.JoinPath(p).String(), nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s %s", req.Method, saved)
+}
+
+// compoundPartTupleReplaced rewrites a part of the compound text in a tuple assignment.
+func compoundPartTupleReplaced(ctx context.Context, base, path string) error {
+	saved := base + path
+	path, _ = strings.CutPrefix(path, "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s %s", req.Method, saved)
+}
+
+// requestWithContext derives a request with the same URL, which stays URL text.
+func requestWithContext(ctx, sendCtx context.Context, hc *http.Client, target string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	req = req.WithContext(sendCtx)
+	resp, err := hc.Do(req)
+	if err != nil {
+		// ruleid: request-url-in-later-error
+		return fmt.Errorf("get %s: failed", req.URL)
+	}
+	return resp.Body.Close()
+}
