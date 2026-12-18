@@ -472,3 +472,43 @@ func helperParsedSavedBefore(ctx context.Context, u *url.URL) error {
 	// ruleid: request-url-in-later-error
 	return fmt.Errorf("%s %s", req.Method, saved)
 }
+
+// fieldCopyBuilds builds the request from a copy of a field URL and reports the field.
+func (c *authClient) fieldCopyBuilds(ctx context.Context) error {
+	saved := c.authURL
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, saved, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("%s %s", req.Method, c.authURL)
+}
+
+// compoundSavedBefore copies compound URL text before a request built from the same text.
+func compoundSavedBefore(ctx context.Context, base, path string) error {
+	saved := base + path
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("%s %s", req.Method, saved)
+}
+
+// build stands for a helper that turns an operation label into a request URL.
+func build(operation string) (string, error) { return "https://example.invalid/" + operation, nil }
+
+// tupleReplaced replaces the constructor input in a tuple assignment after the copy.
+func tupleReplaced(ctx context.Context, operation string) error {
+	saved := operation
+	operation, err := build(operation)
+	if err != nil {
+		return errors.New("build: invalid operation")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, operation, nil)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("%s %s failed", req.Method, saved)
+}

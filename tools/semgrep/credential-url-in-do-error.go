@@ -574,3 +574,113 @@ func (c *keyClient) namedBareTransportCause(ctx context.Context) (resp *http.Res
 	}
 	return
 }
+
+// passthrough returns its argument unchanged; it is no redactor.
+func passthrough(err error) error { return err }
+
+// namedBarePassthrough passes the named error through a function that is no redactor.
+func (c *keyClient) namedBarePassthrough(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		err = passthrough(err)
+		return
+	}
+	return
+}
+
+// namedBareWrapped wraps the named error with fmt.Errorf, which keeps the URL text.
+func (c *keyClient) namedBareWrapped(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		// ruleid: credential-url-in-do-error
+		err = fmt.Errorf("request: %w", err)
+		return
+	}
+	return
+}
+
+// namedErrorOnly has a single named error result.
+func (c *keyClient) namedErrorOnly(ctx context.Context) (err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	var resp *http.Response
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		return
+	}
+	return resp.Body.Close()
+}
+
+// namedThree has three named results.
+func (c *keyClient) namedThree(ctx context.Context) (resp *http.Response, n int, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, 0, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		return
+	}
+	return
+}
+
+// namedClosure returns the raw Do error from a closure with named results.
+func (c *keyClient) namedClosure(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	send := func() (resp *http.Response, err error) {
+		// ruleid: credential-url-in-do-error
+		resp, err = c.http.Do(req)
+		return
+	}
+	resp, err := send()
+	if err != nil {
+		return errors.New("request failed")
+	}
+	return resp.Body.Close()
+}
+
+// namedOtherVariable keeps the Do error in another variable and stores only its redacted form.
+func (c *keyClient) namedOtherVariable(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, doErr := c.http.Do(req)
+	if doErr != nil {
+		err = transportCause(doErr)
+		// ok: credential-url-in-do-error
+		return
+	}
+	return
+}
+
+// namedExplicitOnError returns explicit values when Do fails, so the bare return runs only on success.
+func (c *keyClient) namedExplicitOnError(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ok: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		return nil, transportCause(err)
+	}
+	return
+}
