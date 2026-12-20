@@ -44,6 +44,12 @@ type nameKey struct {
 	name     string
 }
 
+// tableLiteral pairs a collection literal with its declared element type.
+type tableLiteral struct {
+	literal     *ast.CompositeLit
+	elementType ast.Expr
+}
+
 // main runs subtestnames and exits 1 on any finding or error.
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Stdout); err != nil {
@@ -146,19 +152,38 @@ func boundNodes(file *ast.File) error {
 func (c *checker) checkNode(node ast.Node) error {
 	switch node := node.(type) {
 	case *ast.CompositeLit:
-		return c.checkTable(node)
+		if elementType := tableElementType(node.Type); elementType != nil {
+			return c.checkTables(node, elementType)
+		}
 	case *ast.BlockStmt:
 		return c.checkBlock(node)
-	default:
-		return nil
 	}
+	return nil
+}
+
+// checkTables checks a typed table and its elided collection rows with inherited types.
+func (c *checker) checkTables(table *ast.CompositeLit, elementType ast.Expr) error {
+	pending := []tableLiteral{{literal: table, elementType: elementType}}
+	for i := 0; i < len(pending) && i < maxNodes; i++ {
+		current := pending[i]
+		if err := c.checkTable(current.literal); err != nil {
+			return err
+		}
+		nestedElementType := tableElementType(current.elementType)
+		if nestedElementType == nil {
+			continue
+		}
+		for _, element := range current.literal.Elts {
+			if row := tableRow(element); row != nil && row.Type == nil {
+				pending = append(pending, tableLiteral{literal: row, elementType: nestedElementType})
+			}
+		}
+	}
+	return nil
 }
 
 // checkTable compares keyed name fields only within this table literal.
 func (c *checker) checkTable(table *ast.CompositeLit) error {
-	if !isTable(table) {
-		return nil
-	}
 	seen := make(map[nameKey]token.Pos)
 	for _, element := range table.Elts {
 		for _, literal := range tableName(element) {
@@ -170,22 +195,15 @@ func (c *checker) checkTable(table *ast.CompositeLit) error {
 	return nil
 }
 
-// isTable recognizes collection literals and elided literals without struct field keys.
-func isTable(literal *ast.CompositeLit) bool {
-	switch literal.Type.(type) {
-	case *ast.ArrayType, *ast.MapType:
-		return true
-	case nil:
-		for _, element := range literal.Elts {
-			if keyed, ok := element.(*ast.KeyValueExpr); ok {
-				if _, ok := keyed.Key.(*ast.Ident); ok {
-					return false
-				}
-			}
-		}
-		return true
+// tableElementType returns the element type only for syntactic collection types.
+func tableElementType(expr ast.Expr) ast.Expr {
+	switch expr := expr.(type) {
+	case *ast.ArrayType:
+		return expr.Elt
+	case *ast.MapType:
+		return expr.Value
 	default:
-		return false
+		return nil
 	}
 }
 
