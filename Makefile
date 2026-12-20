@@ -1,5 +1,8 @@
 -include .config/praetor/engine.mk
-.PHONY: help test-all coverage-check-all lint-all vet-all vuln-all gosec-all cover-all tidy-all build-all fmt-all golines-all ci-all list-modules clean-all tools-install doc upstream-specs lint-exceptions lint-exceptions-gen module-scripts-check golangci-lint-install wrapcheck-new
+# Why: CI has no go.work, so a developer's local workspace must not change what make builds; override keeps it off under -e and command-line assignments.
+override export GOWORK := off
+
+.PHONY: help test-all coverage-check-all lint-all vet-all vuln-all gosec-all cover-all tidy-all build-all fmt-all golines-all ci-all list-modules clean-all tools-install doc upstream-specs lint-exceptions lint-exceptions-gen module-scripts-check golangci-lint-install wrapcheck-new gowork-probe gowork-off-check
 
 MODULES := $(shell bash tools/module-dirs.sh --all)
 GOLANGCI_LINT_VERSION := v2.13.2
@@ -134,6 +137,12 @@ subtest-names-check: ## Subtest names do not repeat within tables or sibling Run
 	cd tools/go && go vet ./subtestnames/ && go test -count=1 ./subtestnames/
 	cd tools/go && go run ./subtestnames -root ../..
 
+gowork-probe: ## Print the effective Go workspace
+	@go env GOWORK
+
+gowork-off-check: ## Local go.work cannot change Makefile builds: planted cases, then the Makefile gate
+	bash tools/gowork-off_test.sh
+
 lint-exceptions: ## Check lint exceptions and list repository exceptions expiring within 14 days
 # Why: Run the listing even when the check fails so the job summary still shows what is due, then exit with the check's status.
 	cd tools/go && { \
@@ -251,6 +260,7 @@ verify-all:
 	@$(MAKE) --no-print-directory examples-check
 	@$(MAKE) --no-print-directory os-neutral-check
 	@$(MAKE) --no-print-directory subtest-names-check
+	@$(MAKE) --no-print-directory gowork-off-check
 	@$(MAKE) --no-print-directory module-scripts-check
 	@$(MAKE) --no-print-directory git-env-check
 	@$(MAKE) --no-print-directory wrapcheck-new
