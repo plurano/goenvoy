@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io"
 	"log"
 	"os"
@@ -155,24 +156,58 @@ func (c *checker) checkNode(node ast.Node) error {
 
 // checkTable compares keyed name fields only within this table literal.
 func (c *checker) checkTable(table *ast.CompositeLit) error {
+	if !isTable(table) {
+		return nil
+	}
 	seen := make(map[nameKey]token.Pos)
 	for _, element := range table.Elts {
-		if err := c.record(seen, "", tableName(element)); err != nil {
-			return err
+		for _, literal := range tableName(element) {
+			if err := c.record(seen, "", literal); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// tableName returns a row's literal name/Name field, including keyed table rows.
-func tableName(element ast.Expr) *ast.BasicLit {
+// isTable recognizes collection literals and elided literals without struct field keys.
+func isTable(literal *ast.CompositeLit) bool {
+	switch literal.Type.(type) {
+	case *ast.ArrayType, *ast.MapType:
+		return true
+	case nil:
+		for _, element := range literal.Elts {
+			if keyed, ok := element.(*ast.KeyValueExpr); ok {
+				if _, ok := keyed.Key.(*ast.Ident); ok {
+					return false
+				}
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+// tableRow unwraps keyed and address-of rows to their composite literal.
+func tableRow(element ast.Expr) *ast.CompositeLit {
 	if keyed, ok := element.(*ast.KeyValueExpr); ok {
 		element = keyed.Value
 	}
-	row, ok := element.(*ast.CompositeLit)
-	if !ok {
+	if unary, ok := element.(*ast.UnaryExpr); ok && unary.Op == token.AND {
+		element = unary.X
+	}
+	row, _ := element.(*ast.CompositeLit)
+	return row
+}
+
+// tableName returns every literal name/Name field in a row, including keyed table rows.
+func tableName(element ast.Expr) []*ast.BasicLit {
+	row := tableRow(element)
+	if row == nil {
 		return nil
 	}
+	var names []*ast.BasicLit
 	for _, field := range row.Elts {
 		keyed, ok := field.(*ast.KeyValueExpr)
 		if !ok {
@@ -180,13 +215,15 @@ func tableName(element ast.Expr) *ast.BasicLit {
 		}
 		key, ok := keyed.Key.(*ast.Ident)
 		if ok && (key.Name == "name" || key.Name == "Name") {
-			return stringLiteral(keyed.Value)
+			if literal := stringLiteral(keyed.Value); literal != nil {
+				names = append(names, literal)
+			}
 		}
 	}
-	return nil
+	return names
 }
 
-// checkBlock compares direct Run expression statements with the same receiver.
+// checkBlock compares direct Run expressions and assignments with the same receiver.
 func (c *checker) checkBlock(block *ast.BlockStmt) error {
 	seen := make(map[nameKey]token.Pos)
 	for _, statement := range block.List {
@@ -200,11 +237,16 @@ func (c *checker) checkBlock(block *ast.BlockStmt) error {
 
 // runName extracts X and the literal first argument from an X.Run statement.
 func runName(statement ast.Stmt) (string, *ast.BasicLit) {
-	expr, ok := statement.(*ast.ExprStmt)
-	if !ok {
-		return "", nil
+	var expr ast.Expr
+	switch statement := statement.(type) {
+	case *ast.ExprStmt:
+		expr = statement.X
+	case *ast.AssignStmt:
+		if len(statement.Rhs) == 1 {
+			expr = statement.Rhs[0]
+		}
 	}
-	call, ok := expr.X.(*ast.CallExpr)
+	call, ok := expr.(*ast.CallExpr)
 	if !ok || len(call.Args) == 0 {
 		return "", nil
 	}
@@ -212,11 +254,7 @@ func runName(statement ast.Stmt) (string, *ast.BasicLit) {
 	if !ok || selector.Sel.Name != "Run" {
 		return "", nil
 	}
-	receiver, ok := selector.X.(*ast.Ident)
-	if !ok {
-		return "", nil
-	}
-	return receiver.Name, stringLiteral(call.Args[0])
+	return types.ExprString(selector.X), stringLiteral(call.Args[0])
 }
 
 // stringLiteral returns expr only when it is a string literal.
