@@ -1,5 +1,7 @@
 // Command subtestnames reports repeated literal subtest names in tracked Go tests.
 // It checks keyed name/Name fields in table literals and sibling X.Run calls.
+// Table names are read only from rows whose struct type is inline or declared in
+// the same file; other rows are skipped.
 // Positional struct elements and computed names are outside its syntax-only scope.
 package main
 
@@ -30,9 +32,13 @@ const maxFiles = 20000
 // maxNodes bounds each parsed tree and all subsequent loops over its child lists.
 const maxNodes = 1000000
 
+// maxTypeDepth bounds pointer, parenthesis and named-type resolution steps.
+const maxTypeDepth = 16
+
 // checker reports findings in one file using physical source lines.
 type checker struct {
 	fset     *token.FileSet
+	types    map[string]ast.Expr
 	path     string
 	out      io.Writer
 	findings int
@@ -128,6 +134,7 @@ func (c *checker) checkFile(root *os.Root) error {
 	if err := boundNodes(file); err != nil {
 		return fmt.Errorf("check %s: %w", c.path, err)
 	}
+	c.types = fileTypes(file)
 	for node := range ast.Preorder(file) {
 		if err := c.checkNode(node); err != nil {
 			return err
@@ -148,11 +155,50 @@ func boundNodes(file *ast.File) error {
 	return nil
 }
 
+// fileTypes collects type declarations after boundNodes has bounded the file's tree.
+func fileTypes(file *ast.File) map[string]ast.Expr {
+	types := make(map[string]ast.Expr)
+	for node := range ast.Preorder(file) {
+		decl, ok := node.(*ast.GenDecl)
+		if !ok || decl.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range decl.Specs {
+			if spec, ok := spec.(*ast.TypeSpec); ok {
+				types[spec.Name.Name] = spec.Type
+			}
+		}
+	}
+	return types
+}
+
+// resolveType unwraps file-local types within maxTypeDepth steps, rejecting cycles.
+func (c *checker) resolveType(expr ast.Expr) ast.Expr {
+	seen := make(map[string]bool)
+	for range maxTypeDepth {
+		switch typ := expr.(type) {
+		case *ast.StarExpr:
+			expr = typ.X
+		case *ast.ParenExpr:
+			expr = typ.X
+		case *ast.Ident:
+			if seen[typ.Name] {
+				return nil
+			}
+			seen[typ.Name] = true
+			expr = c.types[typ.Name]
+		default:
+			return expr
+		}
+	}
+	return nil
+}
+
 // checkNode checks the two supported name scopes.
 func (c *checker) checkNode(node ast.Node) error {
 	switch node := node.(type) {
 	case *ast.CompositeLit:
-		if elementType := tableElementType(node.Type); elementType != nil {
+		if elementType := c.tableElementType(node.Type); elementType != nil {
 			return c.checkTables(node, elementType)
 		}
 	case *ast.BlockStmt:
@@ -169,7 +215,7 @@ func (c *checker) checkTables(table *ast.CompositeLit, elementType ast.Expr) err
 		if err := c.checkTable(current.literal, current.elementType); err != nil {
 			return err
 		}
-		nestedElementType := nestedTableElementType(current.elementType)
+		nestedElementType := c.tableElementType(current.elementType)
 		if nestedElementType == nil {
 			continue
 		}
@@ -184,12 +230,9 @@ func (c *checker) checkTables(table *ast.CompositeLit, elementType ast.Expr) err
 
 // checkTable compares keyed name fields only within this table literal.
 func (c *checker) checkTable(table *ast.CompositeLit, elementType ast.Expr) error {
-	if nestedTableElementType(elementType) != nil {
-		return nil
-	}
 	seen := make(map[nameKey]token.Pos)
 	for _, element := range table.Elts {
-		for _, literal := range tableName(element) {
+		for _, literal := range c.tableName(element, elementType) {
 			if err := c.record(seen, "", literal); err != nil {
 				return err
 			}
@@ -198,9 +241,9 @@ func (c *checker) checkTable(table *ast.CompositeLit, elementType ast.Expr) erro
 	return nil
 }
 
-// tableElementType returns the element type only for syntactic collection types.
-func tableElementType(expr ast.Expr) ast.Expr {
-	switch expr := expr.(type) {
+// tableElementType returns the declared element type of a resolved collection type.
+func (c *checker) tableElementType(expr ast.Expr) ast.Expr {
+	switch expr := c.resolveType(expr).(type) {
 	case *ast.ArrayType:
 		return expr.Elt
 	case *ast.MapType:
@@ -208,14 +251,6 @@ func tableElementType(expr ast.Expr) ast.Expr {
 	default:
 		return nil
 	}
-}
-
-// nestedTableElementType classifies a declared element's collection after pointer unwrapping.
-func nestedTableElementType(expr ast.Expr) ast.Expr {
-	if pointer, ok := expr.(*ast.StarExpr); ok {
-		expr = pointer.X
-	}
-	return tableElementType(expr)
 }
 
 // tableRow unwraps keyed and address-of rows to their composite literal.
@@ -230,12 +265,23 @@ func tableRow(element ast.Expr) *ast.CompositeLit {
 	return row
 }
 
-// tableName returns every literal name/Name field in a row, including keyed table rows.
-func tableName(element ast.Expr) []*ast.BasicLit {
+// tableName returns literal name/Name fields only from rows with resolved struct types.
+func (c *checker) tableName(element, elementType ast.Expr) []*ast.BasicLit {
 	row := tableRow(element)
-	if row == nil || tableElementType(row.Type) != nil {
+	if row == nil {
 		return nil
 	}
+	if row.Type != nil {
+		elementType = row.Type
+	}
+	if _, ok := c.resolveType(elementType).(*ast.StructType); !ok {
+		return nil
+	}
+	return structNames(row)
+}
+
+// structNames returns every literal name/Name field in a resolved struct row.
+func structNames(row *ast.CompositeLit) []*ast.BasicLit {
 	var names []*ast.BasicLit
 	for _, field := range row.Elts {
 		keyed, ok := field.(*ast.KeyValueExpr)
@@ -287,7 +333,7 @@ func (c *checker) runName(statement ast.Stmt) (string, *ast.BasicLit, error) {
 		return "", nil, nil
 	}
 	var receiver strings.Builder
-	if err := printer.Fprint(&receiver, c.fset, selector.X); err != nil {
+	if err := printer.Fprint(&receiver, token.NewFileSet(), selector.X); err != nil {
 		return "", nil, fmt.Errorf("print receiver in %s: %w", c.path, err)
 	}
 	return receiver.String(), stringLiteral(call.Args[0]), nil
