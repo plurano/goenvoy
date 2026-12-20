@@ -65,10 +65,12 @@ make ci-all
 
 # One module
 cd arr/sonarr
-golangci-lint run --timeout=5m
-gosec -exclude-generated -exclude-dir=testdata ./... && govulncheck ./...
-go mod tidy -diff
-go test -race -count=1 -timeout=5m -coverprofile=coverage.out -covermode=atomic ./... && go build ./...
+golangci-lint run --timeout=5m &&
+  gosec -exclude-generated -exclude-dir=testdata ./... &&
+  govulncheck ./... &&
+  go mod tidy -diff &&
+  go test -race -count=1 -timeout=5m -coverprofile=coverage.out -covermode=atomic ./... &&
+  go build ./...
 ```
 
 Go commands run by `make` targets and CI build each module standalone against the versions pinned in that module's `go.mod`; CI has no `go.work`. A `go.work` affects direct `go` commands, which you can use to test changes across sibling modules (for example, `arr` with `arr/sonarr`) before release.
