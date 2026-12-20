@@ -28,6 +28,9 @@ facets:
   - api:public-contract
   - docs:seo-portal
   - agent:sandboxed
+receipt:
+  # Why: gate verify checks the Exit-0 receipt against this key; same fleet key as the other adopted repositories.
+  public_key: "213f9534a662075308e2087694985eff7590386760a19609b08437412b46e9d8"
 overrides:
   # Why: overrides only tighten the profile join; signed commits, linear history and stale-review dismissal come from library-client.
   branch_protection:
@@ -37,7 +40,7 @@ register:
   sources:
     expected: 13
     sha256:
-      sha256:ffc054cf234981c9a22b3f8a70bcf1249d9477fb29f751c062d8557c81427a3e
+      sha256:c2ffebe587fd0707a60e34c401f0cb6461b17901aa0537dc810e6f1fdb30f9aa
     inputs:
       - path: .paperclip/harness.json
         surface: prompts
