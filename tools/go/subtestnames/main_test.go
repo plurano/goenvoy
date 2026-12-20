@@ -119,6 +119,29 @@ func TestRunTableTypes(t *testing.T) {
 	runCases(t, cases)
 }
 
+// TestRunScopedTypes resolves type declarations within their lexical scopes.
+func TestRunScopedTypes(t *testing.T) {
+	t.Parallel()
+	const repeat = "a_test.go:4: subtest name \"a\" repeats line 3\n"
+	const pass = "subtestnames: 1 test file(s) without repeated names\n"
+	const rows = "{name: \"a\"},\n{name: \"a\"},\n}\n"
+	cases := []runCase{
+		{name: "shadowed_local_types", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; func mapRows() { type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}} }; func structRows() { type labels struct{ name string }; _ = labels{} }\n"}, wantOut: pass},
+		{name: "local_struct_shadows_top_level_map", tracked: map[string]string{"a_test.go": "package p\ntype labels map[string]string; func rows() { type labels struct{ name string }; _ = []labels{\n" + rows + "}\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "local_type_used_before_declaration", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; type labels map[string]string; func rows() { _ = []labels{\n" + rows + "type labels struct{ name string }; _ = labels{} }\n"}, wantOut: pass},
+		{name: "nested_map_scope_ends", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; func rows() { type labels struct{ name string }; { type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}} }; _ = []labels{\n" + rows + "}\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "sibling_block_types", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; func rows() { { type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}} }; { type labels struct{ name string }; _ = []labels{\n" + rows + "} }\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "local_map_does_not_shadow_file", tracked: map[string]string{"a_test.go": "package p\ntype labels struct{ name string }; func rows() { type labels map[string]string; _ = labels{} }; var cases = []labels{\n" + rows}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "alias_resolves_at_declaration", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; type labels map[string]string; type alias = labels; func rows() { type labels struct{ name string }; _ = labels{}; _ = []alias{\n" + rows + "}\n"}, wantOut: pass},
+		{name: "alias_before_local_declaration", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; type labels map[string]string; func rows() { type alias = labels; type labels struct{ name string }; _ = labels{}; _ = []alias{\n" + rows + "}\n"}, wantOut: pass},
+		{name: "alias_chain_reuses_type_name", tracked: map[string]string{"a_test.go": "package p\ntype labels struct{ name string }; type alias = labels; func rows() { type labels alias; _ = []labels{\n" + rows + "}\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "named_collection_keeps_element_scope", tracked: map[string]string{"a_test.go": "package p\ntype labels struct{ name string }; type cases []labels; func rows() { type labels map[string]string; _ = labels{}; _ = cases{\n" + rows + "}\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "switch_clause_types", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; func rows(n int) { switch n { case 0: type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}}; default: type labels struct{ name string }; _ = []labels{\n" + rows + "} }\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "select_clause_types", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; func rows(ch chan int) { select { case <-ch: type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}}; default: type labels struct{ name string }; _ = []labels{\n" + rows + "} }\n"}, wantErr: "1 repeated", wantOut: repeat},
+	}
+	runCases(t, cases)
+}
+
 // TestRunCalls covers direct sibling calls, receiver boundaries and excluded call forms.
 func TestRunCalls(t *testing.T) {
 	t.Parallel()

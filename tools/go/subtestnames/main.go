@@ -38,10 +38,16 @@ const maxTypeDepth = 16
 // checker reports findings in one file using physical source lines.
 type checker struct {
 	fset     *token.FileSet
-	types    map[string]ast.Expr
+	types    map[string][]scopedType
 	path     string
 	out      io.Writer
 	findings int
+}
+
+// scopedType pairs a type declaration with its enclosing lexical scope.
+type scopedType struct {
+	spec  *ast.TypeSpec
+	scope ast.Node
 }
 
 // nameKey separates sibling calls by receiver and decoded name.
@@ -156,25 +162,54 @@ func boundNodes(file *ast.File) error {
 }
 
 // fileTypes collects type declarations after boundNodes has bounded the file's tree.
-func fileTypes(file *ast.File) map[string]ast.Expr {
-	types := make(map[string]ast.Expr)
-	for node := range ast.Preorder(file) {
-		decl, ok := node.(*ast.GenDecl)
-		if !ok || decl.Tok != token.TYPE {
-			continue
+func fileTypes(file *ast.File) map[string][]scopedType {
+	types := make(map[string][]scopedType)
+	ast.PreorderStack(file, nil, func(node ast.Node, stack []ast.Node) bool {
+		if spec, ok := node.(*ast.TypeSpec); ok {
+			decl := scopedType{spec: spec, scope: typeScope(file, stack)}
+			types[spec.Name.Name] = append(types[spec.Name.Name], decl)
 		}
-		for _, spec := range decl.Specs {
-			if spec, ok := spec.(*ast.TypeSpec); ok {
-				types[spec.Name.Name] = spec.Type
-			}
+		return true
+	})
+	return types
+}
+
+// typeScope finds the innermost explicit or clause block, falling back to the file.
+func typeScope(file *ast.File, stack []ast.Node) ast.Node {
+	for i := len(stack) - 1; i >= 0; i-- {
+		switch scope := stack[i].(type) {
+		case *ast.BlockStmt, *ast.CaseClause, *ast.CommClause:
+			return scope
 		}
 	}
-	return types
+	return file
+}
+
+// typeAt returns the innermost declaration visible at the identifier's position.
+func (c *checker) typeAt(ident *ast.Ident) ast.Expr {
+	var match *ast.TypeSpec
+	var width token.Pos
+	for _, decl := range c.types[ident.Name] {
+		start, end := decl.scope.Pos(), decl.scope.End()
+		if _, global := decl.scope.(*ast.File); !global && ident.Pos() < decl.spec.Name.Pos() {
+			continue
+		}
+		if ident.Pos() < start || ident.Pos() >= end {
+			continue
+		}
+		if match == nil || end-start < width {
+			match, width = decl.spec, end-start
+		}
+	}
+	if match == nil {
+		return nil
+	}
+	return match.Type
 }
 
 // resolveType unwraps file-local types within maxTypeDepth steps, rejecting cycles.
 func (c *checker) resolveType(expr ast.Expr) ast.Expr {
-	seen := make(map[string]bool)
+	seen := make(map[*ast.Ident]bool)
 	for range maxTypeDepth {
 		switch typ := expr.(type) {
 		case *ast.StarExpr:
@@ -182,11 +217,11 @@ func (c *checker) resolveType(expr ast.Expr) ast.Expr {
 		case *ast.ParenExpr:
 			expr = typ.X
 		case *ast.Ident:
-			if seen[typ.Name] {
+			if seen[typ] {
 				return nil
 			}
-			seen[typ.Name] = true
-			expr = c.types[typ.Name]
+			seen[typ] = true
+			expr = c.typeAt(typ)
 		default:
 			return expr
 		}
