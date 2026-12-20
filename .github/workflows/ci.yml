@@ -177,6 +177,9 @@ jobs:
       # Why: Go silently renames repeated subtests, obscuring filters and failure lines.
       - name: Check that subtest names do not repeat
         run: make subtest-names-check
+      # Why: local go.work files are ignored, so they must not change Makefile builds.
+      - name: Check that make ignores a local go.work
+        run: make gowork-off-check
 
   # The complexity limits hold for every Go file; the dated per-file test
   # exceptions in .golangci.yml expire, and this job fails once one has (#141).
