@@ -1,0 +1,253 @@
+// Command subtestnames reports repeated literal subtest names in tracked Go tests.
+// It checks keyed name/Name fields in table literals and sibling X.Run calls.
+// Positional struct elements and computed names are outside its syntax-only scope.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
+	"log"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
+)
+
+// gitTimeout bounds the git ls-files call.
+const gitTimeout = 30 * time.Second
+
+// maxFiles bounds the number of tracked test files checked in one run.
+const maxFiles = 20000
+
+// maxNodes bounds each parsed tree and all subsequent loops over its child lists.
+const maxNodes = 1000000
+
+// checker reports findings in one file using physical source lines.
+type checker struct {
+	fset     *token.FileSet
+	path     string
+	out      io.Writer
+	findings int
+}
+
+// nameKey separates sibling calls by receiver and decoded name.
+type nameKey struct {
+	receiver string
+	name     string
+}
+
+// main runs subtestnames and exits 1 on any finding or error.
+func main() {
+	if err := run(context.Background(), os.Args[1:], os.Stdout); err != nil {
+		log.New(os.Stderr, "subtestnames: ", 0).Fatal(err)
+	}
+}
+
+// run checks tracked test files under -root DIR and returns an error on repeats.
+func run(ctx context.Context, args []string, out io.Writer) (err error) {
+	if len(args) != 2 || args[0] != "-root" {
+		return errors.New("usage: subtestnames -root DIR")
+	}
+	files, err := trackedTestFiles(ctx, args[1])
+	if err != nil {
+		return err
+	}
+	// Why: os.Root confines reads to DIR, including symlink targets.
+	root, err := os.OpenRoot(args[1])
+	if err != nil {
+		return fmt.Errorf("open %s: %w", args[1], err)
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("close %s: %w", args[1], closeErr)
+		}
+	}()
+	return check(root, files, out)
+}
+
+// trackedTestFiles lists slash-separated test paths relative to dir.
+func trackedTestFiles(ctx context.Context, dir string) ([]string, error) {
+	body, err := gitout.Output(ctx, dir, gitTimeout, "ls-files", "-z", "--", "*_test.go")
+	if err != nil {
+		return nil, fmt.Errorf("list test files in %s: %w", dir, err)
+	}
+	body = strings.TrimSuffix(body, "\x00")
+	if body == "" {
+		return nil, nil
+	}
+	files := strings.Split(body, "\x00")
+	if len(files) > maxFiles {
+		return nil, fmt.Errorf("%d tracked test files under %s, more than %d", len(files), dir, maxFiles)
+	}
+	return files, nil
+}
+
+// check reports every repeat in files and returns an error when any were found.
+func check(root *os.Root, files []string, out io.Writer) error {
+	var findings int
+	for _, path := range files {
+		c := checker{fset: token.NewFileSet(), path: path, out: out}
+		if err := c.checkFile(root); err != nil {
+			return err
+		}
+		findings += c.findings
+	}
+	if findings > 0 {
+		return fmt.Errorf("%d repeated subtest name(s)", findings)
+	}
+	if _, err := fmt.Fprintf(out, "subtestnames: %d test file(s) without repeated names\n", len(files)); err != nil {
+		return fmt.Errorf("write report: %w", err)
+	}
+	return nil
+}
+
+// checkFile parses one confined file and checks each table and block independently.
+func (c *checker) checkFile(root *os.Root) error {
+	src, err := root.ReadFile(c.path)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", c.path, err)
+	}
+	file, err := parser.ParseFile(c.fset, c.path, src, parser.SkipObjectResolution)
+	if err != nil {
+		return fmt.Errorf("parse %s: %w", c.path, err)
+	}
+	if err := boundNodes(file); err != nil {
+		return fmt.Errorf("check %s: %w", c.path, err)
+	}
+	for node := range ast.Preorder(file) {
+		if err := c.checkNode(node); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// boundNodes rejects trees larger than maxNodes before scanning any child lists.
+func boundNodes(file *ast.File) error {
+	var count int
+	for range ast.Preorder(file) {
+		count++
+		if count > maxNodes {
+			return fmt.Errorf("more than %d syntax nodes", maxNodes)
+		}
+	}
+	return nil
+}
+
+// checkNode checks the two supported name scopes.
+func (c *checker) checkNode(node ast.Node) error {
+	switch node := node.(type) {
+	case *ast.CompositeLit:
+		return c.checkTable(node)
+	case *ast.BlockStmt:
+		return c.checkBlock(node)
+	default:
+		return nil
+	}
+}
+
+// checkTable compares keyed name fields only within this table literal.
+func (c *checker) checkTable(table *ast.CompositeLit) error {
+	seen := make(map[nameKey]token.Pos)
+	for _, element := range table.Elts {
+		if err := c.record(seen, "", tableName(element)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tableName returns a row's literal name/Name field, including keyed table rows.
+func tableName(element ast.Expr) *ast.BasicLit {
+	if keyed, ok := element.(*ast.KeyValueExpr); ok {
+		element = keyed.Value
+	}
+	row, ok := element.(*ast.CompositeLit)
+	if !ok {
+		return nil
+	}
+	for _, field := range row.Elts {
+		keyed, ok := field.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		key, ok := keyed.Key.(*ast.Ident)
+		if ok && (key.Name == "name" || key.Name == "Name") {
+			return stringLiteral(keyed.Value)
+		}
+	}
+	return nil
+}
+
+// checkBlock compares direct Run expression statements with the same receiver.
+func (c *checker) checkBlock(block *ast.BlockStmt) error {
+	seen := make(map[nameKey]token.Pos)
+	for _, statement := range block.List {
+		receiver, literal := runName(statement)
+		if err := c.record(seen, receiver, literal); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runName extracts X and the literal first argument from an X.Run statement.
+func runName(statement ast.Stmt) (string, *ast.BasicLit) {
+	expr, ok := statement.(*ast.ExprStmt)
+	if !ok {
+		return "", nil
+	}
+	call, ok := expr.X.(*ast.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return "", nil
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "Run" {
+		return "", nil
+	}
+	receiver, ok := selector.X.(*ast.Ident)
+	if !ok {
+		return "", nil
+	}
+	return receiver.Name, stringLiteral(call.Args[0])
+}
+
+// stringLiteral returns expr only when it is a string literal.
+func stringLiteral(expr ast.Expr) *ast.BasicLit {
+	literal, ok := expr.(*ast.BasicLit)
+	if !ok || literal.Kind != token.STRING {
+		return nil
+	}
+	return literal
+}
+
+// record reports later occurrences against the first decoded name in this scope.
+func (c *checker) record(seen map[nameKey]token.Pos, receiver string, literal *ast.BasicLit) error {
+	if literal == nil {
+		return nil
+	}
+	name, err := strconv.Unquote(literal.Value)
+	if err != nil {
+		return fmt.Errorf("unquote name in %s: %w", c.path, err)
+	}
+	key := nameKey{receiver: receiver, name: name}
+	first, exists := seen[key]
+	if !exists {
+		seen[key] = literal.Pos()
+		return nil
+	}
+	line := c.fset.PositionFor(literal.Pos(), false).Line
+	firstLine := c.fset.PositionFor(first, false).Line
+	if _, err := fmt.Fprintf(c.out, "%s:%d: subtest name %q repeats line %d\n", c.path, line, name, firstLine); err != nil {
+		return fmt.Errorf("write report: %w", err)
+	}
+	c.findings++
+	return nil
+}
