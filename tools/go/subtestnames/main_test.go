@@ -432,3 +432,41 @@ func TestRunRangeScopes(t *testing.T) {
 	}
 	runCases(t, cases)
 }
+
+// TestRunHelperTables covers one-level helper returns and function resolution boundaries.
+func TestRunHelperTables(t *testing.T) {
+	t.Parallel()
+	const pass = "subtestnames: 1 test file(s) without repeated names\n"
+	const repeat = "a_test.go:4: subtest name \"a\" repeats line 3\n"
+	const start = "package p; import \"testing\"; type Case struct{name string}\n"
+	const table = "[]Case{\n{name: \"a\"},\n{name: \"a\"},\n}"
+	const helper = "func helper() []Case { return " + table + " }\n"
+	const test = "func TestX(t *testing.T) { "
+	const loop = "for _, tc := range cases { t.Run(tc.name, fn) }"
+	const direct = "for _, tc := range helper() { t.Run(tc.name, fn) }"
+	cases := []runCase{
+		{name: "helper_returned_table", tracked: map[string]string{"a_test.go": start + helper + test + "cases := helper(); " + loop + " }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "helper_ranged_directly", tracked: map[string]string{"a_test.go": start + helper + test + direct + " }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "helper_with_arguments", tracked: map[string]string{"a_test.go": start + "func helper(key string) []Case { return " + table + " }\n" + test + "cases := helper(key); " + loop + " }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "helper_returns_identifier", tracked: map[string]string{"a_test.go": start + "func helper() []Case { tests := " + table + "; return tests }\n" + test + direct + " }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "helper_returns_assigned_identifier", tracked: map[string]string{"a_test.go": start + "func helper() []Case { var tests []Case; tests = " + table + "; return tests }\n" + test + direct + " }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "helper_not_ranged_into_run", tracked: map[string]string{"a_test.go": start + helper + test + "cases := helper(); for _, tc := range cases { _ = tc.name } }"}, wantOut: pass},
+		{name: "method_helper_out_of_scope", tracked: map[string]string{"a_test.go": start + "type maker struct{}; " + strings.Replace(helper, "func helper", "func (m maker) helper", 1) + test + "cases := maker{}.helper(); " + loop + " }"}, wantOut: pass},
+		{name: "helper_shadowed_by_function_value", tracked: map[string]string{"a_test.go": start + helper + test + "helper := other; " + direct + " }"}, wantOut: pass},
+		{name: "helper_function_value_alias", tracked: map[string]string{"a_test.go": start + helper + test + "f := helper; cases := f(); " + loop + " }"}, wantOut: pass},
+		{name: "helper_declared_in_other_file", tracked: map[string]string{"a_test.go": start + helper, "b_test.go": "package p; import \"testing\"\n" + test + direct + " }"}, wantOut: "subtestnames: 2 test file(s) without repeated names\n"},
+		{name: "helper_second_level_out_of_scope", tracked: map[string]string{"a_test.go": start + helper + "func outer() []Case { return helper() }\n" + test + "cases := outer(); " + loop + " }"}, wantOut: pass},
+		{name: "helper_identifier_call_out_of_scope", tracked: map[string]string{"a_test.go": start + helper + "func outer() []Case { tests := helper(); return tests }\n" + test + "cases := outer(); " + loop + " }"}, wantOut: pass},
+		{name: "helper_recursive_call_out_of_scope", tracked: map[string]string{"a_test.go": start + "func helper() []Case { return helper() }\n" + test + direct + " }"}, wantOut: pass},
+		{name: "helper_closure_return_out_of_scope", tracked: map[string]string{"a_test.go": start + "func helper() []Case { _ = func() []Case { return " + table + " }; return nil }\n" + test + direct + " }"}, wantOut: pass},
+		{name: "helper_returned_identifier_reassigned", tracked: map[string]string{"a_test.go": start + "func helper() []Case { tests := " + table + "; tests = other; return tests }\n" + test + direct + " }"}, wantOut: pass},
+		{name: "helper_multiple_returns", tracked: map[string]string{"a_test.go": start + "func helper() []Case { if ready { return " + table + " }; return " + table + " }\n" + test + direct + " }"}, wantErr: "2 repeated", wantOut: repeat + "a_test.go:7: subtest name \"a\" repeats line 6\n"},
+		{name: "helper_used_twice_reports_once", tracked: map[string]string{"a_test.go": start + helper + test + direct + "; " + direct + " }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "helper_declared_after_caller", tracked: map[string]string{"a_test.go": start + test + direct + " }; " + helper}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "method_not_resolved_as_function", tracked: map[string]string{"a_test.go": start + "type maker struct{}; " + strings.Replace(helper, "func helper", "func (m maker) helper", 1) + test + direct + " }"}, wantOut: pass},
+		{name: "helper_qualified_call_out_of_scope", tracked: map[string]string{"a_test.go": start + helper + test + "cases := pkg.helper(); " + loop + " }"}, wantOut: pass},
+		{name: "helper_shadowed_by_parameter", tracked: map[string]string{"a_test.go": start + helper + "func TestX(t *testing.T, helper func() []Case) { " + direct + " }"}, wantOut: pass},
+		{name: "helper_distinct_names", tracked: map[string]string{"a_test.go": start + strings.Replace(helper, "{name: \"a\"}", "{name: \"b\"}", 1) + test + direct + " }"}, wantOut: pass},
+	}
+	runCases(t, cases)
+}

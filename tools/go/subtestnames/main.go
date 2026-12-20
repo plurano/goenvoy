@@ -5,12 +5,15 @@
 // *testing.B parameter, including through a renamed testing import.
 // Tables are checked only for a for key, value := range source loop whose body
 // passes exactly value.name or value.Name to a counted Run call. Only Run callbacks
-// are traversed inside nested function literals. Sources must be composite literals
-// or identifiers bound to literals by single var, := or = assignments in the same
-// function or at file level. Only the selected keyed field is compared within each
-// table, including nested collections whose struct rows resolve inline or through
-// file-local types. Computed names, positional fields, selector receivers, dot
-// imports and types declared in other files are outside this syntax-only scope.
+// are traversed inside nested function literals. Sources are composite literals,
+// calls to same-file functions without receivers, or identifiers bound to either by
+// single var, := or = assignments in the same function or at file level.
+// Such helpers contribute direct return literals and identifiers bound to literals;
+// helper calls within helpers are not followed. Only the selected keyed field is
+// compared within each table, including nested collections whose struct rows resolve
+// inline or through file-local types. Computed names, positional fields, selector
+// receivers, function values, methods, dot imports and declarations in other files
+// are outside this syntax-only scope.
 package main
 
 import (
@@ -47,6 +50,7 @@ type checker struct {
 	fset          *token.FileSet
 	types         map[string][]scopedType
 	bindings      map[string][]binding
+	functions     map[string]*ast.FuncDecl
 	testingImport string
 	checked       map[tableField]bool
 	path          string
@@ -521,6 +525,7 @@ func (c *checker) testingType(expr ast.Expr) bool {
 // indexBindings records parameters, declarations and assignments in source order.
 func (c *checker) indexBindings(file *ast.File) {
 	c.bindings = make(map[string][]binding)
+	c.functions = make(map[string]*ast.FuncDecl)
 	c.testingImport = testingImportName(file)
 	ast.PreorderStack(file, nil, func(node ast.Node, stack []ast.Node) bool {
 		base := binding{scope: valueScope(file, stack), function: functionScope(stack), start: node.End()}
@@ -552,10 +557,13 @@ func (c *checker) indexBindingNode(node ast.Node, base binding) {
 	}
 }
 
-// indexFunction records function parameters and excludes method receivers.
+// indexFunction records callable file-level functions, parameters and method receivers.
 func (c *checker) indexFunction(node *ast.FuncDecl) {
 	if node.Body == nil {
 		return
+	}
+	if node.Recv == nil {
+		c.functions[node.Name.Name] = node
 	}
 	c.indexParameters(node.Type, node.Body, node)
 	c.indexFields(node.Recv, binding{scope: node.Body, function: node}, false)
@@ -646,8 +654,8 @@ func nearerBinding(candidate, previous binding) bool {
 	return width < previousWidth || (width == previousWidth && candidate.ident.Pos() > previous.ident.Pos())
 }
 
-// rangeTable resolves a literal source without following aliases or captured local values.
-func (c *checker) rangeTable(expr ast.Expr, function ast.Node) *ast.CompositeLit {
+// rangeSource resolves one binding without following aliases or captured local values.
+func (c *checker) rangeSource(expr ast.Expr, function ast.Node) ast.Expr {
 	if ident, ok := expr.(*ast.Ident); ok {
 		decl := c.bindingAt(ident, true)
 		if decl == nil || (decl.function != nil && decl.function != function) {
@@ -655,8 +663,47 @@ func (c *checker) rangeTable(expr ast.Expr, function ast.Node) *ast.CompositeLit
 		}
 		expr = decl.value
 	}
-	literal, _ := expr.(*ast.CompositeLit)
-	return literal
+	return expr
+}
+
+// rangeTables resolves literal sources and one level of same-file helper calls.
+func (c *checker) rangeTables(expr ast.Expr, function ast.Node) []*ast.CompositeLit {
+	switch source := c.rangeSource(expr, function).(type) {
+	case *ast.CompositeLit:
+		return []*ast.CompositeLit{source}
+	case *ast.CallExpr:
+		return c.helperTables(source)
+	}
+	return nil
+}
+
+// helperTables collects literal returns without entering closures or following calls.
+func (c *checker) helperTables(call *ast.CallExpr) []*ast.CompositeLit {
+	ident, ok := call.Fun.(*ast.Ident)
+	if !ok || c.bindingAt(ident, false) != nil {
+		return nil
+	}
+	function := c.functions[ident.Name]
+	if function == nil {
+		return nil
+	}
+	var tables []*ast.CompositeLit
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		if _, ok := node.(*ast.FuncLit); ok {
+			return false
+		}
+		statement, ok := node.(*ast.ReturnStmt)
+		if !ok {
+			return true
+		}
+		for _, result := range statement.Results {
+			if literal, ok := c.rangeSource(result, function).(*ast.CompositeLit); ok {
+				tables = append(tables, literal)
+			}
+		}
+		return true
+	})
+	return tables
 }
 
 // checkRange checks fields used directly as Run names by this range's value binding.
@@ -668,8 +715,8 @@ func (c *checker) checkRange(stmt *ast.RangeStmt, function ast.Node) error {
 	if _, ok := stmt.Key.(*ast.Ident); !ok {
 		return nil
 	}
-	table := c.rangeTable(stmt.X, function)
-	if table == nil {
+	tables := c.rangeTables(stmt.X, function)
+	if len(tables) == 0 {
 		return nil
 	}
 	var checkErr error
@@ -678,13 +725,25 @@ func (c *checker) checkRange(stmt *ast.RangeStmt, function ast.Node) error {
 			return false
 		}
 		if call, ok := node.(*ast.CallExpr); ok {
-			if field := c.rangeField(call, value); field != "" {
-				checkErr = c.checkTables(table, c.tableElementType(table.Type), field)
-			}
+			checkErr = c.checkRangeCall(call, value, tables)
 		}
 		return checkErr == nil
 	})
 	return checkErr
+}
+
+// checkRangeCall checks the source tables only for a matching Run name selector.
+func (c *checker) checkRangeCall(call *ast.CallExpr, value *ast.Ident, tables []*ast.CompositeLit) error {
+	field := c.rangeField(call, value)
+	if field == "" {
+		return nil
+	}
+	for _, table := range tables {
+		if err := c.checkTables(table, c.tableElementType(table.Type), field); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // rangeTraversal enters nested function literals only when they are testing Run callbacks.
