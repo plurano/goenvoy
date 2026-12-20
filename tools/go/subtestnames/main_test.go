@@ -23,12 +23,22 @@ type runCase struct {
 
 // tableSource builds a table whose first row begins on line 3.
 func tableSource(rows string) string {
-	return "package p\nvar cases = []struct{name string}{\n" + rows + "\n}\n"
+	return "package p; import \"testing\"\nfunc TestCases(t *testing.T) { cases := []struct{name string}{\n" + rows + "\n}; for _, tc := range cases { t.Run(tc.name, func(t *testing.T) {}) } }\n"
 }
 
 // callSource builds a function whose first statement begins on line 3.
 func callSource(statements string) string {
-	return "package p\nfunc TestCases(t *T) {\n" + statements + "\n}\n"
+	return "package p; import \"testing\"\nfunc TestCases(t *testing.T, u *testing.T) {\n" + statements + "\n}\n"
+}
+
+// rangedSource consumes file-level tables without changing their physical row lines.
+func rangedSource(source string, tables ...string) string {
+	source = strings.Replace(source, "package p\n", "package p; import \"testing\"\n", 1)
+	loops := make([]string, len(tables))
+	for i, table := range tables {
+		loops[i] = "for _, tc := range " + table + " { t.Run(tc.name, func(t *testing.T) {}) }"
+	}
+	return source + "\nfunc TestTables(t *testing.T) {" + strings.Join(loops, ";") + "}\n"
 }
 
 // TestRunTables covers decoded names, table boundaries, keyed rows and unsupported fields.
@@ -43,29 +53,29 @@ func TestRunTables(t *testing.T) {
 		{name: "escaped_value", tracked: map[string]string{"a_test.go": tableSource("{name: \"\\x61\"},\n{name: \"a\"},")}, wantErr: "1 repeated", wantOut: repeat},
 		{name: "empty_name", tracked: map[string]string{"a_test.go": tableSource("{name: \"\"},\n{name: ``},")}, wantErr: "1 repeated", wantOut: "a_test.go:4: subtest name \"\" repeats line 3\n"},
 		{name: "three_occurrences", tracked: map[string]string{"a_test.go": tableSource("{name: \"a\"},\n{name: \"a\"},\n{name: \"a\"},")}, wantErr: "2 repeated", wantOut: repeat + "a_test.go:5: subtest name \"a\" repeats line 3\n"},
-		{name: "map_rows", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = map[int]Case{\n0: {name: \"a\"},\n1: {name: \"a\"},\n}\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "map_rows", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = map[int]Case{\n0: {name: \"a\"},\n1: {name: \"a\"},\n}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
 		{name: "indexed_rows", tracked: map[string]string{"a_test.go": tableSource("0: {name: \"a\"},\n1: {name: \"a\"},")}, wantErr: "1 repeated", wantOut: repeat},
 		{name: "array_rows", tracked: map[string]string{"a_test.go": strings.ReplaceAll(tableSource("{name: \"a\"},\n{name: \"a\"},"), "[]struct", "[2]struct")}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "elided_nested_table", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = map[string][]Case{\"x\": {\n{name: \"a\"},\n{name: \"a\"},\n}}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "pointer_to_slice_elements", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = map[string]*[]Case{\"x\": {\n{name: \"a\"},\n{name: \"a\"},\n}}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "pointer_to_map_elements", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = []*map[string]Case{{\n\"x\": {name: \"a\"},\n\"y\": {name: \"a\"},\n}}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "nested_slice_table", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = [][]Case{{\n{name: \"a\"},\n{name: \"a\"},\n}}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "deep_mixed_table", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = []map[string][][]Case{{\"x\": {{\n{name: \"a\"},\n{name: \"a\"},\n}}}}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "elided_map_identifier_keys", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = []map[int]Case{{\nx: {name: \"a\"},\ny: {name: \"a\"},\n}}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "explicit_nested_table_once", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = [][]Case{[]Case{\n{name: \"a\"},\n{name: \"a\"},\n}}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "separate_elided_tables", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = [][]Case{{{name: \"a\"}}, {{name: \"a\"}}}\n"}, wantOut: pass},
-		{name: "struct_row", tracked: map[string]string{"a_test.go": "package p\ntype Item struct{ Name string }; type Case struct{ name string; input, want Item }; var row = Case{name: \"u\", input: Item{Name: \"same\"}, want: Item{Name: \"same\"}}\n"}, wantOut: pass},
-		{name: "elided_struct_row", tracked: map[string]string{"a_test.go": "package p\ntype Item struct{ Name string }; var cases = []struct{ name string; input, want Item }{{name: \"u\", input: Item{Name: \"same\"}, want: Item{Name: \"same\"}}}\n"}, wantOut: pass},
-		{name: "elided_positional_struct_row", tracked: map[string]string{"a_test.go": "package p\ntype Item struct{ Name string }; type Case struct{ input, want Item }; var cases = []Case{{Item{Name: \"same\"}, Item{Name: \"same\"}}}\n"}, wantOut: pass},
-		{name: "elided_row_of_struct_slice", tracked: map[string]string{"a_test.go": "package p\ntype Item struct{ Name string }; type Case struct { name string; items []Item }; var cases = []Case{{name: \"a\", items: []Item{{Name: \"same\"}}}, {name: \"b\", items: []Item{{Name: \"same\"}}}}\n"}, wantOut: pass},
-		{name: "pointer_rows", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = []*Case{\n&Case{name: \"a\"},\n&Case{name: \"a\"},\n}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "indexed_pointer_rows", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = []*Case{\n0: &Case{name: \"a\"},\n1: &Case{name: \"a\"},\n}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "map_pointer_rows", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = map[string]*Case{\n\"x\": &Case{name: \"a\"},\n\"y\": &Case{name: \"a\"},\n}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "elided_pointer_table", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = map[string][]*Case{\"x\": {\n&Case{name: \"a\"},\n&Case{name: \"a\"},\n}}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "both_name_fields", tracked: map[string]string{"a_test.go": tableSource("{name: \"x\", Name: \"a\"},\n{Name: \"a\"},")}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "computed_first_name_field", tracked: map[string]string{"a_test.go": tableSource("{name: prefix, Name: \"a\"},\n{Name: \"a\"},")}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "both_name_fields_repeated", tracked: map[string]string{"a_test.go": tableSource("{Name: \"a\", name: \"x\"},\n{name: \"x\", Name: \"a\"},")}, wantErr: "2 repeated", wantOut: "a_test.go:4: subtest name \"x\" repeats line 3\n" + repeat},
-		{name: "separate_tables", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var x = []Case{{name: \"a\"}}\nvar y = []Case{{name: \"a\"}}\n"}, wantOut: pass},
+		{name: "elided_nested_table", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = map[string][]Case{\"x\": {\n{name: \"a\"},\n{name: \"a\"},\n}}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "pointer_to_slice_elements", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = map[string]*[]Case{\"x\": {\n{name: \"a\"},\n{name: \"a\"},\n}}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "pointer_to_map_elements", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = []*map[string]Case{{\n\"x\": {name: \"a\"},\n\"y\": {name: \"a\"},\n}}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "nested_slice_table", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = [][]Case{{\n{name: \"a\"},\n{name: \"a\"},\n}}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "deep_mixed_table", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = []map[string][][]Case{{\"x\": {{\n{name: \"a\"},\n{name: \"a\"},\n}}}}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "elided_map_identifier_keys", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = []map[int]Case{{\nx: {name: \"a\"},\ny: {name: \"a\"},\n}}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "explicit_nested_table_once", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = [][]Case{[]Case{\n{name: \"a\"},\n{name: \"a\"},\n}}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "separate_elided_tables", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = [][]Case{{{name: \"a\"}}, {{name: \"a\"}}}\n", "cases")}, wantOut: pass},
+		{name: "struct_row", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Item struct{ Name string }; type Case struct{ name string; input, want Item }; var row = Case{name: \"u\", input: Item{Name: \"same\"}, want: Item{Name: \"same\"}}\n", "row")}, wantOut: pass},
+		{name: "elided_struct_row", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Item struct{ Name string }; var cases = []struct{ name string; input, want Item }{{name: \"u\", input: Item{Name: \"same\"}, want: Item{Name: \"same\"}}}\n", "cases")}, wantOut: pass},
+		{name: "elided_positional_struct_row", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Item struct{ Name string }; type Case struct{ input, want Item }; var cases = []Case{{Item{Name: \"same\"}, Item{Name: \"same\"}}}\n", "cases")}, wantOut: pass},
+		{name: "elided_row_of_struct_slice", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Item struct{ Name string }; type Case struct { name string; items []Item }; var cases = []Case{{name: \"a\", items: []Item{{Name: \"same\"}}}, {name: \"b\", items: []Item{{Name: \"same\"}}}}\n", "cases")}, wantOut: pass},
+		{name: "pointer_rows", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = []*Case{\n&Case{name: \"a\"},\n&Case{name: \"a\"},\n}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "indexed_pointer_rows", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = []*Case{\n0: &Case{name: \"a\"},\n1: &Case{name: \"a\"},\n}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "map_pointer_rows", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = map[string]*Case{\n\"x\": &Case{name: \"a\"},\n\"y\": &Case{name: \"a\"},\n}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "elided_pointer_table", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = map[string][]*Case{\"x\": {\n&Case{name: \"a\"},\n&Case{name: \"a\"},\n}}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "both_name_fields", tracked: map[string]string{"a_test.go": strings.ReplaceAll(tableSource("{name: \"x\", Name: \"a\"},\n{Name: \"a\"},"), "tc.name", "tc.Name")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "computed_first_name_field", tracked: map[string]string{"a_test.go": strings.ReplaceAll(tableSource("{name: prefix, Name: \"a\"},\n{Name: \"a\"},"), "tc.name", "tc.Name")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "both_name_fields_repeated", tracked: map[string]string{"a_test.go": tableSource("{Name: \"a\", name: \"x\"},\n{name: \"x\", Name: \"a\"},")}, wantErr: "1 repeated", wantOut: "a_test.go:4: subtest name \"x\" repeats line 3\n"},
+		{name: "separate_tables", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var x = []Case{{name: \"a\"}}\nvar y = []Case{{name: \"a\"}}\n", "x", "y")}, wantOut: pass},
 		{name: "distinct_names", tracked: map[string]string{"a_test.go": tableSource("{name: \"a\"},\n{name: \"b\"},")}, wantOut: pass},
 		{name: "single_row", tracked: map[string]string{"a_test.go": tableSource("{name: \"a\"},")}, wantOut: pass},
 		{name: "empty_table", tracked: map[string]string{"a_test.go": tableSource("")}, wantOut: pass},
@@ -74,11 +84,11 @@ func TestRunTables(t *testing.T) {
 		{name: "other_field", tracked: map[string]string{"a_test.go": tableSource("{label: \"a\"},\n{label: \"a\"},")}, wantOut: pass},
 		{name: "non_string_fields", tracked: map[string]string{"a_test.go": tableSource("{name: 1},\n{name: 1},")}, wantOut: pass},
 		{name: "non_literal_rows", tracked: map[string]string{"a_test.go": tableSource(strings.Repeat("row,", 2))}, wantOut: pass},
-		{name: "map_string_keys", tracked: map[string]string{"a_test.go": "package p\nvar x = []map[string]string{{\"name\": \"a\"}, {\"name\": \"a\"}}\n"}, wantOut: pass},
-		{name: "pointer_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"\nvar data = []*map[string]string{&map[string]string{name: \"same\"}, &map[string]string{name: \"same\"}}\n"}, wantOut: pass},
-		{name: "elided_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"\nvar data = []map[string]string{{name: \"same\"}, {name: \"same\"}}\n"}, wantOut: pass},
-		{name: "elided_pointer_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"\nvar data = []*map[string]string{{name: \"same\"}, {name: \"same\"}}\n"}, wantOut: pass},
-		{name: "explicit_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"\nvar data = []any{map[string]string{name: \"same\"}, map[string]string{name: \"same\"}}\n"}, wantOut: pass},
+		{name: "map_string_keys", tracked: map[string]string{"a_test.go": rangedSource("package p\nvar x = []map[string]string{{\"name\": \"a\"}, {\"name\": \"a\"}}\n", "x")}, wantOut: pass},
+		{name: "pointer_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": rangedSource("package p\nconst name = \"label\"\nvar data = []*map[string]string{&map[string]string{name: \"same\"}, &map[string]string{name: \"same\"}}\n", "data")}, wantOut: pass},
+		{name: "elided_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": rangedSource("package p\nconst name = \"label\"\nvar data = []map[string]string{{name: \"same\"}, {name: \"same\"}}\n", "data")}, wantOut: pass},
+		{name: "elided_pointer_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": rangedSource("package p\nconst name = \"label\"\nvar data = []*map[string]string{{name: \"same\"}, {name: \"same\"}}\n", "data")}, wantOut: pass},
+		{name: "explicit_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": rangedSource("package p\nconst name = \"label\"\nvar data = []any{map[string]string{name: \"same\"}, map[string]string{name: \"same\"}}\n", "data")}, wantOut: pass},
 	}
 	runCases(t, cases)
 }
@@ -90,31 +100,31 @@ func TestRunTableTypes(t *testing.T) {
 	const pass = "subtestnames: 1 test file(s) without repeated names\n"
 	const rows = "{name: \"a\"},\n{name: \"a\"},\n}\n"
 	cases := []runCase{
-		{name: "named_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; type labels map[string]string; var data = []labels{{name: \"same\"}, {name: \"same\"}}\n"}, wantOut: pass},
-		{name: "named_struct_rows", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = []Case{\n" + rows}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "named_struct_pointer_rows", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = []*Case{\n" + rows}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "mixed_struct_pointer_rows", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = []*Case{\n{name: \"a\"},\n&Case{name: \"a\"},\n}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "local_type_declaration", tracked: map[string]string{"a_test.go": "package p\nfunc TestCases(t *T) { type Case struct{ name string }; cases := []Case{\n" + rows + "}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "alias_chain", tracked: map[string]string{"a_test.go": "package p\ntype A = B; type B struct{ name string }; var cases = []A{\n" + rows}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "unresolved_row_type", tracked: map[string]string{"a_test.go": "package p\nvar cases = []Case{\n" + rows}, wantOut: pass},
-		{name: "qualified_row_type", tracked: map[string]string{"a_test.go": "package p\nvar cases = []other.Case{\n" + rows}, wantOut: pass},
-		{name: "generic_row_type", tracked: map[string]string{"a_test.go": "package p\ntype Case[T any] struct{ name string }; var cases = []Case[int]{\n" + rows}, wantOut: pass},
-		{name: "generic_multi_argument_row_type", tracked: map[string]string{"a_test.go": "package p\ntype Case[T, U any] struct{ name string }; var cases = []Case[int, string]{\n" + rows}, wantOut: pass},
-		{name: "alias_to_generic_row_type", tracked: map[string]string{"a_test.go": "package p\ntype Case[T any] struct{ name string }; type Alias = Case[int]; var cases = []Alias{\n" + rows}, wantOut: pass},
-		{name: "parenthesized_pointer_row_type", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = [](*Case){\n" + rows}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "explicit_struct_rows", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; var cases = []any{\nCase{name: \"a\"},\n&Case{name: \"a\"},\n}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "explicit_unknown_rows", tracked: map[string]string{"a_test.go": "package p\nvar cases = []any{\nCase{name: \"a\"},\nCase{name: \"a\"},\n}\n"}, wantOut: pass},
-		{name: "explicit_named_map_rows", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; type labels map[string]string; var data = []any{labels{name: \"same\"}, labels{name: \"same\"}}\n"}, wantOut: pass},
-		{name: "named_slice_table", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; type Cases []Case; var cases = Cases{\n" + rows}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "named_array_table", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; type Cases [2]Case; var cases = Cases{\n" + rows}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "named_map_table", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; type Cases map[int]Case; var cases = Cases{\n0: {name: \"a\"},\n1: {name: \"a\"},\n}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "named_elided_nested_table", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; type Cases []Case; var cases = []Cases{{\n" + strings.TrimSuffix(rows, "\n") + "}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "named_explicit_nested_table_once", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }; type Cases []Case; var cases = []Cases{Cases{\n" + strings.TrimSuffix(rows, "\n") + "}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "grouped_type_declarations", tracked: map[string]string{"a_test.go": "package p\ntype ( A = B; B struct{ name string } ); var cases = []A{\n" + rows}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "cyclic_row_type", tracked: map[string]string{"a_test.go": "package p\ntype A = B; type B = A; var cases = []A{\n" + rows}, wantOut: pass},
-		{name: "cyclic_pointer_row_type", tracked: map[string]string{"a_test.go": "package p\ntype A *A; var cases = []A{\n" + rows}, wantOut: pass},
-		{name: "type_resolution_at_limit", tracked: map[string]string{"a_test.go": "package p\ntype Case = " + strings.Repeat("*", 14) + "struct{ name string }; var cases = []Case{\n" + rows}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "type_resolution_over_limit", tracked: map[string]string{"a_test.go": "package p\ntype Case = " + strings.Repeat("*", 15) + "struct{ name string }; var cases = []Case{\n" + rows}, wantOut: pass},
+		{name: "named_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": rangedSource("package p\nconst name = \"label\"; type labels map[string]string; var data = []labels{{name: \"same\"}, {name: \"same\"}}\n", "data")}, wantOut: pass},
+		{name: "named_struct_rows", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = []Case{\n"+rows, "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "named_struct_pointer_rows", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = []*Case{\n"+rows, "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "mixed_struct_pointer_rows", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = []*Case{\n{name: \"a\"},\n&Case{name: \"a\"},\n}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "local_type_declaration", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nfunc TestCases(t *testing.T) { type Case struct{ name string }; cases := []Case{\n" + rows + "for _, tc := range cases { t.Run(tc.name, fn) }; }\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "alias_chain", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype A = B; type B struct{ name string }; var cases = []A{\n"+rows, "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "unresolved_row_type", tracked: map[string]string{"a_test.go": rangedSource("package p\nvar cases = []Case{\n"+rows, "cases")}, wantOut: pass},
+		{name: "qualified_row_type", tracked: map[string]string{"a_test.go": rangedSource("package p\nvar cases = []other.Case{\n"+rows, "cases")}, wantOut: pass},
+		{name: "generic_row_type", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case[T any] struct{ name string }; var cases = []Case[int]{\n"+rows, "cases")}, wantOut: pass},
+		{name: "generic_multi_argument_row_type", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case[T, U any] struct{ name string }; var cases = []Case[int, string]{\n"+rows, "cases")}, wantOut: pass},
+		{name: "alias_to_generic_row_type", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case[T any] struct{ name string }; type Alias = Case[int]; var cases = []Alias{\n"+rows, "cases")}, wantOut: pass},
+		{name: "parenthesized_pointer_row_type", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = [](*Case){\n"+rows, "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "explicit_struct_rows", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; var cases = []any{\nCase{name: \"a\"},\n&Case{name: \"a\"},\n}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "explicit_unknown_rows", tracked: map[string]string{"a_test.go": rangedSource("package p\nvar cases = []any{\nCase{name: \"a\"},\nCase{name: \"a\"},\n}\n", "cases")}, wantOut: pass},
+		{name: "explicit_named_map_rows", tracked: map[string]string{"a_test.go": rangedSource("package p\nconst name = \"label\"; type labels map[string]string; var data = []any{labels{name: \"same\"}, labels{name: \"same\"}}\n", "data")}, wantOut: pass},
+		{name: "named_slice_table", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; type Cases []Case; var cases = Cases{\n"+rows, "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "named_array_table", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; type Cases [2]Case; var cases = Cases{\n"+rows, "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "named_map_table", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; type Cases map[int]Case; var cases = Cases{\n0: {name: \"a\"},\n1: {name: \"a\"},\n}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "named_elided_nested_table", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; type Cases []Case; var cases = []Cases{{\n"+strings.TrimSuffix(rows, "\n")+"}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "named_explicit_nested_table_once", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case struct{ name string }; type Cases []Case; var cases = []Cases{Cases{\n"+strings.TrimSuffix(rows, "\n")+"}\n", "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "grouped_type_declarations", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype ( A = B; B struct{ name string } ); var cases = []A{\n"+rows, "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "cyclic_row_type", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype A = B; type B = A; var cases = []A{\n"+rows, "cases")}, wantOut: pass},
+		{name: "cyclic_pointer_row_type", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype A *A; var cases = []A{\n"+rows, "cases")}, wantOut: pass},
+		{name: "type_resolution_at_limit", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case = "+strings.Repeat("*", 14)+"struct{ name string }; var cases = []Case{\n"+rows, "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "type_resolution_over_limit", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype Case = "+strings.Repeat("*", 15)+"struct{ name string }; var cases = []Case{\n"+rows, "cases")}, wantOut: pass},
 	}
 	runCases(t, cases)
 }
@@ -126,18 +136,18 @@ func TestRunScopedTypes(t *testing.T) {
 	const pass = "subtestnames: 1 test file(s) without repeated names\n"
 	const rows = "{name: \"a\"},\n{name: \"a\"},\n}\n"
 	cases := []runCase{
-		{name: "shadowed_local_types", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; func mapRows() { type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}} }; func structRows() { type labels struct{ name string }; _ = labels{} }\n"}, wantOut: pass},
-		{name: "local_struct_shadows_top_level_map", tracked: map[string]string{"a_test.go": "package p\ntype labels map[string]string; func rows() { type labels struct{ name string }; _ = []labels{\n" + rows + "}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "local_type_used_before_declaration", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; type labels map[string]string; func rows() { _ = []labels{\n" + rows + "type labels struct{ name string }; _ = labels{} }\n"}, wantOut: pass},
-		{name: "nested_map_scope_ends", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; func rows() { type labels struct{ name string }; { type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}} }; _ = []labels{\n" + rows + "}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "sibling_block_types", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; func rows() { { type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}} }; { type labels struct{ name string }; _ = []labels{\n" + rows + "} }\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "local_map_does_not_shadow_file", tracked: map[string]string{"a_test.go": "package p\ntype labels struct{ name string }; func rows() { type labels map[string]string; _ = labels{} }; var cases = []labels{\n" + rows}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "alias_resolves_at_declaration", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; type labels map[string]string; type alias = labels; func rows() { type labels struct{ name string }; _ = labels{}; _ = []alias{\n" + rows + "}\n"}, wantOut: pass},
-		{name: "alias_before_local_declaration", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; type labels map[string]string; func rows() { type alias = labels; type labels struct{ name string }; _ = labels{}; _ = []alias{\n" + rows + "}\n"}, wantOut: pass},
-		{name: "alias_chain_reuses_type_name", tracked: map[string]string{"a_test.go": "package p\ntype labels struct{ name string }; type alias = labels; func rows() { type labels alias; _ = []labels{\n" + rows + "}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "named_collection_keeps_element_scope", tracked: map[string]string{"a_test.go": "package p\ntype labels struct{ name string }; type cases []labels; func rows() { type labels map[string]string; _ = labels{}; _ = cases{\n" + rows + "}\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "switch_clause_types", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; func rows(n int) { switch n { case 0: type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}}; default: type labels struct{ name string }; _ = []labels{\n" + rows + "} }\n"}, wantErr: "1 repeated", wantOut: repeat},
-		{name: "select_clause_types", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"; func rows(ch chan int) { select { case <-ch: type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}}; default: type labels struct{ name string }; _ = []labels{\n" + rows + "} }\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "shadowed_local_types", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nconst name = \"label\"; func mapRows(t *testing.T) { type labels map[string]string; tests := []labels{{name: \"same\"}, {name: \"same\"}}; for _, tc := range tests { t.Run(tc.name, fn) } }; func structRows() { type labels struct{ name string }; _ = labels{} }\n"}, wantOut: pass},
+		{name: "local_struct_shadows_top_level_map", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\ntype labels map[string]string; func rows(t *testing.T) { type labels struct{ name string }; tests := []labels{\n" + rows + "for _, tc := range tests { t.Run(tc.name, fn) }; }\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "local_type_used_before_declaration", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nconst name = \"label\"; type labels map[string]string; func rows(t *testing.T) { tests := []labels{\n" + rows + "for _, tc := range tests { t.Run(tc.name, fn) }; type labels struct{ name string }; _ = labels{} }\n"}, wantOut: pass},
+		{name: "nested_map_scope_ends", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nconst name = \"label\"; func rows(t *testing.T) { type labels struct{ name string }; { type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}} }; tests := []labels{\n" + rows + "for _, tc := range tests { t.Run(tc.name, fn) }; }\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "sibling_block_types", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nconst name = \"label\"; func rows(t *testing.T) { { type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}} }; { type labels struct{ name string }; tests := []labels{\n" + rows + "for _, tc := range tests { t.Run(tc.name, fn) }; } }\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "local_map_does_not_shadow_file", tracked: map[string]string{"a_test.go": rangedSource("package p\ntype labels struct{ name string }; func rows() { type labels map[string]string; _ = labels{} }; var cases = []labels{\n"+rows, "cases")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "alias_resolves_at_declaration", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nconst name = \"label\"; type labels map[string]string; type alias = labels; func rows(t *testing.T) { type labels struct{ name string }; _ = labels{}; tests := []alias{\n" + rows + "for _, tc := range tests { t.Run(tc.name, fn) }; }\n"}, wantOut: pass},
+		{name: "alias_before_local_declaration", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nconst name = \"label\"; type labels map[string]string; func rows(t *testing.T) { type alias = labels; type labels struct{ name string }; _ = labels{}; tests := []alias{\n" + rows + "for _, tc := range tests { t.Run(tc.name, fn) }; }\n"}, wantOut: pass},
+		{name: "alias_chain_reuses_type_name", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\ntype labels struct{ name string }; type alias = labels; func rows(t *testing.T) { type labels alias; tests := []labels{\n" + rows + "for _, tc := range tests { t.Run(tc.name, fn) }; }\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "named_collection_keeps_element_scope", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\ntype labels struct{ name string }; type cases []labels; func rows(t *testing.T) { type labels map[string]string; _ = labels{}; tests := cases{\n" + rows + "for _, tc := range tests { t.Run(tc.name, fn) }; }\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "switch_clause_types", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nconst name = \"label\"; func rows(t *testing.T, n int) { switch n { case 0: type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}}; default: type labels struct{ name string }; tests := []labels{\n" + rows + "for _, tc := range tests { t.Run(tc.name, fn) }; } }\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "select_clause_types", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nconst name = \"label\"; func rows(t *testing.T, ch chan int) { select { case <-ch: type labels map[string]string; _ = []labels{{name: \"same\"}, {name: \"same\"}}; default: type labels struct{ name string }; tests := []labels{\n" + rows + "for _, tc := range tests { t.Run(tc.name, fn) }; } }\n"}, wantErr: "1 repeated", wantOut: repeat},
 	}
 	runCases(t, cases)
 }
@@ -152,8 +162,8 @@ func TestRunCalls(t *testing.T) {
 		{name: "raw_call_name", tracked: map[string]string{"a_test.go": callSource("t.Run(\"a\", fn)\nt.Run(`a`, fn)")}, wantErr: "1 repeated", wantOut: repeat},
 		{name: "different_receivers", tracked: map[string]string{"a_test.go": callSource("t.Run(\"a\", fn)\nu.Run(\"a\", fn)")}, wantOut: pass},
 		{name: "different_literal_receivers", tracked: map[string]string{"a_test.go": callSource("[]*testing.T{t}[0].Run(\"a\", fn)\n[]*testing.T{u}[0].Run(\"a\", fn)")}, wantOut: pass},
-		{name: "multiline_literal_receivers", tracked: map[string]string{"a_test.go": callSource("[]*testing.T{t}[0].Run(\"a\", fn)\n[]*testing.T{\n\tt,\n}[0].Run(\"a\", fn)")}, wantErr: "1 repeated", wantOut: "a_test.go:6: subtest name \"a\" repeats line 3\n"},
-		{name: "same_literal_receivers", tracked: map[string]string{"a_test.go": callSource("[]*testing.T{t}[0].Run(\"a\", fn)\n[]*testing.T{t}[0].Run(\"a\", fn)")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "multiline_literal_receivers", tracked: map[string]string{"a_test.go": callSource("[]*testing.T{t}[0].Run(\"a\", fn)\n[]*testing.T{\n\tt,\n}[0].Run(\"a\", fn)")}, wantOut: pass},
+		{name: "same_literal_receivers", tracked: map[string]string{"a_test.go": callSource("[]*testing.T{t}[0].Run(\"a\", fn)\n[]*testing.T{t}[0].Run(\"a\", fn)")}, wantOut: pass},
 		{name: "different_blocks", tracked: map[string]string{"a_test.go": callSource("{ t.Run(\"a\", fn) }\n{ t.Run(\"a\", fn) }")}, wantOut: pass},
 		{name: "nested_block", tracked: map[string]string{"a_test.go": callSource("t.Run(\"a\", fn)\n{ t.Run(\"a\", fn) }")}, wantOut: pass},
 		{name: "distinct_call_names", tracked: map[string]string{"a_test.go": callSource("t.Run(\"a\", fn)\nt.Run(\"b\", fn)")}, wantOut: pass},
@@ -161,7 +171,7 @@ func TestRunCalls(t *testing.T) {
 		{name: "no_arguments", tracked: map[string]string{"a_test.go": callSource(strings.Repeat("t.Run()\n", 2))}, wantOut: pass},
 		{name: "other_method", tracked: map[string]string{"a_test.go": callSource(strings.Repeat("t.Log(\"a\")\n", 2))}, wantOut: pass},
 		{name: "free_function", tracked: map[string]string{"a_test.go": callSource("Run(\"a\", fn)\nRun(\"a\", fn)")}, wantOut: pass},
-		{name: "non_identifier_receiver", tracked: map[string]string{"a_test.go": callSource("suite.t.Run(\"a\", fn)\nsuite.t.Run(\"a\", fn)")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "non_identifier_receiver", tracked: map[string]string{"a_test.go": callSource("suite.t.Run(\"a\", fn)\nsuite.t.Run(\"a\", fn)")}, wantOut: pass},
 		{name: "different_selector_receivers", tracked: map[string]string{"a_test.go": callSource("suite.t.Run(\"a\", fn)\nsuite.u.Run(\"a\", fn)")}, wantOut: pass},
 		{name: "assignment_calls", tracked: map[string]string{"a_test.go": callSource("_ = t.Run(\"a\", fn)\n_ = t.Run(\"a\", fn)")}, wantErr: "1 repeated", wantOut: repeat},
 		{name: "short_declaration_calls", tracked: map[string]string{"a_test.go": callSource("ok := t.Run(\"a\", fn)\nagain := t.Run(\"a\", fn)")}, wantErr: "1 repeated", wantOut: repeat},
@@ -174,6 +184,57 @@ func TestRunCalls(t *testing.T) {
 	runCases(t, cases)
 }
 
+// TestRunReachability checks that only names reaching testing Run calls are compared.
+func TestRunReachability(t *testing.T) {
+	t.Parallel()
+	const pass = "subtestnames: 1 test file(s) without repeated names\n"
+	const repeat = "a_test.go:4: subtest name \"a\" repeats line 3\n"
+	const table = "[]struct{name, desc string}{\n{name: \"a\", desc: \"x\"},\n{name: \"a\", desc: \"y\"},\n}"
+	const start = "package p; import \"testing\"\nfunc TestX(t *testing.T) { "
+	const loop = "; for _, tc := range tests { t.Run(tc.name, func(t *testing.T) {}) } }"
+	calls := "t.Run(\"a\", fn)\nt.Run(\"a\", fn)"
+	cases := []runCase{
+		{name: "fixture_table_not_ranged", tracked: map[string]string{"a_test.go": "package p; type Tag struct{ Name string }; var tags = []Tag{{Name: \"x\"}, {Name: \"x\"}}"}, wantOut: pass},
+		{name: "sprintf_names", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; for i, tc := range tests { t.Run(fmt.Sprintf(\"%s/%d\", tc.name, i), fn) } }"}, wantOut: pass},
+		{name: "non_testing_receiver", tracked: map[string]string{"a_test.go": start + strings.Repeat("sched.Run(\"job\");", 2) + strings.Repeat("cmd.Run(\"job\", fn);", 2) + " }"}, wantOut: pass},
+		{name: "case_clause_calls", tracked: map[string]string{"a_test.go": start + "switch { case c:\n" + calls + "\n} }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "comm_clause_calls", tracked: map[string]string{"a_test.go": start + "select { case <-ch:\n" + calls + "\n} }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "ranged_identifier_table", tracked: map[string]string{"a_test.go": start + "tests := " + table + loop}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "ranged_literal_table", tracked: map[string]string{"a_test.go": start + "for _, tc := range " + table + " { t.Run(tc.name, fn) } }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "range_uses_other_field", tracked: map[string]string{"a_test.go": start + "tests := " + table + strings.ReplaceAll(loop, "tc.name", "tc.desc")}, wantOut: pass},
+		{name: "renamed_testing_import", tracked: map[string]string{"a_test.go": "package p; import check \"testing\"\nfunc TestX(t *check.T) {\n" + calls + "\n}"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "benchmark_receiver", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nfunc BenchmarkX(b *testing.B) {\n" + strings.ReplaceAll(calls, "t.Run", "b.Run") + "\n}"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "closure_param_receiver", tracked: map[string]string{"a_test.go": start + "t.Run(\"outer\", func(t *testing.T) {\n" + calls + "\n}) }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "selector_receiver_out_of_scope", tracked: map[string]string{"a_test.go": start + strings.ReplaceAll(calls, "t.Run", "suite.t.Run") + " }"}, wantOut: pass},
+	}
+	runCases(t, cases)
+}
+
+// TestRunClientPlant preserves the table and loop from arr/sonarr/series_tvdb_test.go with one repeated name.
+func TestRunClientPlant(t *testing.T) {
+	t.Parallel()
+	const source = `package sonarr_test
+import "testing"
+func TestGetSeriesByTVDBID(t *testing.T) {
+	tests := []struct {
+		name string
+		body []sonarr.Series
+		want int
+	}{
+		{name: "found", body: []sonarr.Series{{ID: 7, Title: "Breaking Bad", TvdbID: 81189}}, want: 1},
+		{name: "found", body: []sonarr.Series{}, want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			checkSeriesByTVDBID(t, tt.body, tt.want)
+		})
+	}
+}`
+	dir := repo(t, map[string]string{"a_test.go": source}, nil)
+	assertRun(t, []string{"-root", dir}, "1 repeated", "a_test.go:10: subtest name \"found\" repeats line 9\n")
+}
+
 // TestRunFiles covers tracked-file selection, parse failures and command usage.
 func TestRunFiles(t *testing.T) {
 	t.Parallel()
@@ -184,7 +245,7 @@ func TestRunFiles(t *testing.T) {
 		{name: "non_test_repeat", tracked: map[string]string{"a.go": repeated}, wantErr: "no tracked test files"},
 		{name: "nested_test_path", tracked: map[string]string{"sub/a_test.go": repeated}, wantErr: "1 repeated", wantOut: "sub/a_test.go:4: subtest name \"a\" repeats line 3\n"},
 		{name: "separate_files", tracked: map[string]string{"a_test.go": tableSource("{name: \"a\"},"), "b_test.go": tableSource("{name: \"a\"},")}, wantOut: "subtestnames: 2 test file(s) without repeated names\n"},
-		{name: "type_declared_in_other_file", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }\n", "b_test.go": "package p\nvar cases = []Case{{name: \"a\"}, {name: \"a\"}}\n"}, wantOut: "subtestnames: 2 test file(s) without repeated names\n"},
+		{name: "type_declared_in_other_file", tracked: map[string]string{"a_test.go": "package p\ntype Case struct{ name string }\n", "b_test.go": rangedSource("package p\nvar cases = []Case{{name: \"a\"}, {name: \"a\"}}\n", "cases")}, wantOut: "subtestnames: 2 test file(s) without repeated names\n"},
 		{name: "multiple_files", tracked: map[string]string{"a_test.go": repeated, "b_test.go": repeated}, wantErr: "2 repeated", wantOut: "a_test.go:4: subtest name \"a\" repeats line 3\nb_test.go:4: subtest name \"a\" repeats line 3\n"},
 		{name: "parse_error", tracked: map[string]string{"broken_test.go": "package p\nfunc"}, wantErr: "parse broken_test.go:"},
 		{name: "empty_repository", wantErr: "no tracked test files"},
@@ -299,4 +360,75 @@ func TestRunWriteErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRunReceiverScopes covers lexical shadowing, closure capture and receiver type boundaries.
+func TestRunReceiverScopes(t *testing.T) {
+	t.Parallel()
+	const pass = "subtestnames: 1 test file(s) without repeated names\n"
+	const repeat = "a_test.go:4: subtest name \"a\" repeats line 3\n"
+	const calls = "t.Run(\"a\", fn)\nt.Run(\"a\", fn)"
+	cases := []runCase{
+		{name: "captured_testing_parameter", tracked: map[string]string{"a_test.go": callSource("_ = func() { t.Run(\"a\", fn)\nt.Run(\"a\", fn) }")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "shadowed_callback_parameter", tracked: map[string]string{"a_test.go": callSource("_ = func(t *Scheduler) { " + calls + " }")}, wantOut: pass},
+		{name: "shadowed_local_receiver", tracked: map[string]string{"a_test.go": callSource("{ t := scheduler; " + calls + " }")}, wantOut: pass},
+		{name: "shadowed_var_receiver", tracked: map[string]string{"a_test.go": callSource("{ var t Scheduler; " + calls + " }")}, wantOut: pass},
+		{name: "shadowed_type_receiver", tracked: map[string]string{"a_test.go": callSource("{ type t Scheduler; " + calls + " }")}, wantOut: pass},
+		{name: "shadowed_if_receiver", tracked: map[string]string{"a_test.go": callSource("if t := scheduler; ready { " + calls + " }")}, wantOut: pass},
+		{name: "shadowed_range_receiver", tracked: map[string]string{"a_test.go": callSource("for _, t := range schedulers { " + calls + " }")}, wantOut: pass},
+		{name: "receiver_scope_restored", tracked: map[string]string{"a_test.go": callSource("{ t := scheduler; t.Run(\"job\", fn) }; " + calls)}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "receiver_before_shadow", tracked: map[string]string{"a_test.go": callSource("{ t.Run(\"a\", fn)\nt := scheduler; t.Run(\"a\", fn) }")}, wantOut: pass},
+		{name: "parameter_reassigned", tracked: map[string]string{"a_test.go": callSource("t = u; " + calls)}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "parameter_short_redeclaration", tracked: map[string]string{"a_test.go": callSource("t, ok := u, true; " + calls)}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "non_pointer_testing_parameter", tracked: map[string]string{"a_test.go": strings.ReplaceAll(callSource(calls), "t *testing.T", "t testing.T")}, wantOut: pass},
+		{name: "testing_f_parameter", tracked: map[string]string{"a_test.go": strings.ReplaceAll(callSource(calls), "t *testing.T", "t *testing.F")}, wantOut: pass},
+		{name: "local_testing_variable", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nfunc test() { var t *testing.T; " + calls + " }"}, wantOut: pass},
+		{name: "named_testing_result", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nfunc test() (t *testing.T) { " + calls + "; return }"}, wantOut: pass},
+		{name: "testing_method_receiver", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nfunc (t *testing.T) test() { " + calls + " }"}, wantOut: pass},
+		{name: "dot_testing_import", tracked: map[string]string{"a_test.go": "package p; import . \"testing\"\nfunc test(t *T) { " + calls + " }"}, wantOut: pass},
+		{name: "wrong_testing_import_path", tracked: map[string]string{"a_test.go": strings.ReplaceAll(callSource(calls), "import \"testing\"", "import testing \"scheduler\"")}, wantOut: pass},
+		{name: "single_run_argument", tracked: map[string]string{"a_test.go": callSource(strings.Repeat("t.Run(\"a\")\n", 2))}, wantOut: pass},
+		{name: "three_run_arguments", tracked: map[string]string{"a_test.go": callSource("t.Run(\"a\", fn, extra)\nt.Run(\"a\", fn, extra)")}, wantOut: pass},
+		{name: "distinct_case_clauses", tracked: map[string]string{"a_test.go": callSource("switch { case c: t.Run(\"a\", fn); default: t.Run(\"a\", fn) }")}, wantOut: pass},
+		{name: "distinct_comm_clauses", tracked: map[string]string{"a_test.go": callSource("select { case <-ch: t.Run(\"a\", fn); default: t.Run(\"a\", fn) }")}, wantOut: pass},
+	}
+	runCases(t, cases)
+}
+
+// TestRunRangeScopes covers source binding, field selection and nested function boundaries.
+func TestRunRangeScopes(t *testing.T) {
+	t.Parallel()
+	const pass = "subtestnames: 1 test file(s) without repeated names\n"
+	const repeat = "a_test.go:4: subtest name \"a\" repeats line 3\n"
+	const start = "package p; import \"testing\"\nfunc TestX(t *testing.T) { "
+	const table = "[]struct{name, Name string}{\n{name: \"a\", Name: \"x\"},\n{name: \"a\", Name: \"y\"},\n}"
+	const loop = "for _, tc := range tests { t.Run(tc.name, fn) }"
+	cases := []runCase{
+		{name: "ranged_var_table", tracked: map[string]string{"a_test.go": start + "var tests = " + table + "; " + loop + " }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "ranged_assigned_table", tracked: map[string]string{"a_test.go": start + "var tests []Case; tests = " + table + "; " + loop + " }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "ranged_file_table", tracked: map[string]string{"a_test.go": rangedSource("package p\nvar tests = "+table, "tests")}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "later_nonliteral_assignment", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; tests = other; " + loop + " }"}, wantOut: pass},
+		{name: "later_literal_assignment", tracked: map[string]string{"a_test.go": start + "tests := other; tests = " + table + "; " + loop + " }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "assignment_after_range", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; " + loop + "; tests = other }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "nearest_table_declaration", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; { tests := []Case{{name: \"x\"}, {name: \"y\"}}; " + loop + " } }"}, wantOut: pass},
+		{name: "nested_assignment_scope_ends", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; { tests := other; _ = tests }; " + loop + " }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "nested_if_table_scope", tracked: map[string]string{"a_test.go": start + "if tests := " + table + "; ready { " + loop + " } }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "table_from_other_function", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; }; func Other(t *testing.T) { " + loop + " }"}, wantOut: pass},
+		{name: "captured_local_table_out_of_scope", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; _ = func() { " + loop + " } }"}, wantOut: pass},
+		{name: "table_parameter_shadows_file", tracked: map[string]string{"a_test.go": "package p; import \"testing\"\nvar tests = " + table + "; func TestX(t *testing.T, tests []Case) { " + loop + " }"}, wantOut: pass},
+		{name: "table_alias_out_of_scope", tracked: map[string]string{"a_test.go": start + "original := " + table + "; tests := original; " + loop + " }"}, wantOut: pass},
+		{name: "range_assignment_out_of_scope", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; " + strings.ReplaceAll(loop, ":=", "=") + " }"}, wantOut: pass},
+		{name: "range_without_value", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; for tc := range tests { t.Run(tc.name, fn) } }"}, wantOut: pass},
+		{name: "range_named_key", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; " + strings.ReplaceAll(loop, "_, tc", "i, tc") + " }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "range_selects_distinct_Name", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; " + strings.ReplaceAll(loop, "tc.name", "tc.Name") + " }"}, wantOut: pass},
+		{name: "range_nested_statement", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; for _, tc := range tests { if ready { t.Run(tc.name, fn) } } }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "range_unrelated_closure", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; for _, tc := range tests { _ = func() { t.Run(tc.name, fn) } } }"}, wantOut: pass},
+		{name: "range_run_callback", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; for _, tc := range tests { t.Run(\"outer\", func(t *testing.T) { t.Run(tc.name, fn) }) } }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "range_parenthesized_run_callback", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; for _, tc := range tests { t.Run(\"outer\", ((func(t *testing.T) { t.Run(tc.name, fn) }))) } }"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "range_scheduler_callback", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; for _, tc := range tests { scheduler.Run(\"outer\", func() { t.Run(tc.name, fn) }) } }"}, wantOut: pass},
+		{name: "range_shadowed_value", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; for _, tc := range tests { tc := other; t.Run(tc.name, fn) } }"}, wantOut: pass},
+		{name: "range_shadowed_receiver", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; for _, tc := range tests { t := scheduler; t.Run(tc.name, fn) } }"}, wantOut: pass},
+		{name: "table_used_twice_reports_once", tracked: map[string]string{"a_test.go": start + "tests := " + table + "; " + loop + "; " + loop + " }"}, wantErr: "1 repeated", wantOut: repeat},
+	}
+	runCases(t, cases)
 }
