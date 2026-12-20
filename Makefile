@@ -1,6 +1,6 @@
 -include .config/praetor/engine.mk
-# Why: CI has no go.work, so a developer's local workspace must not change what make builds.
-export GOWORK := off
+# Why: CI has no go.work, so a developer's local workspace must not change what make builds; override keeps it off under -e and command-line assignments.
+override export GOWORK := off
 
 .PHONY: help test-all coverage-check-all lint-all vet-all vuln-all gosec-all cover-all tidy-all build-all fmt-all golines-all ci-all list-modules clean-all tools-install doc upstream-specs lint-exceptions lint-exceptions-gen module-scripts-check golangci-lint-install wrapcheck-new gowork-probe gowork-off-check
 
