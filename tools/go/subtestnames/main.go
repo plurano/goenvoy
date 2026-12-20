@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
-	"go/types"
 	"io"
 	"log"
 	"os"
@@ -166,10 +166,10 @@ func (c *checker) checkTables(table *ast.CompositeLit, elementType ast.Expr) err
 	pending := []tableLiteral{{literal: table, elementType: elementType}}
 	for i := 0; i < len(pending) && i < maxNodes; i++ {
 		current := pending[i]
-		if err := c.checkTable(current.literal); err != nil {
+		if err := c.checkTable(current.literal, current.elementType); err != nil {
 			return err
 		}
-		nestedElementType := tableElementType(current.elementType)
+		nestedElementType := nestedTableElementType(current.elementType)
 		if nestedElementType == nil {
 			continue
 		}
@@ -183,7 +183,10 @@ func (c *checker) checkTables(table *ast.CompositeLit, elementType ast.Expr) err
 }
 
 // checkTable compares keyed name fields only within this table literal.
-func (c *checker) checkTable(table *ast.CompositeLit) error {
+func (c *checker) checkTable(table *ast.CompositeLit, elementType ast.Expr) error {
+	if nestedTableElementType(elementType) != nil {
+		return nil
+	}
 	seen := make(map[nameKey]token.Pos)
 	for _, element := range table.Elts {
 		for _, literal := range tableName(element) {
@@ -207,6 +210,14 @@ func tableElementType(expr ast.Expr) ast.Expr {
 	}
 }
 
+// nestedTableElementType classifies a declared element's collection after pointer unwrapping.
+func nestedTableElementType(expr ast.Expr) ast.Expr {
+	if pointer, ok := expr.(*ast.StarExpr); ok {
+		expr = pointer.X
+	}
+	return tableElementType(expr)
+}
+
 // tableRow unwraps keyed and address-of rows to their composite literal.
 func tableRow(element ast.Expr) *ast.CompositeLit {
 	if keyed, ok := element.(*ast.KeyValueExpr); ok {
@@ -222,7 +233,7 @@ func tableRow(element ast.Expr) *ast.CompositeLit {
 // tableName returns every literal name/Name field in a row, including keyed table rows.
 func tableName(element ast.Expr) []*ast.BasicLit {
 	row := tableRow(element)
-	if row == nil {
+	if row == nil || tableElementType(row.Type) != nil {
 		return nil
 	}
 	var names []*ast.BasicLit
@@ -245,7 +256,10 @@ func tableName(element ast.Expr) []*ast.BasicLit {
 func (c *checker) checkBlock(block *ast.BlockStmt) error {
 	seen := make(map[nameKey]token.Pos)
 	for _, statement := range block.List {
-		receiver, literal := runName(statement)
+		receiver, literal, err := c.runName(statement)
+		if err != nil {
+			return err
+		}
 		if err := c.record(seen, receiver, literal); err != nil {
 			return err
 		}
@@ -254,7 +268,7 @@ func (c *checker) checkBlock(block *ast.BlockStmt) error {
 }
 
 // runName extracts X and the literal first argument from an X.Run statement.
-func runName(statement ast.Stmt) (string, *ast.BasicLit) {
+func (c *checker) runName(statement ast.Stmt) (string, *ast.BasicLit, error) {
 	var expr ast.Expr
 	switch statement := statement.(type) {
 	case *ast.ExprStmt:
@@ -266,13 +280,17 @@ func runName(statement ast.Stmt) (string, *ast.BasicLit) {
 	}
 	call, ok := expr.(*ast.CallExpr)
 	if !ok || len(call.Args) == 0 {
-		return "", nil
+		return "", nil, nil
 	}
 	selector, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || selector.Sel.Name != "Run" {
-		return "", nil
+		return "", nil, nil
 	}
-	return types.ExprString(selector.X), stringLiteral(call.Args[0])
+	var receiver strings.Builder
+	if err := printer.Fprint(&receiver, c.fset, selector.X); err != nil {
+		return "", nil, fmt.Errorf("print receiver in %s: %w", c.path, err)
+	}
+	return receiver.String(), stringLiteral(call.Args[0]), nil
 }
 
 // stringLiteral returns expr only when it is a string literal.

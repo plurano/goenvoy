@@ -47,6 +47,8 @@ func TestRunTables(t *testing.T) {
 		{name: "indexed_rows", tracked: map[string]string{"a_test.go": tableSource("0: {name: \"a\"},\n1: {name: \"a\"},")}, wantErr: "1 repeated", wantOut: repeat},
 		{name: "array_rows", tracked: map[string]string{"a_test.go": strings.ReplaceAll(tableSource("{name: \"a\"},\n{name: \"a\"},"), "[]struct", "[2]struct")}, wantErr: "1 repeated", wantOut: repeat},
 		{name: "elided_nested_table", tracked: map[string]string{"a_test.go": "package p\nvar cases = map[string][]Case{\"x\": {\n{name: \"a\"},\n{name: \"a\"},\n}}\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "pointer_to_slice_elements", tracked: map[string]string{"a_test.go": "package p\nvar cases = map[string]*[]Case{\"x\": {\n{name: \"a\"},\n{name: \"a\"},\n}}\n"}, wantErr: "1 repeated", wantOut: repeat},
+		{name: "pointer_to_map_elements", tracked: map[string]string{"a_test.go": "package p\nvar cases = []*map[string]Case{{\n\"x\": {name: \"a\"},\n\"y\": {name: \"a\"},\n}}\n"}, wantErr: "1 repeated", wantOut: repeat},
 		{name: "nested_slice_table", tracked: map[string]string{"a_test.go": "package p\nvar cases = [][]Case{{\n{name: \"a\"},\n{name: \"a\"},\n}}\n"}, wantErr: "1 repeated", wantOut: repeat},
 		{name: "deep_mixed_table", tracked: map[string]string{"a_test.go": "package p\nvar cases = []map[string][][]Case{{\"x\": {{\n{name: \"a\"},\n{name: \"a\"},\n}}}}\n"}, wantErr: "1 repeated", wantOut: repeat},
 		{name: "elided_map_identifier_keys", tracked: map[string]string{"a_test.go": "package p\nvar cases = []map[int]Case{{\nx: {name: \"a\"},\ny: {name: \"a\"},\n}}\n"}, wantErr: "1 repeated", wantOut: repeat},
@@ -73,6 +75,10 @@ func TestRunTables(t *testing.T) {
 		{name: "non_string_fields", tracked: map[string]string{"a_test.go": tableSource("{name: 1},\n{name: 1},")}, wantOut: pass},
 		{name: "non_literal_rows", tracked: map[string]string{"a_test.go": tableSource(strings.Repeat("row,", 2))}, wantOut: pass},
 		{name: "map_string_keys", tracked: map[string]string{"a_test.go": "package p\nvar x = []map[string]string{{\"name\": \"a\"}, {\"name\": \"a\"}}\n"}, wantOut: pass},
+		{name: "pointer_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"\nvar data = []*map[string]string{&map[string]string{name: \"same\"}, &map[string]string{name: \"same\"}}\n"}, wantOut: pass},
+		{name: "elided_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"\nvar data = []map[string]string{{name: \"same\"}, {name: \"same\"}}\n"}, wantOut: pass},
+		{name: "elided_pointer_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"\nvar data = []*map[string]string{{name: \"same\"}, {name: \"same\"}}\n"}, wantOut: pass},
+		{name: "explicit_map_rows_with_ident_keys", tracked: map[string]string{"a_test.go": "package p\nconst name = \"label\"\nvar data = []any{map[string]string{name: \"same\"}, map[string]string{name: \"same\"}}\n"}, wantOut: pass},
 	}
 	runCases(t, cases)
 }
@@ -86,6 +92,8 @@ func TestRunCalls(t *testing.T) {
 		{name: "sibling_calls", tracked: map[string]string{"a_test.go": callSource("t.Run(\"a\", fn)\nt.Run(\"a\", fn)")}, wantErr: "1 repeated", wantOut: repeat},
 		{name: "raw_call_name", tracked: map[string]string{"a_test.go": callSource("t.Run(\"a\", fn)\nt.Run(`a`, fn)")}, wantErr: "1 repeated", wantOut: repeat},
 		{name: "different_receivers", tracked: map[string]string{"a_test.go": callSource("t.Run(\"a\", fn)\nu.Run(\"a\", fn)")}, wantOut: pass},
+		{name: "different_literal_receivers", tracked: map[string]string{"a_test.go": callSource("[]*testing.T{t}[0].Run(\"a\", fn)\n[]*testing.T{u}[0].Run(\"a\", fn)")}, wantOut: pass},
+		{name: "same_literal_receivers", tracked: map[string]string{"a_test.go": callSource("[]*testing.T{t}[0].Run(\"a\", fn)\n[]*testing.T{t}[0].Run(\"a\", fn)")}, wantErr: "1 repeated", wantOut: repeat},
 		{name: "different_blocks", tracked: map[string]string{"a_test.go": callSource("{ t.Run(\"a\", fn) }\n{ t.Run(\"a\", fn) }")}, wantOut: pass},
 		{name: "nested_block", tracked: map[string]string{"a_test.go": callSource("t.Run(\"a\", fn)\n{ t.Run(\"a\", fn) }")}, wantOut: pass},
 		{name: "distinct_call_names", tracked: map[string]string{"a_test.go": callSource("t.Run(\"a\", fn)\nt.Run(\"b\", fn)")}, wantOut: pass},
