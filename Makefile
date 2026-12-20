@@ -129,6 +129,11 @@ os-neutral-check: ## Go files build the same on Linux, macOS and Windows, so Lin
 	cd tools/go && go vet ./osneutral/ && go test -count=1 ./osneutral/
 	cd tools/go && go run ./osneutral -root ../..
 
+.PHONY: subtest-names-check
+subtest-names-check: ## Subtest names do not repeat within tables or sibling Run calls: planted cases, then every tracked Go test file
+	cd tools/go && go vet ./subtestnames/ && go test -count=1 ./subtestnames/
+	cd tools/go && go run ./subtestnames -root ../..
+
 lint-exceptions: ## Check lint exceptions and list repository exceptions expiring within 14 days
 # Why: Run the listing even when the check fails so the job summary still shows what is due, then exit with the check's status.
 	cd tools/go && { \
@@ -245,6 +250,7 @@ verify-all:
 	@$(MAKE) --no-print-directory tools-tidy-check
 	@$(MAKE) --no-print-directory examples-check
 	@$(MAKE) --no-print-directory os-neutral-check
+	@$(MAKE) --no-print-directory subtest-names-check
 	@$(MAKE) --no-print-directory module-scripts-check
 	@$(MAKE) --no-print-directory git-env-check
 	@$(MAKE) --no-print-directory wrapcheck-new
