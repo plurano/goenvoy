@@ -80,7 +80,7 @@ func trackedTestFiles(ctx context.Context, dir string) ([]string, error) {
 	}
 	body = strings.TrimSuffix(body, "\x00")
 	if body == "" {
-		return nil, nil
+		return nil, fmt.Errorf("no tracked test files under %s", dir)
 	}
 	files := strings.Split(body, "\x00")
 	if len(files) > maxFiles {

@@ -89,12 +89,13 @@ func TestRunFiles(t *testing.T) {
 	repeated := tableSource("{name: \"a\"},\n{name: \"a\"},")
 	cases := []runCase{
 		{name: "untracked_repeat", tracked: map[string]string{"a_test.go": "package p\n"}, untracked: map[string]string{"b_test.go": repeated}, wantOut: "subtestnames: 1 test file(s) without repeated names\n"},
-		{name: "non_test_repeat", tracked: map[string]string{"a.go": repeated}, wantOut: "subtestnames: 0 test file(s) without repeated names\n"},
+		{name: "only_untracked_repeat", untracked: map[string]string{"a_test.go": repeated}, wantErr: "no tracked test files"},
+		{name: "non_test_repeat", tracked: map[string]string{"a.go": repeated}, wantErr: "no tracked test files"},
 		{name: "nested_test_path", tracked: map[string]string{"sub/a_test.go": repeated}, wantErr: "1 repeated", wantOut: "sub/a_test.go:4: subtest name \"a\" repeats line 3\n"},
 		{name: "separate_files", tracked: map[string]string{"a_test.go": tableSource("{name: \"a\"},"), "b_test.go": tableSource("{name: \"a\"},")}, wantOut: "subtestnames: 2 test file(s) without repeated names\n"},
 		{name: "multiple_files", tracked: map[string]string{"a_test.go": repeated, "b_test.go": repeated}, wantErr: "2 repeated", wantOut: "a_test.go:4: subtest name \"a\" repeats line 3\nb_test.go:4: subtest name \"a\" repeats line 3\n"},
 		{name: "parse_error", tracked: map[string]string{"broken_test.go": "package p\nfunc"}, wantErr: "parse broken_test.go:"},
-		{name: "empty_repository", wantOut: "subtestnames: 0 test file(s) without repeated names\n"},
+		{name: "empty_repository", wantErr: "no tracked test files"},
 		{name: "no_arguments", args: []string{}, wantErr: "usage: subtestnames -root DIR"},
 		{name: "missing_root", args: []string{"-root"}, wantErr: "usage: subtestnames -root DIR"},
 		{name: "wrong_flag", args: []string{"-dir", "."}, wantErr: "usage: subtestnames -root DIR"},
