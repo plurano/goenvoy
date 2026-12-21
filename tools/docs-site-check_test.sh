@@ -62,7 +62,11 @@ expect_status 'unresponsive Docker is a named skip' 0 'skipped, no Docker daemon
 	timeout 30 env DOCKER_BIN="$FAKE_DOCKER" \
 		"$bash_bin" "$HERE/docs-site-check.sh"
 
-verify_output="$(timeout 120 env -u MAKEFLAGS -u MAKELEVEL make -n -C "$ROOT" verify-all 2>&1)"
+# Why: command-line variables beat ?= and keep the dry run from resolving the praetor engine.
+if ! verify_output="$(timeout 120 env -u MAKEFLAGS -u MAKELEVEL make -n -C "$ROOT" PRAETORCTL=praetorctl verify-all 2>&1)"; then
+	printf '%s\n' 'FAIL make -n verify-all failed' "$verify_output" >&2
+	exit 1
+fi
 # Why: match the recipe line, not the bare name, which can occur in a checkout path.
 case "$verify_output" in
 	*"bash tools/docs-site-check.sh"*) ;;
@@ -72,7 +76,10 @@ printf '%s\n' 'ok   verify-all includes docs-site-check'
 
 # shellcheck disable=SC2016 # Why: $(MAKE) is the literal Makefile text the sed pattern deletes.
 timeout 30 sed '\|@$(MAKE) --no-print-directory docs-site-check|d' "$ROOT/Makefile" >"$WORK/Makefile.no-docs-site-check"
-without_check="$(timeout 120 env -u MAKEFLAGS -u MAKELEVEL make -n -C "$ROOT" -f "$WORK/Makefile.no-docs-site-check" verify-all 2>&1)"
+if ! without_check="$(timeout 120 env -u MAKEFLAGS -u MAKELEVEL make -n -C "$ROOT" -f "$WORK/Makefile.no-docs-site-check" PRAETORCTL=praetorctl verify-all 2>&1)"; then
+	printf '%s\n' 'FAIL make -n verify-all without docs-site-check failed' "$without_check" >&2
+	exit 1
+fi
 case "$without_check" in
 	*"bash tools/docs-site-check.sh"*) printf '%s\n' 'FAIL removing verify-all wiring leaves docs-site-check' "$without_check" >&2; exit 1 ;;
 	*) printf '%s\n' 'ok   removing verify-all wiring removes docs-site-check' ;;
