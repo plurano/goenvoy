@@ -245,6 +245,20 @@ renovate_notes_body() {
 renovate_notes=$(jq -r '.prBodyNotes | join("\n\n")' "$REPO_ROOT/renovate.json" | sed 's|{{#if packageFileDir}}{{packageFileDir}}{{else}}(repository root){{/if}}|arr/lidarr|g')
 renovate_notes_body "$WORK/renovate-notes.md" "$renovate_notes"
 expect_pass 'Renovate notes accepted' bash "$CHECK" "$WORK/renovate-notes.md"
+# Why: Renovate's root marker covers root files only; grouped updates keep each ticked directory in scope.
+sed 's|arr/lidarr|(repository root)|g' "$WORK/renovate-notes.md" > "$WORK/renovate-root.md"
+printf '%s\n' .node-version > "$CHANGED"
+expect_pass 'Renovate repository root file in scope' bash "$CHECK" --changed-files "$CHANGED" "$WORK/renovate-root.md"
+printf '%s\n' arr/x.go > "$CHANGED"
+expect_status 'Renovate repository root excludes subdirectories' 1 'arr/x.go lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/renovate-root.md"
+sed 's|(repository root)|(repository root)/...|' "$WORK/renovate-root.md" > "$WORK/renovate-not-root.md"
+printf '%s\n' .node-version > "$CHANGED"
+expect_status 'only exact repository root marker grants root scope' 1 '.node-version lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/renovate-not-root.md"
+# shellcheck disable=SC2016
+sed 's|arr/lidarr|.github/workflows|; /^- \[x\] `.github\/workflows`$/a\
+- [x] `.github/actions/install-release-tools`' "$WORK/renovate-notes.md" > "$WORK/renovate-multiple.md"
+printf '%s\n' .github/workflows/ci.yml .github/actions/install-release-tools/action.yml > "$CHANGED"
+expect_pass 'Renovate multiple ticked directories in scope' bash "$CHECK" --changed-files "$CHANGED" "$WORK/renovate-multiple.md"
 # Why: prove the configured notes fail closed when the go.work checklist item is removed.
 renovate_notes_without_go_work=$(jq -r '.prBodyNotes |= map(sub("\n- \\[ \\] `go.work` updated if new module added"; "")) | .prBodyNotes | join("\n\n")' "$REPO_ROOT/renovate.json" | sed 's|{{#if packageFileDir}}{{packageFileDir}}{{else}}(repository root){{/if}}|arr/lidarr|g')
 renovate_notes_body "$WORK/renovate-notes-no-go-work.md" "$renovate_notes_without_go_work"
@@ -386,5 +400,9 @@ fi
 # shellcheck disable=SC2016
 grep -q '"\$GITHUB_EVENT_PATH"' "$workflow" || { echo 'FAIL workflow does not read $GITHUB_EVENT_PATH' >&2; exit 1; }
 echo 'ok   workflow reads the body from the event file'
+
+# Why: disabling rename detection lists both paths, and disabling high-byte quoting preserves non-ASCII scope prefixes.
+# shellcheck disable=SC2016
+expect_pass 'workflow preserves rename sources and non-ASCII paths' grep -Fxq '          git -c core.quotepath=off diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/pr-changed.txt"' "$workflow"
 
 echo 'pr-body_test: all cases pass'

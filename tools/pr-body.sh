@@ -136,13 +136,15 @@ path_in_scope() {
 }
 # Why: visible module selections constrain changed paths while keeping failure output bounded.
 check_scope() {
-  local line text module_root path outside=0
+  local line text module_root path outside=0 root_scope=0
   local -a scope_roots=()
   for line in "${modules[@]}"; do
     [[ $line =~ ^-\ \[[xX]\]\ (.*)$ ]] || continue
     text=${BASH_REMATCH[1]}
     [[ $text == *Repository-wide* ]] && return 0
     if [[ $text =~ \`([^\`]*)\` ]]; then
+      # Why: Renovate's exact root marker selects root-level files without granting subdirectory scope.
+      if [[ ${BASH_REMATCH[1]} == '(repository root)' ]]; then root_scope=1; continue; fi
       module_root=${BASH_REMATCH[1]%/...}
       [[ -n $module_root ]] && scope_roots+=("$module_root")
     fi
@@ -150,6 +152,7 @@ check_scope() {
   for path in "${CHANGED[@]}"; do
     path=${path//$'\r'/}
     [[ -n ${path//[[:space:]]/} ]] || continue
+    if ((root_scope)) && [[ $path != */* ]]; then continue; fi
     path_in_scope "$path" scope_roots && continue
     outside=$((outside + 1))
     if ((outside <= 20)); then

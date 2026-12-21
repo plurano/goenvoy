@@ -32,7 +32,7 @@ jobs:
           body_file="$RUNNER_TEMP/pr-body.md"
           error_file="$RUNNER_TEMP/pr-body.err"
           jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > "$body_file"
-          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/pr-changed.txt"
+          git -c core.quotepath=off diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/pr-changed.txt"
           if ! bash tools/pr-body.sh --changed-files "$RUNNER_TEMP/pr-changed.txt" "$body_file" 2>"$error_file"; then
             while IFS= read -r line; do
               case "$line" in
