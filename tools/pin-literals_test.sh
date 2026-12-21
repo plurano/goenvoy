@@ -18,6 +18,22 @@ printf '2.47.6\n' > "$WORK/nested/CHANGELOG.md"
 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$WORK" add tools/tool-versions.env example.txt nested/CHANGELOG.md
 SUT=(bash "$HERE/pin-literals.sh" "$WORK/tools/tool-versions.env" "$WORK")
 expect_pass clean "${SUT[@]}"
+printf '{"arr": "2.47.6"}\n' > "$WORK/.release-please-manifest.json"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$WORK" add .release-please-manifest.json
+expect_pass root_manifest_version "${SUT[@]}"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$WORK" rm -q -f .release-please-manifest.json
+printf '{"IMAGE_DIGEST": "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"}\n' > "$WORK/.release-please-manifest.json"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$WORK" add .release-please-manifest.json
+expect_refusal root_manifest_digest '.release-please-manifest.json:1: IMAGE_DIGEST literal duplicated' "${SUT[@]}"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$WORK" rm -q -f .release-please-manifest.json
+printf '{"arr": "2.47.6"}\n' > "$WORK/nested/.release-please-manifest.json"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$WORK" add nested/.release-please-manifest.json
+expect_refusal nested_manifest_version 'nested/.release-please-manifest.json:1: TOOL_VERSION literal duplicated' "${SUT[@]}"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$WORK" rm -q -f nested/.release-please-manifest.json
+printf '{"arr": "2.47.6"}\n' > "$WORK/.release-please-manifest.json.bak"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$WORK" add .release-please-manifest.json.bak
+expect_refusal manifest_backup_version '.release-please-manifest.json.bak:1: TOOL_VERSION literal duplicated' "${SUT[@]}"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$WORK" rm -q -f .release-please-manifest.json.bak
 printf 'first\nversion 2.47.6\n' > "$WORK/example.txt"
 expect_refusal version 'example.txt:2: TOOL_VERSION literal duplicated' "${SUT[@]}"
 printf 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890\n' > "$WORK/example.txt"
