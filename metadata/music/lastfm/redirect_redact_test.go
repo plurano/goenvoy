@@ -3,11 +3,13 @@ package lastfm_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,12 +27,12 @@ func assertNoKeyInChain(t *testing.T, err error, key string) {
 		if e == nil {
 			continue
 		}
-		if strings.Contains(e.Error(), key) {
-			t.Errorf("error chain leaks the key at cause %d: %v", seen, e)
+		if text := e.Error(); strings.Contains(text, key) || strings.Contains(text, "://") {
+			t.Fatalf("error chain leaks the key or a URL at cause %d", seen)
 		}
 		switch w := e.(type) { //nolint:errorlint // Why: reads one cause at a time; the loop walks the rest.
 		case *url.Error:
-			t.Errorf("error chain keeps a *url.Error at cause %d: %v", seen, w)
+			t.Fatalf("error chain keeps a *url.Error at cause %d", seen)
 		case interface{ Unwrap() error }:
 			stack = append(stack, w.Unwrap())
 		case interface{ Unwrap() []error }:
@@ -38,7 +40,57 @@ func assertNoKeyInChain(t *testing.T, err error, key string) {
 		}
 	}
 	if len(stack) > 0 {
-		t.Errorf("error chain has more than 256 causes: %v", err)
+		t.Fatal("error chain has more than 256 causes")
+	}
+}
+
+// redirectSeenKey keys the flag a redirectRecorder sets for one request.
+type redirectSeenKey struct{}
+
+// redirectRecorder passes each request to its base transport and flags the request when its response is the malformed redirect.
+type redirectRecorder struct{ base http.RoundTripper }
+
+// RoundTrip sends the request and sets the request's flag when the answer is a 302 whose Location carries the invalid escape.
+func (r redirectRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := r.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	seen, ok := req.Context().Value(redirectSeenKey{}).(*atomic.Bool)
+	if ok && resp.StatusCode == http.StatusFound && strings.HasPrefix(resp.Header.Get("Location"), "/%zz") {
+		seen.Store(true)
+	}
+	return resp, nil
+}
+
+// redirectClient returns an HTTP client over a clone of the default transport that records the malformed redirect.
+func redirectClient(t *testing.T) *http.Client {
+	t.Helper()
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		t.Fatal("default transport is no *http.Transport")
+	}
+	transport := base.Clone()
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Transport: redirectRecorder{base: transport}}
+}
+
+// wantRedirectRead checks that a confirmed malformed redirect reports a protocol error.
+func wantRedirectRead(t *testing.T, answered bool, err error) {
+	t.Helper()
+	if !answered {
+		t.Fatal("client never received the malformed redirect response")
+	}
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		t.Fatal("request ended by a deadline, cancel or timeout")
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal("request failed while reading the response")
+	}
+	if !strings.HasSuffix(err.Error(), ": protocol error") {
+		t.Fatal("expected a redirect protocol error")
 	}
 }
 
@@ -52,7 +104,7 @@ func TestRedirectErrorKeepsKeyOut(t *testing.T) {
 		w.WriteHeader(http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
-	c := lastfm.New(key, metadata.WithBaseURL(srv.URL))
+	c := lastfm.New(key, metadata.WithBaseURL(srv.URL), metadata.WithHTTPClient(redirectClient(t)))
 	tests := []struct {
 		name string
 		call func(ctx context.Context) error
@@ -67,10 +119,14 @@ func TestRedirectErrorKeepsKeyOut(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
+			// Why: the transport sees the parsed 302 before the client follows it, so a deadline, a cancel or a truncated status line leaves the flag unset.
+			var answered atomic.Bool
+			ctx = context.WithValue(ctx, redirectSeenKey{}, &answered)
 			err := tt.call(ctx)
 			if err == nil {
 				t.Fatal("expected a redirect error")
 			}
+			wantRedirectRead(t, answered.Load(), err)
 			assertNoKeyInChain(t, err, key)
 			if !strings.HasPrefix(err.Error(), "lastfm: ") {
 				t.Errorf("error lacks the module prefix: %v", err)
@@ -94,7 +150,7 @@ func TestTransportErrorKeepsDialCause(t *testing.T) {
 	}(ctx)
 	var opErr *net.OpError
 	if !errors.As(err, &opErr) {
-		t.Errorf("error lost its dial cause: %v", err)
+		t.Error("error lost its dial cause")
 	}
 	assertNoKeyInChain(t, err, key)
 }
@@ -120,11 +176,11 @@ func TestTransportErrorKeepsDeadline(t *testing.T) {
 		return err
 	}(ctx)
 	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("error lost its deadline cause: %v", err)
+		t.Error("error lost its deadline cause")
 	}
 	var netErr net.Error
 	if !errors.As(err, &netErr) || !netErr.Timeout() {
-		t.Errorf("error lost its timeout signal: %v", err)
+		t.Error("error lost its timeout signal")
 	}
 	assertNoKeyInChain(t, err, key)
 }

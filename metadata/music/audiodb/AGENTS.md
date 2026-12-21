@@ -11,3 +11,6 @@
 ## Auth model
 
 API key is embedded in the URL path (`/api/v1/json/<key>/<endpoint>`).
+
+- Transport, response read/decode errors: shared classifier, see [scope](../../AGENTS.md#transport-classifier-scope).
+  - Response body closed on return. Close errors discarded.

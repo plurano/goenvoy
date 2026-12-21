@@ -35,9 +35,7 @@ func TestTransportErrorKeepsKeyOut(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected a transport error")
 			}
-			if strings.Contains(err.Error(), key) {
-				t.Errorf("error leaks the key: %v", err)
-			}
+			assertNoKeyInChain(t, err, key)
 			if !strings.HasPrefix(err.Error(), "mobygames: ") {
 				t.Errorf("error lacks the module prefix: %v", err)
 			}

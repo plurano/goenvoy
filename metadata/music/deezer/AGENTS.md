@@ -10,4 +10,8 @@
 
 ## Auth model
 
-Public endpoints need no auth; user-specific endpoints take an OAuth2 access token as an `access_token` query parameter (set via `NewWithToken`).
+Public endpoints: no auth. User-specific endpoints: OAuth2 access token as `access_token` query parameter (set via `NewWithToken`).
+
+- Transport, response read/decode errors: shared classifier, see [scope](../../AGENTS.md#transport-classifier-scope).
+  - Plain read/decode failures leave joined close flags reachable.
+- Response body close errors: fixed class, rebuilt causes, bounded `errors.Is` for caller sentinels. Identity before `Unwrap`. Custom `Is` only after complete walk without identity match.

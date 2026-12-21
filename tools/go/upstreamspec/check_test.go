@@ -80,7 +80,7 @@ func TestCheckRefuses(t *testing.T) {
 		{"a path the commit does not have", server.URL, moved, "HTTP 404"},
 		{"a commit that does not serve the file", server.URL, otherCommit, "HTTP 404"},
 		{"a file above the size bound", hugeServer.URL, samplePin(digest(huge)), "larger than"},
-		{"an unreachable host", "http://127.0.0.1:1", samplePin(digest(body)), "get http://127.0.0.1:1/"},
+		{"an unreachable host", "http://127.0.0.1:1", samplePin(digest(body)), "get src/openapi.json: dial tcp"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -88,6 +88,9 @@ func TestCheckRefuses(t *testing.T) {
 			out, err := check(t, test.base, test.pin)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("check = %v, want an error with %q", err, test.want)
+			}
+			if strings.Contains(err.Error(), test.base) {
+				t.Errorf("check error = %q, contains the request URL", err)
 			}
 			if out != "" {
 				t.Errorf("a refused pin was reported as matching: %q", out)
