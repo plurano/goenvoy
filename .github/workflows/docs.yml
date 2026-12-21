@@ -10,6 +10,9 @@ on:
       - scripts/ci/docker-hub-mirror.sh
       - scripts/ci/mkdocs-build-policy_test.sh
       - scripts/ci/docker-hub-mirror_test.sh
+      - tools/docs-site-check.sh
+      - tools/docs-site-check_test.sh
+      - tools/testlib.sh
       - .github/actions/docker-hub-mirror/**
       - tools/tool-versions.env
       - .github/workflows/docs.yml
@@ -43,6 +46,11 @@ jobs:
       # Why: the last cases of this test build real fixture sites, so its image pulls must go through the mirror.
       - name: Site build script refuses its planted cases
         run: bash scripts/ci/mkdocs-build-policy_test.sh
+      # Why: verify-all skips the strict build without Docker; here a missing daemon fails, so the planted link out of docs/ is always built.
+      - name: Local strict-build gate refuses its planted cases
+        env:
+          DOCS_SITE_REQUIRED: "1"
+        run: bash tools/docs-site-check_test.sh
 
       - name: Configure Pages
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

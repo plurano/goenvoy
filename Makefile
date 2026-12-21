@@ -232,12 +232,17 @@ doc: ## Local godoc server at :6060
 	@echo "Starting godoc server at http://localhost:6060"
 	@godoc -http=:6060
 
-# Why: docs-site is excluded from verify-all because Docker is not present in every gate environment.
+# Why: verify-all runs docs-site-check, which skips by name when Docker is unavailable.
 .PHONY: docs-site
 docs-site: ## Strict mkdocs build of the docs site in the pinned image
 	bash scripts/ci/mkdocs-build-policy_test.sh
 	bash scripts/ci/docker-hub-mirror_test.sh
 	bash scripts/ci/mkdocs-build.sh
+
+.PHONY: docs-site-check
+docs-site-check: ## Strict MkDocs build when Docker answers (named skip otherwise): planted cases, then the repository
+	bash tools/docs-site-check_test.sh
+	bash tools/docs-site-check.sh
 
 # Praetor declared verification; existing project recipes remain unchanged.
 # Praetor ships one binary under two names; resolve whichever is installed.
@@ -264,6 +269,7 @@ verify-all:
 	@$(MAKE) --no-print-directory module-scripts-check
 	@$(MAKE) --no-print-directory git-env-check
 	@$(MAKE) --no-print-directory wrapcheck-new
+	@$(MAKE) --no-print-directory docs-site-check
 	@$(MAKE) --no-print-directory ci-all
 
 compile-context:

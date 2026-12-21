@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Why: prove docs-site-check skips safely and rejects a broken docs link in a strict build.
+set -euo pipefail
+
+HERE="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
+ROOT="$(cd "$HERE/.." && pwd)"
+# shellcheck source=tools/testlib.sh disable=SC1091
+. "$HERE/testlib.sh"
+
+WORK="$(timeout 30 mktemp -d)"
+trap 'timeout 30 rm -rf -- "$WORK"' EXIT
+NO_DOCKER="$WORK/no-docker"
+FAKE_DOCKER="$WORK/fake-docker"
+timeout 30 mkdir -p "$NO_DOCKER"
+timeout_bin="$(command -v timeout)"
+timeout 30 ln -s "$timeout_bin" "$NO_DOCKER/timeout"
+
+expect_status 'missing Docker is a named skip' 0 'skipped, no Docker daemon' \
+	timeout 30 env PATH="$NO_DOCKER" DOCKER_BIN="$WORK/not-executable" \
+		"$(command -v bash)" "$HERE/docs-site-check.sh"
+
+expect_status 'required Docker turns missing Docker into failure' 1 'DOCS_SITE_REQUIRED=1' \
+	timeout 30 env PATH="$NO_DOCKER" DOCKER_BIN="$WORK/not-executable" DOCS_SITE_REQUIRED=1 \
+		"$(command -v bash)" "$HERE/docs-site-check.sh"
+
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$FAKE_DOCKER"
+timeout 30 chmod +x "$FAKE_DOCKER"
+# Why: mkdocs-build.sh needs an executable DOCKER_BIN path; a bare name must reach it resolved, so the fake sees "run".
+BARE_DIR="$WORK/bare-docker"
+timeout 30 mkdir -p "$BARE_DIR"
+# shellcheck disable=SC2016 # Why: the fake script text expands its own arguments when it runs.
+printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$1" >>"${0%/*}/calls"' 'exit 0' >"$BARE_DIR/fakedocker"
+timeout 30 chmod +x "$BARE_DIR/fakedocker"
+# Why: the fake builds no site, so the build must fail; the call log shows whether the fake ran.
+expect_refusal 'a fake docker build without a site fails' 'produced no index.html' \
+	timeout 60 env PATH="$BARE_DIR:$PATH" DOCKER_BIN=fakedocker bash "$HERE/docs-site-check.sh"
+expect_pass 'a bare DOCKER_BIN name reaches the build resolved' timeout 30 grep -qx run "$BARE_DIR/calls"
+
+expect_status 'unresponsive Docker is a named skip' 0 'skipped, no Docker daemon' \
+	timeout 30 env DOCKER_BIN="$FAKE_DOCKER" \
+		"$(command -v bash)" "$HERE/docs-site-check.sh"
+
+verify_output="$(timeout 120 env -u MAKEFLAGS -u MAKELEVEL make -n -C "$ROOT" verify-all 2>&1)"
+# Why: match the recipe line, not the bare name, which can occur in a checkout path.
+case "$verify_output" in
+	*"bash tools/docs-site-check.sh"*) ;;
+	*) printf '%s\n' 'FAIL verify-all includes docs-site-check' "$verify_output" >&2; exit 1 ;;
+esac
+printf '%s\n' 'ok   verify-all includes docs-site-check'
+
+# shellcheck disable=SC2016 # Why: $(MAKE) is the literal Makefile text the sed pattern deletes.
+timeout 30 sed '\|@$(MAKE) --no-print-directory docs-site-check|d' "$ROOT/Makefile" >"$WORK/Makefile.no-docs-site-check"
+without_check="$(timeout 120 env -u MAKEFLAGS -u MAKELEVEL make -n -C "$ROOT" -f "$WORK/Makefile.no-docs-site-check" verify-all 2>&1)"
+case "$without_check" in
+	*"bash tools/docs-site-check.sh"*) printf '%s\n' 'FAIL removing verify-all wiring leaves docs-site-check' "$without_check" >&2; exit 1 ;;
+	*) printf '%s\n' 'ok   removing verify-all wiring removes docs-site-check' ;;
+esac
+
+if ! command -v docker >/dev/null || ! timeout 30 docker info >/dev/null 2>&1; then
+	if [[ "${DOCS_SITE_REQUIRED:-0}" == "1" ]]; then
+		printf '%s\n' 'FAIL real-build cases: no Docker daemon and DOCS_SITE_REQUIRED=1' >&2
+		exit 1
+	fi
+	printf '%s\n' 'skip real-build cases: no Docker daemon'
+	exit 0
+fi
+
+FIXTURE="$WORK/fixture"
+timeout 30 mkdir -p "$FIXTURE"
+timeout 30 cp "$ROOT/mkdocs.yml" "$FIXTURE/mkdocs.yml"
+timeout 30 cp -R "$ROOT/docs" "$FIXTURE/docs"
+expect_pass 'fixture docs build passes strict MkDocs' \
+	timeout 600 bash "$ROOT/scripts/ci/mkdocs-build.sh" --root "$FIXTURE"
+printf '%s\n' 'See [m](../metadata/AGENTS.md).' >>"$FIXTURE/docs/index.md"
+expect_refusal 'relative link outside docs is rejected' 'not found among documentation files' \
+	timeout 600 bash "$ROOT/scripts/ci/mkdocs-build.sh" --root "$FIXTURE"
+
+printf '%s\n' 'docs-site-check_test: all planted cases pass'
