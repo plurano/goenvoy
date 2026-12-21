@@ -24,13 +24,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # Why: the pull-request merge commit's first parent is the base tip used for the changed-file list.
+          fetch-depth: 2
       - name: Check the PR body against the PR template
         # Why: the body comes from the event file; Linux caps one environment string at 128 KiB, below a 65536-character UTF-8 body.
         run: |
           body_file="$RUNNER_TEMP/pr-body.md"
           error_file="$RUNNER_TEMP/pr-body.err"
           jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > "$body_file"
-          if ! bash tools/pr-body.sh "$body_file" 2>"$error_file"; then
+          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/pr-changed.txt"
+          if ! bash tools/pr-body.sh --changed-files "$RUNNER_TEMP/pr-changed.txt" "$body_file" 2>"$error_file"; then
             while IFS= read -r line; do
               case "$line" in
                 'FAIL pr-body: '*) printf '::error::%s\n' "${line#FAIL pr-body: }" ;;

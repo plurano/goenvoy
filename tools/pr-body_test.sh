@@ -35,6 +35,68 @@ filled "$BODY"
 # Why: test template defaults, line normalization, and accepted agent footer content.
 expect_status 'unfilled template rejected' 1 'Description is empty' bash "$CHECK" "$TEMPLATE"
 expect_pass 'filled template accepted' bash "$CHECK" "$BODY"
+
+# Why: module scope covers client files and their upstream pages, but excludes unrelated paths and prefix collisions.
+CHANGED="$WORK/changed.txt"
+printf '%s\n' arr/sonarr/sonarr.go docs/upstream/arr-sonarr.md > "$CHANGED"
+expect_pass 'module files and upstream page in scope' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '%s\n' .github/workflows/ci.yml >> "$CHANGED"
+expect_status 'scope creep rejected' 1 '.github/workflows/ci.yml lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '%s\n' arrx/a.go > "$CHANGED"
+expect_status 'module prefix boundary enforced' 1 'arrx/a.go lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '%s\n' docs/upstream/metadata-video-omdb.md > "$CHANGED"
+expect_status 'other upstream page rejected' 1 'docs/upstream/metadata-video-omdb.md lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '%s\n' .github/workflows/ci.yml > "$CHANGED"
+sed 's/^- \[ \] Repository-wide/- [x] Repository-wide/' "$BODY" > "$WORK/repo-wide.md"
+expect_pass 'repository-wide scope accepted' bash "$CHECK" --changed-files "$CHANGED" "$WORK/repo-wide.md"
+# shellcheck disable=SC2016
+sed 's|^- \[x\] `arr/\.\.\.`|- [x] `tools`|' "$BODY" > "$WORK/tools.md"
+printf '%s\n' tools/tool-versions.env > "$CHANGED"
+if scope_output=$(bash "$CHECK" --changed-files "$CHANGED" "$WORK/tools.md" 2>&1); then scope_status=0; else scope_status=$?; fi
+expect_pass 'tools body check ran' test "$scope_status" -le 1
+expect_pass 'tools without ellipsis in scope' test "${scope_output#*lies outside the ticked modules}" = "$scope_output"
+
+# Why: diagnostics name only the first twenty offending paths and count every remaining path once.
+: > "$CHANGED"
+expected_scope=''
+for ((index = 1; index <= 25; index++)); do
+  printf 'other/file-%s.go\n' "$index" >> "$CHANGED"
+  if ((index <= 20)); then
+    expected_scope+="FAIL pr-body: other/file-$index.go lies outside the ticked modules; tick its module or Repository-wide"$'\n'
+  fi
+done
+expected_scope+='FAIL pr-body: ... and 5 more'
+expect_status 'scope diagnostics capped' 1 '... and 5 more' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+if scope_output=$(bash "$CHECK" --changed-files "$CHANGED" "$BODY" 2>&1); then scope_status=0; else scope_status=$?; fi
+expect_pass 'capped scope status is 1' test "$scope_status" -eq 1
+expect_pass 'exactly twenty named paths and one summary' test "$scope_output" = "$expected_scope"
+
+# Why: changed-file input preserves the usage contract and has a bounded, CRLF-tolerant read.
+: > "$CHANGED"
+expect_pass 'empty changed-file list accepted' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+expect_status 'missing changed-file list rejected' 2 "pr-body: cannot read $WORK/missing.txt" bash "$CHECK" --changed-files "$WORK/missing.txt" "$BODY"
+expect_status 'changed-files flag without value rejected' 2 'pr-body: usage' bash "$CHECK" --changed-files
+expect_status 'changed-files flag without body rejected' 2 'pr-body: usage' bash "$CHECK" --changed-files "$CHANGED"
+expect_status 'directory changed-file list rejected' 2 "pr-body: cannot read $WORK" bash "$CHECK" --changed-files "$WORK" "$BODY"
+printf 'arr/sonarr/sonarr.go\r\n\r\n  \r\ndocs/upstream/arr-sonarr.md\r\n' > "$CHANGED"
+expect_pass 'CRLF changed-file list accepted' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+for ((index = 0; index < 20000; index++)); do printf '\n'; done > "$CHANGED"
+expect_pass 'changed-file list at line limit accepted' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '\n' >> "$CHANGED"
+expect_status 'changed-file list over limit rejected' 2 "pr-body: cannot read $CHANGED" bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+
+# Why: scope uses visible checked boxes and the first code span, with category slashes mapped to upstream-page hyphens.
+# shellcheck disable=SC2016
+sed 's|^- \[x\] `arr/\.\.\.`|- [X] `metadata/video/...`|' "$BODY" > "$WORK/nested-module.md"
+printf '%s\n' metadata/video/omdb/omdb.go docs/upstream/metadata-video-omdb.md > "$CHANGED"
+expect_pass 'uppercase nested module scope accepted' bash "$CHECK" --changed-files "$CHANGED" "$WORK/nested-module.md"
+# shellcheck disable=SC2016
+sed 's|^- \[x\] `arr/\.\.\.`|- [x] `arr/...` and `metadata/...`|' "$BODY" > "$WORK/two-spans.md"
+expect_status 'only first backtick span grants scope' 1 'metadata/video/omdb/omdb.go lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/two-spans.md"
+sed 's/^- \[ \] Repository-wide/<!-- - [x] Repository-wide/; s/(tools, CI, docs)$/(tools, CI, docs) -->/' "$BODY" > "$WORK/hidden-wide.md"
+printf '%s\n' .github/workflows/ci.yml > "$CHANGED"
+expect_status 'hidden repository-wide box grants no scope' 1 '.github/workflows/ci.yml lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/hidden-wide.md"
+
 sed 's/$/\r/' "$BODY" > "$WORK/crlf.md"
 expect_pass 'CRLF body accepted' bash "$CHECK" "$WORK/crlf.md"
 sed 's/- \[x\] /- [X] /g' "$BODY" > "$WORK/uppercase.md"
@@ -216,6 +278,8 @@ jq -r '."pull-request-header"' "$REPO_ROOT/release-please-config.json" > "$RELEA
 # Why: the generated release body carries the configured header verbatim and passes without the template rules.
 release_body "$WORK/release.md" "$RELEASE_HEADER"
 expect_pass 'release-please body accepted' bash "$CHECK" "$WORK/release.md"
+printf '%s\n' .release-please-manifest.json > "$CHANGED"
+expect_pass 'release-please body exempt from scope' bash "$CHECK" --changed-files "$CHANGED" "$WORK/release.md"
 # Why: a pasted header with a wrong change type is no generated body, so the template rules apply.
 sed 's/^Release: version bumps and changelogs only\.$/Bug fix (non-breaking change that fixes an issue)/' "$RELEASE_HEADER" > "$WORK/release-header-wrong-type.md"
 release_body "$WORK/release-wrong-type.md" "$WORK/release-header-wrong-type.md"

@@ -6,8 +6,21 @@ if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) ))
   exit 2
 fi
 export LC_ALL=C
+changed_files=''
+if [[ ${1-} == --changed-files ]]; then
+  if (($# < 3)); then
+    echo "pr-body: usage: bash tools/pr-body.sh [--changed-files <list>] <body-file> [<template-file>]" >&2
+    exit 2
+  fi
+  changed_files=$2
+  shift 2
+  if [[ ! -f $changed_files || ! -r $changed_files ]]; then
+    echo "pr-body: cannot read $changed_files" >&2
+    exit 2
+  fi
+fi
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-  echo "pr-body: usage: bash tools/pr-body.sh <body-file> [<template-file>]" >&2
+  echo "pr-body: usage: bash tools/pr-body.sh [--changed-files <list>] <body-file> [<template-file>]" >&2
   exit 2
 fi
 body=$1
@@ -23,6 +36,13 @@ mapfile -t BODY < <(tr -d '\r' < "$body")
 mapfile -t TPL < <(tr -d '\r' < "$template")
 if ((${#BODY[@]} > 20000)); then echo "pr-body: cannot read $body" >&2; exit 2; fi
 if ((${#TPL[@]} > 500)); then echo "pr-body: cannot read $template" >&2; exit 2; fi
+CHANGED=()
+if [[ -n $changed_files ]]; then
+  if ! { mapfile -t -n 20001 CHANGED < "$changed_files"; } 2>/dev/null || ((${#CHANGED[@]} > 20000)); then
+    echo "pr-body: cannot read $changed_files" >&2
+    exit 2
+  fi
+fi
 
 # Why: trailing blank lines carry no header text on either side of the comparison.
 drop_trailing_blank() {
@@ -105,6 +125,41 @@ fail() { printf 'FAIL pr-body: %s\n' "$1" >&2; FOUND=1; }
 # Why: an entry matches a label when it is the label or the label followed by a non-alphanumeric character, so "Bug fixer" is not "Bug fix".
 label_matches() { [[ $1 == "$2" || $1 == "$2"[![:alnum:]]* ]]; }
 
+# Why: directory and upstream-page boundaries prevent similarly named modules from sharing scope.
+path_in_scope() {
+  local path=$1 module_root
+  local -n roots=$2
+  for module_root in "${roots[@]}"; do
+    [[ $path == "$module_root/"* || $path == "docs/upstream/${module_root//\//-}-"* ]] && return 0
+  done
+  return 1
+}
+# Why: visible module selections constrain changed paths while keeping failure output bounded.
+check_scope() {
+  local line text module_root path outside=0
+  local -a scope_roots=()
+  for line in "${modules[@]}"; do
+    [[ $line =~ ^-\ \[[xX]\]\ (.*)$ ]] || continue
+    text=${BASH_REMATCH[1]}
+    [[ $text == *Repository-wide* ]] && return 0
+    if [[ $text =~ \`([^\`]*)\` ]]; then
+      module_root=${BASH_REMATCH[1]%/...}
+      [[ -n $module_root ]] && scope_roots+=("$module_root")
+    fi
+  done
+  for path in "${CHANGED[@]}"; do
+    path=${path//$'\r'/}
+    [[ -n ${path//[[:space:]]/} ]] || continue
+    path_in_scope "$path" scope_roots && continue
+    outside=$((outside + 1))
+    if ((outside <= 20)); then
+      fail "$path lies outside the ticked modules; tick its module or Repository-wide"
+    fi
+  done
+  if ((outside > 20)); then fail "... and $((outside - 20)) more"; fi
+  return 0
+}
+
 FOUND=0
 for line in "${TPL[@]}"; do
   [[ $line == '## '* ]] || continue
@@ -125,6 +180,7 @@ has_module=0
 # Why: a ticked entry names a module only when a non-space character follows the box.
 for line in "${modules[@]}"; do [[ $line =~ ^-\ \[[xX]\]\ .*[^[:space:]] ]] && has_module=1; done
 ((has_module)) || fail 'no module ticked'
+if [[ -n $changed_files ]]; then check_scope; fi
 mapfile -t change_types < <(labels 'Type of Change')
 mapfile -t type_section < <(section 'Type of Change' VISIBLE)
 has_type=0
