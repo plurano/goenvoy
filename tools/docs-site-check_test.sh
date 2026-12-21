@@ -35,6 +35,12 @@ expect_status 'missing timeout is a named failure' 1 'timeout(1) not found' \
 	timeout 30 env PATH="$NO_TIMEOUT" DOCKER_BIN="$NO_TIMEOUT/fakedocker" \
 		"$bash_bin" "$HERE/docs-site-check.sh"
 
+NO_DOCKER_NO_TIMEOUT="$WORK/no-docker-no-timeout"
+timeout 30 mkdir -p "$NO_DOCKER_NO_TIMEOUT"
+expect_status 'missing Docker skips before missing timeout' 0 'skipped, no Docker daemon' \
+	timeout 30 env -u DOCKER_BIN PATH="$NO_DOCKER_NO_TIMEOUT" \
+		"$bash_bin" "$HERE/docs-site-check.sh"
+
 printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$FAKE_DOCKER"
 timeout 30 chmod +x "$FAKE_DOCKER"
 # Why: mkdocs-build.sh needs an executable DOCKER_BIN path; a bare name must reach it resolved, so the fake sees "run".
@@ -107,10 +113,11 @@ FIXTURE="$WORK/fixture"
 timeout 30 mkdir -p "$FIXTURE"
 timeout 30 cp "$ROOT/mkdocs.yml" "$FIXTURE/mkdocs.yml"
 timeout 30 cp -R "$ROOT/docs" "$FIXTURE/docs"
+# Why: require the fixture wrapper to fail if Docker becomes unavailable after the real-build probe.
 expect_pass 'fixture docs build passes strict MkDocs' \
-	timeout 600 bash "$HERE/docs-site-check.sh" --root "$FIXTURE"
+	timeout 600 env DOCS_SITE_REQUIRED=1 bash "$HERE/docs-site-check.sh" --root "$FIXTURE"
 printf '%s\n' 'See [m](../metadata/AGENTS.md).' >>"$FIXTURE/docs/index.md"
 expect_refusal 'relative link outside docs is rejected' 'not found among documentation files' \
-	timeout 600 bash "$HERE/docs-site-check.sh" --root "$FIXTURE"
+	timeout 600 env DOCS_SITE_REQUIRED=1 bash "$HERE/docs-site-check.sh" --root "$FIXTURE"
 
 printf '%s\n' 'docs-site-check_test: all planted cases pass'
