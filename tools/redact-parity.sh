@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare tracked copies of the opaque error redaction code and its traversal tests, and of the transport sanitizer.
+# Compare tracked copies of the opaque error redaction code and its traversal tests, and of the transport sanitizer and its network tests.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,8 +17,13 @@ PACKAGE_NAME = re.compile(rb"[ \t]*[A-Za-z_\x80-\xff][A-Za-z_0-9\x80-\xff]*")
 COMMENT_PREFIX = re.compile(rb"[ \t]*(/\*|//)")
 WRAPPER = re.compile(rb"\bredactedError\b")
 TRANSPORT = re.compile(rb"\b(?:transportCause|withheldError)\b")
+CLOSE_ERROR = re.compile(rb"\bbodyCloseError\b")
+CLOSE_START = b"// bodyCloseError "
 TRANSPORT_START = b"// withheldError replaces"
-TRANSPORT_LAST = re.compile(rb"func portOf\(")
+TRANSPORT_LAST = re.compile(rb"func boundedTransport\(")
+# Why: Semgrep rule fixtures stand in for the sanitizer and never ship.
+FIXTURES = Path("tools/semgrep")
+NETWORK_TEST = b"func TestNetworkErrorKeepsKeyOut("
 EXCEPTIONS = {
     Path("downloadclient/sabnzbd/redact.go"): "Separate legacy redaction implementation.",
 }
@@ -119,37 +124,83 @@ def discover_copies(tracked):
 
 
 def transport_region(path, lines):
-    """Return the transport sanitizer lines of a copy: from the withheldError comment through the closing brace of portOf."""
+    """Return the transport sanitizer lines of a copy: from the withheldError comment through the closing brace of boundedTransport."""
     start = next((index for index, (_, line) in enumerate(lines) if line.startswith(TRANSPORT_START)), None)
     last = next((index for index, (_, line) in enumerate(lines) if TRANSPORT_LAST.match(line)), None)
     if start is None or last is None or last < start:
-        raise ValueError(f"{path}:1: transport sanitizer copy without withheldError comment before portOf")
+        raise ValueError(f"{path}:1: transport sanitizer copy without withheldError comment before boundedTransport")
     close = next((index for index in range(last, len(lines)) if lines[index][1].rstrip(b"\r\n") == b"}"), None)
     if close is None:
-        raise ValueError(f"{path}:{lines[last][0]}: portOf without closing brace")
+        raise ValueError(f"{path}:{lines[last][0]}: boundedTransport without closing brace")
     return lines[start:close + 1]
 
 
-def check_transport(tracked):
-    """Compare the transport sanitizer region of every tracked non-test Go file that names transportCause or withheldError."""
-    copies = {}
-    for path in tracked:
-        if path.name.endswith("_test.go"):
-            continue
-        lines = read_source(path)
-        if any(TRANSPORT.search(line) for _, line in lines):
-            copies[path] = transport_region(path, lines)
-    if not copies:
-        return
-    if len(copies) < 2:
-        raise ValueError(f"found {len(copies)} transport sanitizer copies; need at least 2")
+def close_region(path, lines):
+    """Return the close error block immediately preceding the transport sanitizer."""
+    start = next((i for i, (_, line) in enumerate(lines) if line.startswith(CLOSE_START)), None)
+    end = next((i for i, (_, line) in enumerate(lines) if line.startswith(TRANSPORT_START)), None)
+    if start is None or end is None or start >= end:
+        raise ValueError(f"{path}:1: missing bodyCloseError block before transport sanitizer")
+    return lines[start:end]
+
+
+def closing(lines, start, text):
+    """Return the index of the first line from start that holds only text, or None."""
+    return next((index for index in range(start, len(lines)) if lines[index][1].rstrip(b"\r\n") == text), None)
+
+
+def network_region(path, lines):
+    """Return the copied lines of a network test file: all after the import block except TestNetworkErrorKeepsKeyOut, which builds the module's own client."""
+    imports = closing(lines, 0, b")")
+    test = next((index for index, (_, line) in enumerate(lines) if line.startswith(NETWORK_TEST)), None)
+    if imports is None or test is None or test < imports:
+        raise ValueError(f"{path}:1: network tests without import block or TestNetworkErrorKeepsKeyOut")
+    end = closing(lines, test, b"}")
+    if end is None:
+        raise ValueError(f"{path}:{lines[test][0]}: TestNetworkErrorKeepsKeyOut without closing brace")
+    return lines[imports + 1:test] + lines[end + 1:]
+
+
+def same_regions(copies, problem):
+    """Refuse the first line in which a region differs from the first one."""
     (reference, baseline), *siblings = copies.items()
     for path, region in siblings:
         for (_, expected), (number, actual) in zip_longest(baseline, region, fillvalue=(None, None)):
             if expected != actual:
                 number = number if number is not None else region[-1][0] + 1
-                raise ValueError(f"{path}:{number}: transport sanitizer differs from {reference}")
-    print(f"redact-parity: {len(copies)} transport sanitizer copies match")
+                raise ValueError(f"{path}:{number}: {problem} from {reference}")
+
+
+def check_transport(tracked):
+    """Compare the transport sanitizer region of every tracked non-test Go file that names transportCause or withheldError, and the network tests beside it."""
+    close_errors = {}
+    copies = {}
+    for path in tracked:
+        if path.name.endswith("_test.go") or path.parent == FIXTURES:
+            continue
+        lines = read_source(path)
+        if any(TRANSPORT.search(line) for _, line in lines):
+            copies[path] = transport_region(path, lines)
+        if any(CLOSE_ERROR.search(line) for _, line in lines):
+            close_errors[path] = close_region(path, lines)
+    if close_errors:
+        if len(close_errors) < 2:
+            raise ValueError("found 1 close error copy; need at least 2")
+        same_regions(close_errors, "close error differs")
+        print(f"redact-parity: {len(close_errors)} close error copies match")
+    if not copies:
+        return
+    if len(copies) < 2:
+        raise ValueError(f"found {len(copies)} transport sanitizer copies; need at least 2")
+    same_regions(copies, "transport sanitizer differs")
+    tests = {}
+    for path in copies:
+        test_path = path.parent / "network_redact_test.go"
+        if test_path not in tracked:
+            raise ValueError(f"{test_path}:1: missing file in git index (untracked or missing network tests)")
+        tests[test_path] = network_region(test_path, read_source(test_path))
+    same_regions(tests, "network tests differ")
+    print(f"redact-parity: {len(copies)} transport sanitizer copies and their network tests match")
 
 
 def check_parity():

@@ -33,17 +33,23 @@ Shared helpers beside `BaseClient`: [metadata/oauth.go](oauth.go) `OAuthState[CB
 - **Error body**: JSON envelope per provider — TMDB/TVDB have well-defined shapes; others vary.
 - **Rate limits**: non-negligible for most — see each service `AGENTS.md`. Clients currently do **not** implement built-in retry/backoff; callers must add own `http.Client` / middleware.
 - **Date format**: RFC 3339 preferred; some providers use `YYYY-MM-DD` only. Parse defensively.
-- `DoRaw`, `DoRawURL`, `DoJSON`: transport errors (`http.Client.Do`) drop request URL and `path` query: query may hold API key.
-  - Cause rebuilt from URL-free parts only.
-  - Dial op, network, DNS text, syscall name: kept only if stdlib word, else `(withheld)`.
-  - Addresses: port only if 0-65535; IP, zone withheld.
-  - DNS host, DNS server: withheld.
-  - Dial, syscall, DNS errors, errno, deadline, cancel, EOF sentinels: rebuilt in original nesting and order. Cause holding several causes: rebuilt as join of kept ones, even one. Any other cause left out, its causes in its place.
-  - Errno kept below 1<<16, or `syscall.ECONNREFUSED` (Windows Go: 1<<29 and above); larger errno left out, causes beside it kept.
-  - Timeout answer (Timeout method, net.Error lookup), deadline (context, os), cancel, EOF matches: read from original cause, kept on rebuilt one. Rebuilt dial, syscall errors answer Timeout like originals, checked on rebuilt error itself; DNS error keeps own IsTimeout flag; differing answer rides on sanitized wrapper inside. Rebuilt cause without net.Error: sanitized wrapper answers net.Error lookup.
-  - Causes read by own walk, 64 causes, 128 visits max (typed nil entries use visits): no errors.As/Is on original, no recover (docs/principles.md: recover only in round trippers, JSON decoders). Either limit reached: classification best effort; causes above unread ones treated like causes above typed nil.
-  - Typed nil cause: never unwrapped, withheld. Cause with typed nil below: Timeout, Is methods not called, timeout answer false; stdlib url, dial, syscall errors answered from fields, DNS error from IsTimeout.
-  - No cause kept: withheld error with original timeout answer.
+
+### Transport classifier scope
+
+- Clients: metadata `BaseClient`, `googlebooks`, `mobygames`, `rawg`, `retroachievements`, `screenscraper`, `steam`, `audiodb`, `deezer`, `lastfm`, `omdb`, `mediaserver/navidrome`.
+  - Outside scope: raw `http.Client.Do` calls in `tpdb`, `kitsu`, `mal`.
+  - Transport errors (`http.Client.Do`), response read/decode errors: fixed text, class word `canceled`, `deadline`, `timeout`, `connection failed`, `protocol error`.
+  - `errors.Is` matches any value identical to any visited node, plus `syscall.Errno.Is` aliases of visited errnos.
+  - Private matcher hides foreign nodes from formatting, `Unwrap` and `errors.As`. Public causes may retain `context.Canceled`, `io.EOF`, platform-defined errnos and nested `os.ErrDeadlineExceeded`. TLS trust errors via `errors.As`: rebuilt verification wrapper and x509 values, defined reason only, no server text or certificate contents.
+  - Decode causes via `errors.As`: `*json.SyntaxError` keeps `Offset`. Custom decoder anywhere in destination or 256-entry limit reached -> zero offset, no type matches. Trusted: `time.Time`, `json.RawMessage`. Unlike earlier releases, type matches only for destination types (plus `float64` overflow for `any`). Unnamed struct or array in printed type, printed walk >64 nodes -> no match. Stop at named types and interfaces. `*json.UnmarshalFieldError`, `*json.InvalidUnmarshalError`: `Type` only. `*json.UnmarshalTypeError`: also `Offset`, exact `Value` only (`bool`, `number`, `string`, `array`, `object`, `null`). Preserve typed nil JSON matches and first platform-defined errno via `As` only.
+  - Complete walk allows custom `Is` matches even after flag panic. First matches for `net.Error`, `Timeout` and `Temporary` stay independent across request, read, decode and close errors.
+  - Body close errors joined by `mobygames`, `rawg`, `retroachievements`, `screenscraper`, `steam`, `deezer` only. Plain read/decode failures leave joined close flags reachable. `BaseClient`, `googlebooks`, `audiodb`, `lastfm`, `mediaserver/navidrome` discard close errors. `omdb` decodes after successful `DoRawURL` only.
+  - Custom `As` projections get independent bounded walks. Projected network causes add no request `Is` matches.
+  - Cyclic or over-bound walk skips foreign methods after traversal. Flags only from visited standard leaves (errno, DNS, OS or context deadline).
+  - Rebuilt dial and syscall errors keep visited branch matches (safe errnos, OS deadline) independently of immediate timeout answers. Rebuilt DNS errors keep own flags and branch-local context deadline.
+  - Extracted dial and syscall errors exclude context deadline and unrelated siblings. Dial keeps immediate `Temporary` answer on complete walks.
+  - `Unwrap() error` returns nil, sole cause or join. Visited errnos in walk order before `Is`-only matches. Each traversal visits at most 64 nodes.
+  - Typed nils retain safe methods. Guard nil `Unwrap`, flags and ancestor flags after dropped nil. Panic -> identity only. Other foreign method panic -> `connection failed`, no public causes.
 
 ## Modules in this category
 
