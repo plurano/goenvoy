@@ -38,7 +38,14 @@ if ((${#BODY[@]} > 20000)); then echo "pr-body: cannot read $body" >&2; exit 2; 
 if ((${#TPL[@]} > 500)); then echo "pr-body: cannot read $template" >&2; exit 2; fi
 CHANGED=()
 if [[ -n $changed_files ]]; then
-  if ! { mapfile -t -n 20001 CHANGED < "$changed_files"; } 2>/dev/null || ((${#CHANGED[@]} > 20000)); then
+  # Why: a NUL byte selects NUL records; otherwise newline records preserve existing callers.
+  if ! {
+    if IFS= read -r -d '' _ < "$changed_files"; then
+      mapfile -d '' -t -n 20001 CHANGED < "$changed_files"
+    else
+      mapfile -t -n 20001 CHANGED < "$changed_files"
+    fi
+  } 2>/dev/null || ((${#CHANGED[@]} > 20000)); then
     echo "pr-body: cannot read $changed_files" >&2
     exit 2
   fi
@@ -141,7 +148,7 @@ check_scope() {
   for line in "${modules[@]}"; do
     [[ $line =~ ^-\ \[[xX]\]\ (.*)$ ]] || continue
     text=${BASH_REMATCH[1]}
-    [[ $text == *Repository-wide* ]] && return 0
+    if label_matches "$text" 'Repository-wide (tools, CI, docs)' || label_matches "$text" 'Repository-wide'; then return 0; fi
     if [[ $text =~ \`([^\`]*)\` ]]; then
       # Why: Renovate's exact root marker selects root-level files without granting subdirectory scope.
       if [[ ${BASH_REMATCH[1]} == '(repository root)' ]]; then root_scope=1; continue; fi

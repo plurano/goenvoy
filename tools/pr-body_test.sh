@@ -49,6 +49,21 @@ expect_status 'other upstream page rejected' 1 'docs/upstream/metadata-video-omd
 printf '%s\n' .github/workflows/ci.yml > "$CHANGED"
 sed 's/^- \[ \] Repository-wide/- [x] Repository-wide/' "$BODY" > "$WORK/repo-wide.md"
 expect_pass 'repository-wide scope accepted' bash "$CHECK" --changed-files "$CHANGED" "$WORK/repo-wide.md"
+# Why: only a repository-wide label at the start of the entry grants unrestricted scope.
+sed 's/^- \[x\] Repository-wide (tools, CI, docs)$/- [x] Repository-wide/' "$WORK/repo-wide.md" > "$WORK/repo-wide-bare.md"
+expect_pass 'bare repository-wide scope accepted' bash "$CHECK" --changed-files "$CHANGED" "$WORK/repo-wide-bare.md"
+# shellcheck disable=SC2016
+sed 's|^- \[x\] `arr/\.\.\.`$|- [x] `arr/...` (not Repository-wide)|' "$BODY" > "$WORK/repo-wide-note.md"
+expect_status 'repository-wide mention grants no scope' 1 '.github/workflows/ci.yml lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/repo-wide-note.md"
+sed 's/^- \[x\] Repository-wide (tools, CI, docs)$/- [x] Repository-widely/' "$WORK/repo-wide.md" > "$WORK/repo-widely.md"
+expect_status 'repository-wide label boundary enforced' 1 '.github/workflows/ci.yml lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/repo-widely.md"
+# Why: NUL records preserve quotes, backslashes, embedded newlines, and boundaries before unrelated paths.
+printf '%s\0' 'arr/a"b.go' 'arr/c\d.go' > "$CHANGED"
+expect_pass 'NUL paths with quotes and backslashes in scope' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '%s\0' 'arr/a"b.go' 'arr/c\d.go' .github/workflows/ci.yml > "$CHANGED"
+expect_status 'NUL scope creep rejected' 1 '.github/workflows/ci.yml lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '%s\0' $'arr/new\nline.go' > "$CHANGED"
+expect_pass 'NUL path with an embedded newline in scope' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
 # shellcheck disable=SC2016
 sed 's|^- \[x\] `arr/\.\.\.`|- [x] `tools`|' "$BODY" > "$WORK/tools.md"
 printf '%s\n' tools/tool-versions.env > "$CHANGED"
@@ -84,6 +99,10 @@ for ((index = 0; index < 20000; index++)); do printf '\n'; done > "$CHANGED"
 expect_pass 'changed-file list at line limit accepted' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
 printf '\n' >> "$CHANGED"
 expect_status 'changed-file list over limit rejected' 2 "pr-body: cannot read $CHANGED" bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+for ((index = 0; index < 20000; index++)); do printf '\0'; done > "$CHANGED"
+expect_pass 'NUL changed-file list at record limit accepted' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '\0' >> "$CHANGED"
+expect_status 'NUL changed-file list over limit rejected' 2 "pr-body: cannot read $CHANGED" bash "$CHECK" --changed-files "$CHANGED" "$BODY"
 
 # Why: scope uses visible checked boxes and the first code span, with category slashes mapped to upstream-page hyphens.
 # shellcheck disable=SC2016
@@ -401,8 +420,8 @@ fi
 grep -q '"\$GITHUB_EVENT_PATH"' "$workflow" || { echo 'FAIL workflow does not read $GITHUB_EVENT_PATH' >&2; exit 1; }
 echo 'ok   workflow reads the body from the event file'
 
-# Why: disabling rename detection lists both paths, and disabling high-byte quoting preserves non-ASCII scope prefixes.
+# Why: disabling rename detection lists both paths, and NUL records preserve filenames without quoting or splitting.
 # shellcheck disable=SC2016
-expect_pass 'workflow preserves rename sources and non-ASCII paths' grep -Fxq '          git -c core.quotepath=off diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/pr-changed.txt"' "$workflow"
+expect_pass 'workflow preserves rename sources and unquoted NUL paths' grep -Fxq '          git -c core.quotepath=off diff -z --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/pr-changed.txt"' "$workflow"
 
 echo 'pr-body_test: all cases pass'
