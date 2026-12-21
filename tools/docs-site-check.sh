@@ -19,6 +19,10 @@ elif command -v "$docker_name" >/dev/null; then
 	docker_bin="$(command -v "$docker_name")"
 fi
 
+if [[ -n "$docker_bin" && "$docker_bin" != /* ]]; then
+	docker_bin="$PWD/$docker_bin"
+fi
+
 if [[ -z "$docker_bin" ]] || ! timeout 30 "$docker_bin" info >/dev/null 2>&1; then
 	if [[ "${DOCS_SITE_REQUIRED:-0}" == "1" ]]; then
 		printf '%s\n' 'docs-site-check: Docker unavailable and DOCS_SITE_REQUIRED=1' >&2

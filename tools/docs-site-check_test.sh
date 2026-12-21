@@ -6,6 +6,9 @@ HERE="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 # shellcheck source=tools/testlib.sh disable=SC1091
 . "$HERE/testlib.sh"
+# Why: CI requires the real build; skip cases must run in optional mode.
+required="${DOCS_SITE_REQUIRED:-0}"
+unset DOCS_SITE_REQUIRED
 bash_bin="$(command -v bash)"
 
 WORK="$(timeout 30 mktemp -d)"
@@ -45,6 +48,16 @@ expect_refusal 'a fake docker build without a site fails' 'produced no index.htm
 	timeout 60 env PATH="$BARE_DIR:$PATH" DOCKER_BIN=fakedocker bash "$HERE/docs-site-check.sh"
 expect_pass 'a bare DOCKER_BIN name reaches the build resolved' timeout 30 grep -qx run "$BARE_DIR/calls"
 
+# Why: a relative Docker path must stay valid after the wrapper changes directories.
+RELATIVE_DIR="$WORK/relative-docker"
+timeout 30 mkdir -p "$RELATIVE_DIR"
+# shellcheck disable=SC2016 # Why: the fake script text expands its own arguments when it runs.
+printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$1" >>"${0%/*}/calls"' 'exit 0' >"$RELATIVE_DIR/fakedocker"
+timeout 30 chmod +x "$RELATIVE_DIR/fakedocker"
+expect_refusal 'a relative DOCKER_BIN path reaches the build resolved' 'produced no index.html' \
+	timeout 60 env -C "$RELATIVE_DIR" DOCKER_BIN=./fakedocker bash "$HERE/docs-site-check.sh"
+expect_pass 'a relative DOCKER_BIN path reaches the build resolved' timeout 30 grep -qx run "$RELATIVE_DIR/calls"
+
 expect_status 'unresponsive Docker is a named skip' 0 'skipped, no Docker daemon' \
 	timeout 30 env DOCKER_BIN="$FAKE_DOCKER" \
 		"$bash_bin" "$HERE/docs-site-check.sh"
@@ -65,8 +78,17 @@ case "$without_check" in
 	*) printf '%s\n' 'ok   removing verify-all wiring removes docs-site-check' ;;
 esac
 
-if ! command -v docker >/dev/null || ! timeout 30 docker info >/dev/null 2>&1; then
-	if [[ "${DOCS_SITE_REQUIRED:-0}" == "1" ]]; then
+resolved=""
+docker_name="${DOCKER_BIN:-docker}"
+if [[ "$docker_name" == */* ]]; then
+	if [[ -x "$docker_name" ]]; then
+		resolved="$docker_name"
+	fi
+elif command -v "$docker_name" >/dev/null; then
+	resolved="$(command -v "$docker_name")"
+fi
+if [[ -z "$resolved" ]] || ! timeout 30 "$resolved" info >/dev/null 2>&1; then
+	if [[ "$required" == "1" ]]; then
 		printf '%s\n' 'FAIL real-build cases: no Docker daemon and DOCS_SITE_REQUIRED=1' >&2
 		exit 1
 	fi
@@ -79,9 +101,9 @@ timeout 30 mkdir -p "$FIXTURE"
 timeout 30 cp "$ROOT/mkdocs.yml" "$FIXTURE/mkdocs.yml"
 timeout 30 cp -R "$ROOT/docs" "$FIXTURE/docs"
 expect_pass 'fixture docs build passes strict MkDocs' \
-	timeout 600 bash "$ROOT/scripts/ci/mkdocs-build.sh" --root "$FIXTURE"
+	timeout 600 bash "$HERE/docs-site-check.sh" --root "$FIXTURE"
 printf '%s\n' 'See [m](../metadata/AGENTS.md).' >>"$FIXTURE/docs/index.md"
 expect_refusal 'relative link outside docs is rejected' 'not found among documentation files' \
-	timeout 600 bash "$ROOT/scripts/ci/mkdocs-build.sh" --root "$FIXTURE"
+	timeout 600 bash "$HERE/docs-site-check.sh" --root "$FIXTURE"
 
 printf '%s\n' 'docs-site-check_test: all planted cases pass'
