@@ -56,14 +56,21 @@ And repo-wide:
 
 ## Local development
 
+Set up a workspace so direct `go` commands can work across sibling modules.
+
 ```bash
-# Set up workspace (links all 71 modules)
 go work init && find . -name 'go.mod' -not -path './.workingdir/*' -exec dirname {} \; | xargs go work use
+```
 
-# Full local CI (all modules)
+Run the full local CI gate:
+
+```bash
 make ci-all
+```
 
-# One module
+Run checks for one module from its directory:
+
+```bash
 cd arr/sonarr
 golangci-lint run --timeout=5m &&
   gosec -exclude-generated -exclude-dir=testdata ./... &&
