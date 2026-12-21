@@ -1,0 +1,24 @@
+# Why: Renovate moves only a version; this recomputes the checksum beside it and uploads the changed files for the merge train to commit.
+name: Generated files
+
+on:
+  push:
+    branches: ['renovate/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regen-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regenerate:
+    name: Regenerate generated files
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: plurano/horistes/actions/regenerate@d3a83ae036e96473de66b442435689e146b18cca

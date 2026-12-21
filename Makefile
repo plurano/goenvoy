@@ -194,15 +194,15 @@ pr-template-check: ## PR template module boxes match the top-level module direct
 	bash tools/pr-template-modules_test.sh
 
 .PHONY: release-scripts-check
-release-scripts-check: ## Release manifest, tagging, notes, publishing and release-PR CI scripts: planted cases, then the manifest
+release-scripts-check: ## Release manifest, tagging, notes, publishing and tool pin scripts: planted cases, then the manifest
 	bash tools/module-tag_test.sh
 	bash tools/testlib_test.sh
 	bash tools/pin-literals_test.sh
+	bash tools/tool-pins_test.sh
 	bash tools/privileged-write_test.sh
 	bash tools/readme-module-count_test.sh
 	bash tools/release-manifest_test.sh
 	bash tools/release-manifest.sh check
-	bash tools/release-pr-ci_test.sh
 	bash tools/release-tag_test.sh
 	bash tools/release-notes_test.sh
 	bash tools/release-publish_test.sh
