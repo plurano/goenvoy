@@ -6,6 +6,7 @@ on:
     paths: &docs-paths
       - docs/**
       - mkdocs.yml
+      - Makefile
       - scripts/ci/mkdocs-build.sh
       - scripts/ci/docker-hub-mirror.sh
       - scripts/ci/mkdocs-build-policy_test.sh
