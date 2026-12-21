@@ -6,6 +6,7 @@ HERE="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 # shellcheck source=tools/testlib.sh disable=SC1091
 . "$HERE/testlib.sh"
+bash_bin="$(command -v bash)"
 
 WORK="$(timeout 30 mktemp -d)"
 trap 'timeout 30 rm -rf -- "$WORK"' EXIT
@@ -21,7 +22,15 @@ expect_status 'missing Docker is a named skip' 0 'skipped, no Docker daemon' \
 
 expect_status 'required Docker turns missing Docker into failure' 1 'DOCS_SITE_REQUIRED=1' \
 	timeout 30 env PATH="$NO_DOCKER" DOCKER_BIN="$WORK/not-executable" DOCS_SITE_REQUIRED=1 \
-		"$(command -v bash)" "$HERE/docs-site-check.sh"
+		"$bash_bin" "$HERE/docs-site-check.sh"
+
+NO_TIMEOUT="$WORK/no-timeout"
+timeout 30 mkdir -p "$NO_TIMEOUT"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$NO_TIMEOUT/fakedocker"
+timeout 30 chmod +x "$NO_TIMEOUT/fakedocker"
+expect_status 'missing timeout is a named failure' 1 'timeout(1) not found' \
+	timeout 30 env PATH="$NO_TIMEOUT" DOCKER_BIN="$NO_TIMEOUT/fakedocker" \
+		"$bash_bin" "$HERE/docs-site-check.sh"
 
 printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$FAKE_DOCKER"
 timeout 30 chmod +x "$FAKE_DOCKER"
@@ -38,7 +47,7 @@ expect_pass 'a bare DOCKER_BIN name reaches the build resolved' timeout 30 grep 
 
 expect_status 'unresponsive Docker is a named skip' 0 'skipped, no Docker daemon' \
 	timeout 30 env DOCKER_BIN="$FAKE_DOCKER" \
-		"$(command -v bash)" "$HERE/docs-site-check.sh"
+		"$bash_bin" "$HERE/docs-site-check.sh"
 
 verify_output="$(timeout 120 env -u MAKEFLAGS -u MAKELEVEL make -n -C "$ROOT" verify-all 2>&1)"
 # Why: match the recipe line, not the bare name, which can occur in a checkout path.

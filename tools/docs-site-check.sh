@@ -5,6 +5,11 @@ set -euo pipefail
 ROOT="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)"
 docker_bin=""
 
+if ! command -v timeout >/dev/null; then
+	printf '%s\n' 'docs-site-check: timeout(1) not found; install coreutils to run the strict MkDocs build' >&2
+	exit 1
+fi
+
 docker_name="${DOCKER_BIN:-docker}"
 if [[ "$docker_name" == */* ]]; then
 	if [[ -x "$docker_name" ]]; then
