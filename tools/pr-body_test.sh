@@ -55,13 +55,13 @@ printf '%s\n' docs/upstream/arr-sonarrx.md > "$CHANGED"
 expect_status 'service upstream page boundary enforced' 1 'docs/upstream/arr-sonarrx.md lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/sonarr.md"
 printf '%s\n' arr/sonarr/go.mod docs/upstream/arr-sonarr.md > "$CHANGED"
 if scope_output=$(bash "$CHECK" --changed-files "$CHANGED" "$WORK/sonarr.md" 2>&1); then scope_status=0; else scope_status=$?; fi
-expect_pass 'service body check ran' test "$scope_status" -le 1
+expect_pass 'service body check ran' test "$scope_status" -eq 0
 expect_pass 'service module and its upstream page in scope' test "${scope_output#*lies outside the ticked modules}" = "$scope_output"
 # shellcheck disable=SC2016
 sed 's|^- \[x\] `arr/\.\.\.`|- [x] `metadata/game/steam`|' "$BODY" > "$WORK/steam.md"
 printf '%s\n' docs/upstream/metadata-game-steam.md > "$CHANGED"
 if scope_output=$(bash "$CHECK" --changed-files "$CHANGED" "$WORK/steam.md" 2>&1); then scope_status=0; else scope_status=$?; fi
-expect_pass 'nested service body check ran' test "$scope_status" -le 1
+expect_pass 'nested service body check ran' test "$scope_status" -eq 0
 expect_pass 'nested service upstream page in scope' test "${scope_output#*lies outside the ticked modules}" = "$scope_output"
 printf '%s\n' .github/workflows/ci.yml > "$CHANGED"
 sed 's/^- \[ \] Repository-wide/- [x] Repository-wide/' "$BODY" > "$WORK/repo-wide.md"
@@ -81,11 +81,22 @@ printf '%s\0' 'arr/a"b.go' 'arr/c\d.go' .github/workflows/ci.yml > "$CHANGED"
 expect_status 'NUL scope creep rejected' 1 '.github/workflows/ci.yml lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
 printf '%s\0' $'arr/new\nline.go' > "$CHANGED"
 expect_pass 'NUL path with an embedded newline in scope' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+# Why: control characters in an offending path must not split its diagnostic across lines.
+printf '%s\0' $'other/a\nb.go' > "$CHANGED"
+if scope_output=$(bash "$CHECK" --changed-files "$CHANGED" "$BODY" 2>&1); then scope_status=0; else scope_status=$?; fi
+expect_pass 'NUL newline path rejected' test "$scope_status" -eq 1
+expect_pass 'NUL newline path has one escaped diagnostic' test "$scope_output" = 'FAIL pr-body: other/a\nb.go lies outside the ticked modules; tick its module or Repository-wide'
+# Why: a carriage return in a NUL record remains part of its directory name.
+printf '%s\0' $'arr\r/file.go' > "$CHANGED"
+expect_status 'NUL carriage-return directory rejected' 1 'arr\r/file.go lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+# Why: whitespace-only NUL records name real files rather than blank lines.
+printf '%s\0' ' ' > "$CHANGED"
+expect_status 'NUL space-only path rejected' 1 'FAIL pr-body:   lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
 # shellcheck disable=SC2016
 sed 's|^- \[x\] `arr/\.\.\.`|- [x] `tools`|' "$BODY" > "$WORK/tools.md"
 printf '%s\n' tools/tool-versions.env > "$CHANGED"
 if scope_output=$(bash "$CHECK" --changed-files "$CHANGED" "$WORK/tools.md" 2>&1); then scope_status=0; else scope_status=$?; fi
-expect_pass 'tools body check ran' test "$scope_status" -le 1
+expect_pass 'tools body check ran' test "$scope_status" -eq 0
 expect_pass 'tools without ellipsis in scope' test "${scope_output#*lies outside the ticked modules}" = "$scope_output"
 
 # Why: diagnostics name only the first twenty offending paths and count every remaining path once.

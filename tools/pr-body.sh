@@ -37,10 +37,12 @@ mapfile -t TPL < <(tr -d '\r' < "$template")
 if ((${#BODY[@]} > 20000)); then echo "pr-body: cannot read $body" >&2; exit 2; fi
 if ((${#TPL[@]} > 500)); then echo "pr-body: cannot read $template" >&2; exit 2; fi
 CHANGED=()
+CHANGED_NUL=0
 if [[ -n $changed_files ]]; then
   # Why: a NUL byte selects NUL records; otherwise newline records preserve existing callers.
   if ! {
     if IFS= read -r -d '' _ < "$changed_files"; then
+      CHANGED_NUL=1
       mapfile -d '' -t -n 20001 CHANGED < "$changed_files"
     else
       mapfile -t -n 20001 CHANGED < "$changed_files"
@@ -143,7 +145,7 @@ path_in_scope() {
 }
 # Why: visible module selections constrain changed paths while keeping failure output bounded.
 check_scope() {
-  local line text module_root path outside=0 root_scope=0
+  local line text module_root path displayed_path outside=0 root_scope=0
   local -a scope_roots=()
   for line in "${modules[@]}"; do
     [[ $line =~ ^-\ \[[xX]\]\ (.*)$ ]] || continue
@@ -157,13 +159,19 @@ check_scope() {
     fi
   done
   for path in "${CHANGED[@]}"; do
-    path=${path//$'\r'/}
-    [[ -n ${path//[[:space:]]/} ]] || continue
+    if ((CHANGED_NUL)); then
+      [[ -n $path ]] || continue
+    else
+      path=${path%$'\r'}
+      [[ -n ${path//[[:space:]]/} ]] || continue
+    fi
     if ((root_scope)) && [[ $path != */* ]]; then continue; fi
     path_in_scope "$path" scope_roots && continue
     outside=$((outside + 1))
     if ((outside <= 20)); then
-      fail "$path lies outside the ticked modules; tick its module or Repository-wide"
+      displayed_path=${path//$'\n'/\\n}
+      displayed_path=${displayed_path//$'\r'/\\r}
+      fail "$displayed_path lies outside the ticked modules; tick its module or Repository-wide"
     fi
   done
   if ((outside > 20)); then fail "... and $((outside - 20)) more"; fi
