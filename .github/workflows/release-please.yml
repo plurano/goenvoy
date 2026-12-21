@@ -33,6 +33,8 @@ jobs:
       pull-requests: write
     outputs:
       tags: ${{ steps.tag.outputs.tags }}
+      prs_created: ${{ steps.rp.outputs.prs_created }}
+      prs: ${{ steps.rp.outputs.prs }}
     steps:
       # A release pull request opened with the workflow token starts no checks; the App token does.
       - name: Mint the release token
@@ -107,16 +109,13 @@ jobs:
     name: Run CI on the release pull request
     needs: release-please
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       actions: write
-      contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: plurano/horistes/actions/release-pr-ci@d3a83ae036e96473de66b442435689e146b18cca
         with:
-          persist-credentials: false
-      - name: Approve the waiting runs on the release branch head
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash tools/release-pr-ci.sh "$GITHUB_REPOSITORY"
+          repository: ${{ github.repository }}
+          expected: ${{ needs.release-please.outputs.prs_created == 'true' }}
+          expected-branches: ${{ join(fromJSON(needs.release-please.outputs.prs || '[]').*.headBranchName, ' ') }}

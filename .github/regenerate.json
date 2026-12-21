@@ -1,0 +1,10 @@
+{
+  "schema": "horistes.regenerate.v1",
+  "passes": 1,
+  "commands": [
+    {
+      "argv": ["bash", "tools/tool-pins.sh"],
+      "timeout": 300
+    }
+  ]
+}
