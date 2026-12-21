@@ -46,6 +46,23 @@ printf '%s\n' arrx/a.go > "$CHANGED"
 expect_status 'module prefix boundary enforced' 1 'arrx/a.go lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
 printf '%s\n' docs/upstream/metadata-video-omdb.md > "$CHANGED"
 expect_status 'other upstream page rejected' 1 'docs/upstream/metadata-video-omdb.md lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+# Why: exact service selections cover their upstream page without granting sibling or longer-name scope.
+# shellcheck disable=SC2016
+sed 's|^- \[x\] `arr/\.\.\.`|- [x] `arr/sonarr`|' "$BODY" > "$WORK/sonarr.md"
+printf '%s\n' docs/upstream/arr-radarr.md > "$CHANGED"
+expect_status 'service excludes sibling upstream page' 1 'docs/upstream/arr-radarr.md lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/sonarr.md"
+printf '%s\n' docs/upstream/arr-sonarrx.md > "$CHANGED"
+expect_status 'service upstream page boundary enforced' 1 'docs/upstream/arr-sonarrx.md lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/sonarr.md"
+printf '%s\n' arr/sonarr/go.mod docs/upstream/arr-sonarr.md > "$CHANGED"
+if scope_output=$(bash "$CHECK" --changed-files "$CHANGED" "$WORK/sonarr.md" 2>&1); then scope_status=0; else scope_status=$?; fi
+expect_pass 'service body check ran' test "$scope_status" -le 1
+expect_pass 'service module and its upstream page in scope' test "${scope_output#*lies outside the ticked modules}" = "$scope_output"
+# shellcheck disable=SC2016
+sed 's|^- \[x\] `arr/\.\.\.`|- [x] `metadata/game/steam`|' "$BODY" > "$WORK/steam.md"
+printf '%s\n' docs/upstream/metadata-game-steam.md > "$CHANGED"
+if scope_output=$(bash "$CHECK" --changed-files "$CHANGED" "$WORK/steam.md" 2>&1); then scope_status=0; else scope_status=$?; fi
+expect_pass 'nested service body check ran' test "$scope_status" -le 1
+expect_pass 'nested service upstream page in scope' test "${scope_output#*lies outside the ticked modules}" = "$scope_output"
 printf '%s\n' .github/workflows/ci.yml > "$CHANGED"
 sed 's/^- \[ \] Repository-wide/- [x] Repository-wide/' "$BODY" > "$WORK/repo-wide.md"
 expect_pass 'repository-wide scope accepted' bash "$CHECK" --changed-files "$CHANGED" "$WORK/repo-wide.md"

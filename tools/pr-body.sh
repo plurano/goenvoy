@@ -132,12 +132,12 @@ fail() { printf 'FAIL pr-body: %s\n' "$1" >&2; FOUND=1; }
 # Why: an entry matches a label when it is the label or the label followed by a non-alphanumeric character, so "Bug fixer" is not "Bug fix".
 label_matches() { [[ $1 == "$2" || $1 == "$2"[![:alnum:]]* ]]; }
 
-# Why: directory and upstream-page boundaries prevent similarly named modules from sharing scope.
+# Why: each root covers its directory, its exact hyphenated upstream .md page, and upstream pages with that root plus a hyphen.
 path_in_scope() {
   local path=$1 module_root
   local -n roots=$2
   for module_root in "${roots[@]}"; do
-    [[ $path == "$module_root/"* || $path == "docs/upstream/${module_root//\//-}-"* ]] && return 0
+    [[ $path == "$module_root/"* || $path == "docs/upstream/${module_root//\//-}.md" || $path == "docs/upstream/${module_root//\//-}-"* ]] && return 0
   done
   return 1
 }
