@@ -207,25 +207,25 @@ func checkReferenceLine(file, line string, lineNo int, pages map[string]bool, fi
 			break
 		}
 		begin := start + rel
-		token, end := pageToken(line, begin)
-		if token == "" {
+		ref, end := pageRef(line, begin)
+		if ref == "" {
 			start = begin + len("docs/upstream/")
 			continue
 		}
 		count++
-		if !validReference(token, pages) {
-			*findings = append(*findings, finding{file, "reference to " + token + " is not a tracked upstream page or exact placeholder", "use a tracked flat page, docs/upstream/<category>-<service>.md, or docs/upstream/*.md", lineNo})
+		if !validReference(ref, pages) {
+			*findings = append(*findings, finding{file, "reference to " + ref + " is not a tracked upstream page or exact placeholder", "use a tracked flat page, docs/upstream/<category>-<service>.md, or docs/upstream/*.md", lineNo})
 		}
-		if target, ok := linkAt(links, &linkIndex, begin); ok && !linkTargetValid(file, target, token) {
-			*findings = append(*findings, finding{file, "relative Markdown link " + target + " resolves to a different page", "correct the relative path so it resolves to " + token, lineNo})
+		if target, ok := linkAt(links, &linkIndex, begin); ok && !linkTargetValid(file, target, ref) {
+			*findings = append(*findings, finding{file, "relative Markdown link " + target + " resolves to a different page", "correct the relative path so it resolves to " + ref, lineNo})
 		}
 		start = end
 	}
 	return count
 }
 
-// pageToken returns a page token through its first .md suffix and its ending offset.
-func pageToken(line string, start int) (string, int) {
+// pageRef returns a page reference through its first .md suffix and its ending offset.
+func pageRef(line string, start int) (string, int) {
 	rel := strings.Index(line[start:], ".md")
 	if rel < 0 || strings.ContainsAny(line[start:start+rel], " \t\r") {
 		return "", start
@@ -235,8 +235,8 @@ func pageToken(line string, start int) (string, int) {
 }
 
 // validReference accepts tracked flat pages and the two documented reference forms.
-func validReference(token string, pages map[string]bool) bool {
-	return (pages[token] && path.Dir(token) == "docs/upstream") || token == "docs/upstream/<category>-<service>.md" || token == "docs/upstream/*.md"
+func validReference(ref string, pages map[string]bool) bool {
+	return (pages[ref] && path.Dir(ref) == "docs/upstream") || ref == "docs/upstream/<category>-<service>.md" || ref == "docs/upstream/*.md"
 }
 
 // markdownLinks returns link target spans in source order.
@@ -277,7 +277,7 @@ func linkAt(links []markdownLink, index *int, position int) (string, bool) {
 }
 
 // linkTargetValid accepts URLs and checks relative targets against their source file.
-func linkTargetValid(source, target, token string) bool {
+func linkTargetValid(source, target, ref string) bool {
 	u, err := url.Parse(target)
 	if err != nil || u.Scheme != "" {
 		return true
@@ -287,7 +287,7 @@ func linkTargetValid(source, target, token string) bool {
 		return true
 	}
 	resolved := path.Clean(path.Join(path.Dir(source), targetPath))
-	return resolved == token
+	return resolved == ref
 }
 
 // checkReadonly requires tracked readonly guidance to hand off a direct private-state Markdown ledger.

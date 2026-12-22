@@ -14,6 +14,7 @@ import (
 
 // TestRun checks valid references, bad references, page names, readonly guidance, and refusals.
 func TestRun(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		tracked   map[string]string
@@ -53,6 +54,7 @@ func TestRun(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			args := tc.args
 			if args == nil {
 				args = []string{"-root", repo(t, tc.tracked, tc.untracked)}
@@ -64,7 +66,9 @@ func TestRun(t *testing.T) {
 
 // TestRunReadFailures checks tracked Markdown symlinks, missing files, and size bounds.
 func TestRunReadFailures(t *testing.T) {
+	t.Parallel()
 	t.Run("tracked_markdown_symlink", func(t *testing.T) {
+		t.Parallel()
 		dir := repo(t, withDoc("plain"), nil)
 		link := filepath.Join(dir, "AGENTS.readonly.md")
 		if err := os.Remove(link); err != nil {
@@ -77,6 +81,7 @@ func TestRunReadFailures(t *testing.T) {
 		assertRun(t, []string{"-root", dir}, "tracked file AGENTS.readonly.md is a symlink", nil)
 	})
 	t.Run("tracked_markdown_deleted", func(t *testing.T) {
+		t.Parallel()
 		dir := repo(t, withDoc("plain"), nil)
 		if err := os.Remove(filepath.Join(dir, "README.md")); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
@@ -84,6 +89,7 @@ func TestRunReadFailures(t *testing.T) {
 		assertRun(t, []string{"-root", dir}, "stat tracked file README.md", nil)
 	})
 	t.Run("tracked_markdown_over_size_limit", func(t *testing.T) {
+		t.Parallel()
 		dir := repo(t, withDoc("plain"), nil)
 		oversized := make([]byte, maxFileBytes+1)
 		if err := os.WriteFile(filepath.Join(dir, "README.md"), oversized, 0o600); err != nil {
