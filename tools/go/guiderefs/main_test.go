@@ -30,14 +30,19 @@ func TestRun(t *testing.T) {
 		{name: "missing_page_name", tracked: withDoc("docs/upstream/nope.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope.md"}},
 		{name: "second_bad_token", tracked: withDoc("docs/upstream/foo.md and docs/upstream/arr-bar.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/arr-bar.md"}},
 		{name: "nested_page", tracked: map[string]string{"go.mod": "module x\n", "docs/upstream/a-b/page.md": "page\n", "AGENTS.readonly.md": "guide\n"}, wantErr: "1 finding(s)", wantOut: []string{"docs/upstream/a-b/page.md:1: upstream page is nested"}},
+		{name: "nested_page_reference", tracked: map[string]string{"go.mod": "module x\n", "docs/upstream/a-b/page.md": "page\n", "AGENTS.readonly.md": "guide\n", "README.md": "docs/upstream/a-b/page.md\n"}, wantErr: "2 finding(s)", wantOut: []string{"docs/upstream/a-b/page.md:1: upstream page is nested", "README.md:1: reference to docs/upstream/a-b/page.md"}},
 		{name: "page_without_module", tracked: map[string]string{"docs/upstream/no-module.md": "page\n", "AGENTS.readonly.md": "guide\n"}, wantErr: "1 finding(s)", wantOut: []string{"docs/upstream/no-module.md:1: upstream page has no matching tracked go.mod directory"}},
 		{name: "link_wrong_depth", tracked: withDoc("](../docs/upstream/foo.md)", "docs/upstream/foo.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: relative Markdown link", "resolves to a different page"}},
 		{name: "link_right_depth", tracked: withDoc("](docs/upstream/foo.md)", "docs/upstream/foo.md")},
+		{name: "nested_module_link_right_depth", tracked: nestedModuleFiles("../../../docs/upstream/metadata-game-igdb.md")},
+		{name: "nested_module_link_wrong_depth", tracked: nestedModuleFiles("../../docs/upstream/metadata-game-igdb.md"), wantErr: "1 finding(s)", wantOut: []string{"metadata/game/igdb/AGENTS.md:1: relative Markdown link ../../docs/upstream/metadata-game-igdb.md"}},
 		{name: "link_fragment", tracked: withDoc("](docs/upstream/foo.md#part)", "docs/upstream/foo.md")},
 		{name: "https_good_and_bad_page", tracked: withDoc("](https://example.test/docs/upstream/foo.md) and https://example.test/docs/upstream/nope.md", "docs/upstream/foo.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope.md"}},
 		{name: "readonly_without_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
 		{name: "readonly_with_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session -> report it.\n")},
 		{name: "readonly_evidence_path", tracked: readonlyFiles("- append to `.workingdir/evidence/STATE.md` same turn.\n")},
+		{name: "readonly_evidence_then_ledger", tracked: readonlyFiles("- `.workingdir/evidence/STATE.md` then `.workingdir/STATE.md` same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
+		{name: "bad_mdc_reference", tracked: withMDC("docs/upstream/nope.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/nope.md"}},
 		{name: "agents_only_duty", tracked: agentsDutyFiles()},
 		{name: "changelog_ignored", tracked: changelogFiles()},
 		{name: "untracked_ignored", tracked: cleanFiles(), untracked: map[string]string{"untracked.md": "docs/upstream/nope.md\n"}},
@@ -57,6 +62,37 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// TestRunReadFailures checks tracked Markdown symlinks, missing files, and size bounds.
+func TestRunReadFailures(t *testing.T) {
+	t.Run("tracked_markdown_symlink", func(t *testing.T) {
+		dir := repo(t, withDoc("plain"), nil)
+		link := filepath.Join(dir, "AGENTS.readonly.md")
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("README.md", link); err != nil {
+			t.Skipf("skip: operating system refused Markdown symlink creation: %v", err)
+		}
+		git(t, dir, "add", "AGENTS.readonly.md")
+		assertRun(t, []string{"-root", dir}, "tracked file AGENTS.readonly.md is a symlink", nil)
+	})
+	t.Run("tracked_markdown_deleted", func(t *testing.T) {
+		dir := repo(t, withDoc("plain"), nil)
+		if err := os.Remove(filepath.Join(dir, "README.md")); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		assertRun(t, []string{"-root", dir}, "stat tracked file README.md", nil)
+	})
+	t.Run("tracked_markdown_over_size_limit", func(t *testing.T) {
+		dir := repo(t, withDoc("plain"), nil)
+		oversized := make([]byte, maxFileBytes+1)
+		if err := os.WriteFile(filepath.Join(dir, "README.md"), oversized, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		assertRun(t, []string{"-root", dir}, "tracked file README.md exceeds", nil)
+	})
+}
+
 // changelogFiles returns a valid tree whose bad reference appears only in an ignored changelog.
 func changelogFiles() map[string]string {
 	files := cleanFiles()
@@ -67,6 +103,23 @@ func changelogFiles() map[string]string {
 // cleanFiles returns a minimal valid tracked tree.
 func cleanFiles() map[string]string {
 	return map[string]string{"foo/go.mod": "module x\n", "docs/upstream/foo.md": "page\n", "AGENTS.readonly.md": "guide\n"}
+}
+
+// nestedModuleFiles returns a nested module with its correctly flattened upstream page.
+func nestedModuleFiles(link string) map[string]string {
+	return map[string]string{
+		"metadata/game/igdb/go.mod":           "module x\n",
+		"docs/upstream/metadata-game-igdb.md": "page\n",
+		"metadata/game/igdb/AGENTS.md":        "[upstream](" + link + ")\n",
+		"AGENTS.readonly.md":                  "guide\n",
+	}
+}
+
+// withMDC adds a tracked Markdown configuration file to a valid tree.
+func withMDC(content string) map[string]string {
+	files := cleanFiles()
+	files["rules/guide.mdc"] = content
+	return files
 }
 
 // agentsDutyFiles returns a valid readonly guide and a state duty in AGENTS.md only.

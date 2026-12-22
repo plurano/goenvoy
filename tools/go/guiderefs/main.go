@@ -187,32 +187,39 @@ type finding struct {
 	line            int
 }
 
-// checkReferences checks every upstream page token and relative Markdown link target.
+// checkReferences checks each line for upstream page tokens and relative Markdown links.
 func checkReferences(file, body string, pages map[string]bool, findings *[]finding) int {
 	count := 0
 	for lineNo, line := range strings.Split(body, "\n") {
-		links := markdownLinks(line)
-		linkIndex := 0
-		for start := 0; start < len(line); {
-			rel := strings.Index(line[start:], "docs/upstream/")
-			if rel < 0 {
-				break
-			}
-			begin := start + rel
-			token, end := pageToken(line, begin)
-			if token == "" {
-				start = begin + len("docs/upstream/")
-				continue
-			}
-			count++
-			if !validReference(token, pages) {
-				*findings = append(*findings, finding{file, "reference to " + token + " is not a tracked upstream page or exact placeholder", "use a tracked flat page, docs/upstream/<category>-<service>.md, or docs/upstream/*.md", lineNo + 1})
-			}
-			if target, ok := linkAt(links, &linkIndex, begin); ok && !linkTargetValid(file, target, token) {
-				*findings = append(*findings, finding{file, "relative Markdown link " + target + " resolves to a different page", "correct the relative path so it resolves to " + token, lineNo + 1})
-			}
-			start = end
+		count += checkReferenceLine(file, line, lineNo+1, pages, findings)
+	}
+	return count
+}
+
+// checkReferenceLine checks all upstream page tokens and links on one line.
+func checkReferenceLine(file, line string, lineNo int, pages map[string]bool, findings *[]finding) int {
+	links := markdownLinks(line)
+	linkIndex := 0
+	count := 0
+	for start := 0; start < len(line); {
+		rel := strings.Index(line[start:], "docs/upstream/")
+		if rel < 0 {
+			break
 		}
+		begin := start + rel
+		token, end := pageToken(line, begin)
+		if token == "" {
+			start = begin + len("docs/upstream/")
+			continue
+		}
+		count++
+		if !validReference(token, pages) {
+			*findings = append(*findings, finding{file, "reference to " + token + " is not a tracked upstream page or exact placeholder", "use a tracked flat page, docs/upstream/<category>-<service>.md, or docs/upstream/*.md", lineNo})
+		}
+		if target, ok := linkAt(links, &linkIndex, begin); ok && !linkTargetValid(file, target, token) {
+			*findings = append(*findings, finding{file, "relative Markdown link " + target + " resolves to a different page", "correct the relative path so it resolves to " + token, lineNo})
+		}
+		start = end
 	}
 	return count
 }
@@ -241,11 +248,11 @@ func markdownLinks(line string) []markdownLink {
 			return links
 		}
 		targetStart := start + rel + 2
-		close := strings.IndexByte(line[targetStart:], ')')
-		if close < 0 {
+		targetLen := strings.IndexByte(line[targetStart:], ')')
+		if targetLen < 0 {
 			return links
 		}
-		targetEnd := targetStart + close
+		targetEnd := targetStart + targetLen
 		links = append(links, markdownLink{start: targetStart, end: targetEnd, target: strings.TrimSpace(line[targetStart:targetEnd])})
 		start = targetEnd + 1
 	}
@@ -305,17 +312,24 @@ func checkReadonly(files []string, contents map[string]string, findings *[]findi
 	}
 }
 
-// hasDirectLedgerPath reports whether a line names a Markdown file directly under .workingdir.
+// hasDirectLedgerPath reports whether any path on a line names a Markdown file directly under .workingdir.
 func hasDirectLedgerPath(line string) bool {
 	const folder = ".workingdir/"
-	start := strings.Index(line, folder)
-	if start < 0 {
-		return false
+	for start := 0; start < len(line); {
+		rel := strings.Index(line[start:], folder)
+		if rel < 0 {
+			return false
+		}
+		begin := start + rel + len(folder)
+		tail := line[begin:]
+		if end := strings.IndexAny(tail, "` \t),;"); end >= 0 {
+			tail = tail[:end]
+		}
+		tail = strings.TrimRight(tail, ".:)")
+		if len(tail) > len(".md") && strings.HasSuffix(tail, ".md") && !strings.Contains(tail, "/") {
+			return true
+		}
+		start = begin
 	}
-	tail := line[start+len(folder):]
-	if end := strings.IndexAny(tail, "` \t),;"); end >= 0 {
-		tail = tail[:end]
-	}
-	tail = strings.TrimRight(tail, ".:)")
-	return len(tail) > len(".md") && strings.HasSuffix(tail, ".md") && !strings.Contains(tail, "/")
+	return false
 }
