@@ -90,6 +90,12 @@ func TestRunPathForms(t *testing.T) {
 		{name: "definition_in_bullet", tracked: withMDC("- [pin]: docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
 		{name: "definition_in_ordered_item", tracked: withMDC("> 12) [pin]: docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
 		{name: "definition_in_bullet_right_depth", tracked: withDoc(`* [pin]: docs/upstream/foo.md`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "definition_angle_undotted", tracked: withMDC("[pin]: <docs/upstream/foo.md>\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
+		{name: "definition_without_space", tracked: withMDC("[pin]:docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
+		{name: "definition_escaped_label", tracked: withMDC("[a\\]b]: docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
+		{name: "task_item_prose_label", tracked: withMDC("- [x] Read [pin]: docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "definition_title_prose_label", tracked: withMDC("[a]: b.md [pin]: docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "page_in_definition_label", tracked: withMDC("[docs/upstream/foo.md]: https://example.com\n"), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "footnote_text", tracked: withMDC("[^1]: docs/upstream/foo.md has the limits.\n"), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "readonly_linked_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session -> [report it](#reporting).\n"), wantOut: []string{", 0 reference(s) checked"}},
 		{name: "readonly_empty_link_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session -> [](report.md).\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
@@ -105,16 +111,17 @@ func TestRunPathForms(t *testing.T) {
 func TestRunLongLines(t *testing.T) {
 	t.Parallel()
 	const size = 1 << 20
-	tests := []struct{ name, unit, wantOut string }{
+	tests := []struct{ name, lead, unit, wantOut string }{
 		{name: "prefixes_without_page", unit: "docs/upstream/", wantOut: ", 0 reference(s) checked"},
 		{name: "pages_without_space", unit: "docs/upstream/foo.md;", wantOut: ", 49932 reference(s) checked"},
 		{name: "pages_with_anchor", unit: "docs/upstream/foo.md#", wantOut: ", 49932 reference(s) checked"},
 		{name: "closing_tags", unit: "docs/upstream/</", wantOut: ", 0 reference(s) checked"},
+		{name: "labels_after_long_quote", lead: strings.Repeat("> ", size/4), unit: "]: docs/upstream/foo.md", wantOut: ", 22795 reference(s) checked"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			dir := repo(t, withDoc(strings.Repeat(tc.unit, size/len(tc.unit))), nil)
+			dir := repo(t, withDoc(tc.lead+strings.Repeat(tc.unit, (size-len(tc.lead))/len(tc.unit))), nil)
 			began := time.Now()
 			assertRun(t, []string{"-root", dir}, "", []string{tc.wantOut})
 			if took := time.Since(began); took > 10*time.Second {

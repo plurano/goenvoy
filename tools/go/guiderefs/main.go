@@ -203,6 +203,8 @@ func checkReferences(file, body string, pages map[string]bool, findings *[]findi
 // checkReferenceLine checks all upstream page tokens and links on one line.
 func checkReferenceLine(file, line string, lineNo int, pages map[string]bool, findings *[]finding) int {
 	count := 0
+	// Why: a line defines at most one link, so its destination is located once and not again for each page.
+	dest := definitionDest(line)
 	for start := 0; start < len(line); {
 		rel := strings.Index(line[start:], upstreamDir)
 		if rel < 0 {
@@ -220,7 +222,7 @@ func checkReferenceLine(file, line string, lineNo int, pages map[string]bool, fi
 		if !validReference(ref, pages) {
 			*findings = append(*findings, finding{file, "reference to " + ref + " is not a tracked upstream page or exact placeholder", "use a tracked flat page, docs/upstream/<category>-<service>.md, or docs/upstream/*.md", lineNo})
 		}
-		if prefix := relativePrefix(line[:begin], previous); prefix != "" && path.Join(path.Dir(file), prefix+ref) != ref {
+		if prefix := relativePrefix(line[:begin], previous, dest); prefix != "" && path.Join(path.Dir(file), prefix+ref) != ref {
 			*findings = append(*findings, finding{file, "relative Markdown link " + strings.TrimPrefix(prefix, "./") + ref + " resolves to a different page", "correct the relative path so it resolves to " + ref, lineNo})
 		}
 	}
@@ -254,27 +256,33 @@ func validReference(ref string, pages map[string]bool) bool {
 
 // relativePrefix returns the path before a page token when that path must resolve from the source file.
 // It reads back no further than from, and returns "" for a URL, an absolute path, and a repository path outside a link.
-func relativePrefix(before string, from int) string {
+// The offset dest is where the line's reference definition expects its destination, or -1.
+func relativePrefix(before string, from, dest int) string {
 	left := from + strings.LastIndexAny(before[from:], " \t\r\"'`(<>[]|=,;") + 1
+	if dest > left && dest <= len(before) {
+		left = dest
+	}
 	prefix := before[left:]
 	if strings.Contains(prefix, "://") || path.IsAbs(prefix) {
 		return ""
 	}
 	dotted := strings.HasPrefix(prefix, "./") || strings.HasPrefix(prefix, "../") || strings.Contains(prefix, "/../")
-	if !dotted && !opensLink(before[:left]) {
+	if !dotted && left != dest && !strings.HasSuffix(strings.TrimRight(before[:left], " \t<"), "](") {
 		return ""
 	}
 	return "./" + prefix
 }
 
-// definition matches a line that starts a link reference definition, also inside a block quote or list item.
-// A footnote definition holds text, not a link destination.
-var definition = regexp.MustCompile(`^(?:[ \t>]|[-*+][ \t]|[0-9]{1,9}[.)][ \t])*\[[^\]^]`)
+// definition matches everything before the destination of a link reference definition, also inside a block quote or list item.
+// A label holds no bare bracket, and a footnote definition holds text, not a link destination.
+var definition = regexp.MustCompile(`^(?:[ \t>]|[-*+][ \t]|[0-9]{1,9}[.)][ \t])*\[(?:[^\]\[\\^]|\\.)(?:[^\]\[\\]|\\.)*\]:[ \t]*<?`)
 
-// opensLink reports whether text ends where an inline link or a reference definition expects its destination.
-func opensLink(text string) bool {
-	text = strings.TrimRight(text, " \t<")
-	return strings.HasSuffix(text, "](") || (strings.HasSuffix(text, "]:") && definition.MatchString(text))
+// definitionDest returns the offset where a line's reference definition expects its destination, or -1.
+func definitionDest(line string) int {
+	if loc := definition.FindStringIndex(line); loc != nil {
+		return loc[1]
+	}
+	return -1
 }
 
 // checkReadonly requires tracked readonly guidance to hand off a direct private-state Markdown ledger.
