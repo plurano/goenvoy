@@ -177,6 +177,9 @@ jobs:
       # Why: Go silently renames repeated subtests, obscuring filters and failure lines.
       - name: Check that subtest names do not repeat
         run: make subtest-names-check
+      # Why: tracked Markdown path rules are OS-independent; this tools-check job runs on Ubuntu (HISS-21 stated skip for macOS and Windows).
+      - name: Check that agent guides name real upstream pages
+        run: make guide-refs-check
       # Why: local go.work files are ignored, so they must not change Makefile builds.
       - name: Check that make ignores a local go.work
         run: make gowork-off-check

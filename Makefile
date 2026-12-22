@@ -2,7 +2,7 @@
 # Why: CI has no go.work, so a developer's local workspace must not change what make builds; override keeps it off under -e and command-line assignments.
 override export GOWORK := off
 
-.PHONY: help test-all coverage-check-all lint-all vet-all vuln-all gosec-all cover-all tidy-all build-all fmt-all golines-all ci-all list-modules clean-all tools-install doc upstream-specs lint-exceptions lint-exceptions-gen module-scripts-check golangci-lint-install wrapcheck-new gowork-probe gowork-off-check
+.PHONY: help test-all coverage-check-all lint-all vet-all vuln-all gosec-all cover-all tidy-all build-all fmt-all golines-all ci-all list-modules clean-all tools-install doc upstream-specs lint-exceptions lint-exceptions-gen module-scripts-check golangci-lint-install wrapcheck-new gowork-probe gowork-off-check guide-refs-check
 
 MODULES := $(shell bash tools/module-dirs.sh --all)
 GOLANGCI_LINT_VERSION := v2.13.2
@@ -136,6 +136,10 @@ os-neutral-check: ## Go files build the same on Linux, macOS and Windows, so Lin
 subtest-names-check: ## Subtest names do not repeat within tables or sibling Run calls: planted cases, then every tracked Go test file
 	cd tools/go && go vet ./subtestnames/ && go test -count=1 ./subtestnames/
 	cd tools/go && go run ./subtestnames -root ../..
+
+guide-refs-check: ## Agent guides name tracked upstream pages and hand off readonly ledger duties: planted cases, then tracked Markdown files
+	cd tools/go && go vet ./guiderefs/ && go test -count=1 ./guiderefs/
+	cd tools/go && go run ./guiderefs -root ../..
 
 gowork-probe: ## Print the effective Go workspace
 	@go env GOWORK

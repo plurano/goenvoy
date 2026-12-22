@@ -30,7 +30,7 @@ Positive:
 Negative:
 
 * Fixture bodies need refreshing when upstreams evolve — caught via
-  the `docs/upstream/<service>.md` pin + `/audit-service-docs` skill.
+  the `docs/upstream/<category>-<service>.md` pin + `/audit-service-docs` skill.
 
 ## Alternatives considered
 
