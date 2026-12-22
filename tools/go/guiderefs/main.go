@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/url"
 	"os"
 	"path"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
 )
@@ -24,6 +24,9 @@ const maxFiles = 20000
 
 // maxFileBytes bounds each Markdown file read.
 const maxFileBytes = 4 << 20
+
+// upstreamDir starts every upstream page path.
+const upstreamDir = "docs/upstream/"
 
 // main runs guiderefs on command-line arguments and exits 1 on an error.
 func main() {
@@ -198,40 +201,44 @@ func checkReferences(file, body string, pages map[string]bool, findings *[]findi
 
 // checkReferenceLine checks all upstream page tokens and links on one line.
 func checkReferenceLine(file, line string, lineNo int, pages map[string]bool, findings *[]finding) int {
-	links := markdownLinks(line)
-	linkIndex := 0
 	count := 0
 	for start := 0; start < len(line); {
-		rel := strings.Index(line[start:], "docs/upstream/")
+		rel := strings.Index(line[start:], upstreamDir)
 		if rel < 0 {
 			break
 		}
 		begin := start + rel
-		ref, end := pageRef(line, begin)
+		ref := pageRef(line[begin:])
 		if ref == "" {
-			start = begin + len("docs/upstream/")
+			start = begin + len(upstreamDir)
 			continue
 		}
 		count++
 		if !validReference(ref, pages) {
 			*findings = append(*findings, finding{file, "reference to " + ref + " is not a tracked upstream page or exact placeholder", "use a tracked flat page, docs/upstream/<category>-<service>.md, or docs/upstream/*.md", lineNo})
 		}
-		if target, ok := linkAt(links, &linkIndex, begin); ok && !linkTargetValid(file, target, ref) {
-			*findings = append(*findings, finding{file, "relative Markdown link " + target + " resolves to a different page", "correct the relative path so it resolves to " + ref, lineNo})
+		if prefix := relativePrefix(line[:begin]); prefix != "" && path.Join(path.Dir(file), prefix+ref) != ref {
+			*findings = append(*findings, finding{file, "relative Markdown link " + strings.TrimPrefix(prefix, "./") + ref + " resolves to a different page", "correct the relative path so it resolves to " + ref, lineNo})
 		}
-		start = end
+		start = begin + len(ref)
 	}
 	return count
 }
 
-// pageRef returns a page reference through its first .md suffix and its ending offset.
-func pageRef(line string, start int) (string, int) {
-	rel := strings.Index(line[start:], ".md")
-	if rel < 0 || strings.ContainsAny(line[start:start+rel], " \t\r") {
-		return "", start
+// pageRef returns the whole page token at the start of text, or "" when the token names no Markdown file.
+func pageRef(text string) string {
+	end := strings.IndexFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-/<>*", r)
+	})
+	if end >= 0 {
+		text = text[:end]
 	}
-	end := start + rel + len(".md")
-	return line[start:end], end
+	// Why: a sentence dot, emphasis mark, or closing angle bracket after the name is not part of it.
+	text = strings.TrimRight(text, "._-/>*")
+	if !strings.Contains(text, ".md") {
+		return ""
+	}
+	return text
 }
 
 // validReference accepts tracked flat pages and the two documented reference forms.
@@ -239,55 +246,25 @@ func validReference(ref string, pages map[string]bool) bool {
 	return (pages[ref] && path.Dir(ref) == "docs/upstream") || ref == "docs/upstream/<category>-<service>.md" || ref == "docs/upstream/*.md"
 }
 
-// markdownLinks returns link target spans in source order.
-func markdownLinks(line string) []markdownLink {
-	var links []markdownLink
-	for start := 0; start < len(line); {
-		rel := strings.Index(line[start:], "](")
-		if rel < 0 {
-			return links
-		}
-		targetStart := start + rel + 2
-		targetLen := strings.IndexByte(line[targetStart:], ')')
-		if targetLen < 0 {
-			return links
-		}
-		targetEnd := targetStart + targetLen
-		links = append(links, markdownLink{start: targetStart, end: targetEnd, target: strings.TrimSpace(line[targetStart:targetEnd])})
-		start = targetEnd + 1
+// relativePrefix returns the path before a page token when that path must resolve from the source file.
+// It returns "" for a URL, an absolute path, and a repository path named outside a link.
+func relativePrefix(before string) string {
+	left := strings.LastIndexAny(before, " \t\r\"'`(<[]|=,") + 1
+	prefix := before[left:]
+	if strings.Contains(prefix, "://") || path.IsAbs(prefix) {
+		return ""
 	}
-	return links
+	dotted := strings.HasPrefix(prefix, "./") || strings.HasPrefix(prefix, "../") || strings.Contains(prefix, "/../")
+	if !dotted && !opensLink(before[:left]) {
+		return ""
+	}
+	return "./" + prefix
 }
 
-// markdownLink stores a link target's byte span and text.
-type markdownLink struct {
-	start, end int
-	target     string
-}
-
-// linkAt returns the target containing position and advances past earlier target spans.
-func linkAt(links []markdownLink, index *int, position int) (string, bool) {
-	for *index < len(links) && links[*index].end <= position {
-		*index++
-	}
-	if *index < len(links) && links[*index].start <= position {
-		return links[*index].target, true
-	}
-	return "", false
-}
-
-// linkTargetValid accepts URLs and checks relative targets against their source file.
-func linkTargetValid(source, target, ref string) bool {
-	u, err := url.Parse(target)
-	if err != nil || u.Scheme != "" {
-		return true
-	}
-	targetPath := strings.SplitN(target, "#", 2)[0]
-	if path.IsAbs(targetPath) {
-		return true
-	}
-	resolved := path.Clean(path.Join(path.Dir(source), targetPath))
-	return resolved == ref
+// opensLink reports whether text ends where an inline link or a reference definition expects its destination.
+func opensLink(text string) bool {
+	text = strings.TrimRight(text, " \t<")
+	return strings.HasSuffix(text, "](") || (strings.HasSuffix(text, "]:") && strings.HasPrefix(strings.TrimLeft(text, " \t>"), "["))
 }
 
 // checkReadonly requires tracked readonly guidance to hand off a direct private-state Markdown ledger.
@@ -302,7 +279,7 @@ func checkReadonly(files []string, contents map[string]string, findings *[]findi
 			if !hasDirectLedgerPath(line) {
 				continue
 			}
-			if !strings.Contains(line, "Read-only session ->") {
+			if !hasHandoff(line) {
 				*findings = append(*findings, finding{file: file, line: lineNo + 1, what: "private-state ledger duty lacks a read-only handoff", fix: "add `Read-only session ->` with the same-line return instruction"})
 			}
 		}
@@ -310,6 +287,13 @@ func checkReadonly(files []string, contents map[string]string, findings *[]findi
 	if !found {
 		*findings = append(*findings, finding{file: "AGENTS.readonly.md", line: 1, what: "no tracked AGENTS.readonly.md", fix: "track the read-only agent guide"})
 	}
+}
+
+// hasHandoff reports whether a line carries the read-only marker followed by an instruction.
+func hasHandoff(line string) bool {
+	_, after, found := strings.Cut(line, "Read-only session ->")
+	after = strings.TrimLeft(after, " \t\"'`*_")
+	return found && strings.IndexFunc(after, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) == 0
 }
 
 // hasDirectLedgerPath reports whether any path on a line names a Markdown file directly under .workingdir.
@@ -322,7 +306,7 @@ func hasDirectLedgerPath(line string) bool {
 		}
 		begin := start + rel + len(folder)
 		tail := line[begin:]
-		if end := strings.IndexAny(tail, "` \t),;"); end >= 0 {
+		if end := strings.IndexAny(tail, "` \t),;\"'<>]|"); end >= 0 {
 			tail = tail[:end]
 		}
 		tail = strings.TrimRight(tail, ".:)")
