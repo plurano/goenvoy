@@ -12,17 +12,20 @@ import (
 	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
 )
 
+// runCase describes one checker run and its expected error and output.
+type runCase struct {
+	name      string
+	tracked   map[string]string
+	untracked map[string]string
+	args      []string
+	wantErr   string
+	wantOut   []string
+}
+
 // TestRun checks valid references, bad references, page names, readonly guidance, and refusals.
 func TestRun(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		name      string
-		tracked   map[string]string
-		untracked map[string]string
-		args      []string
-		wantErr   string
-		wantOut   []string
-	}{
+	runCases(t, []runCase{
 		{name: "clean_tree", tracked: cleanFiles(), wantOut: []string{"guiderefs: 2 file(s), 1 upstream page(s), 0 reference(s) checked"}},
 		{name: "flat_placeholder", tracked: withDoc("docs/upstream/<category>-<service>.md")},
 		{name: "exact_glob", tracked: withDoc("docs/upstream/*.md")},
@@ -43,6 +46,21 @@ func TestRun(t *testing.T) {
 		{name: "readonly_with_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session -> report it.\n")},
 		{name: "readonly_evidence_path", tracked: readonlyFiles("- append to `.workingdir/evidence/STATE.md` same turn.\n")},
 		{name: "readonly_evidence_then_ledger", tracked: readonlyFiles("- `.workingdir/evidence/STATE.md` then `.workingdir/STATE.md` same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
+		{name: "bad_mdc_reference", tracked: withMDC("docs/upstream/nope.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/nope.md"}},
+		{name: "agents_only_duty", tracked: agentsDutyFiles()},
+		{name: "changelog_ignored", tracked: changelogFiles()},
+		{name: "untracked_ignored", tracked: cleanFiles(), untracked: map[string]string{"untracked.md": "docs/upstream/nope.md\n"}},
+		{name: "no_pages", tracked: map[string]string{"README.md": "plain\n", "AGENTS.readonly.md": "guide\n"}, wantErr: "no tracked docs/upstream pages"},
+		{name: "no_readonly", tracked: map[string]string{"foo/go.mod": "module x\n", "docs/upstream/foo.md": "page\n"}, wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: no tracked AGENTS.readonly.md"}},
+		{name: "bad_args", args: []string{"-root"}, wantErr: "usage: guiderefs -root DIR"},
+		{name: "not_a_repository", args: []string{"-root", filepath.Join(t.TempDir(), "missing")}, wantErr: "list tracked files in"},
+	})
+}
+
+// TestRunPathForms checks page tokens, link destination forms, handoff text, and quoted ledger paths.
+func TestRunPathForms(t *testing.T) {
+	t.Parallel()
+	runCases(t, []runCase{
 		{name: "full_page_token", tracked: withDoc(`docs/upstream/foo.md-bar.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/foo.md-bar.md"}},
 		{name: "page_token_suffix", tracked: withDoc(`docs/upstream/foo.mdx`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/foo.mdx"}},
 		{name: "full_page_token_tracked", tracked: map[string]string{"foo.md-bar/go.mod": "module x\n", "docs/upstream/foo.md-bar.md": "page\n", "AGENTS.readonly.md": "guide\n", "README.md": "docs/upstream/foo.md-bar.md\n"}},
@@ -68,15 +86,12 @@ func TestRun(t *testing.T) {
 		{name: "readonly_double_quoted", tracked: readonlyFiles("- append to \".workingdir/STATE.md\" same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
 		{name: "readonly_single_quoted", tracked: readonlyFiles("- append to '.workingdir/STATE.md' same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
 		{name: "readonly_quoted_evidence", tracked: readonlyFiles("- append to \".workingdir/evidence/STATE.md\" same turn.\n")},
-		{name: "bad_mdc_reference", tracked: withMDC("docs/upstream/nope.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/nope.md"}},
-		{name: "agents_only_duty", tracked: agentsDutyFiles()},
-		{name: "changelog_ignored", tracked: changelogFiles()},
-		{name: "untracked_ignored", tracked: cleanFiles(), untracked: map[string]string{"untracked.md": "docs/upstream/nope.md\n"}},
-		{name: "no_pages", tracked: map[string]string{"README.md": "plain\n", "AGENTS.readonly.md": "guide\n"}, wantErr: "no tracked docs/upstream pages"},
-		{name: "no_readonly", tracked: map[string]string{"foo/go.mod": "module x\n", "docs/upstream/foo.md": "page\n"}, wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: no tracked AGENTS.readonly.md"}},
-		{name: "bad_args", args: []string{"-root"}, wantErr: "usage: guiderefs -root DIR"},
-		{name: "not_a_repository", args: []string{"-root", filepath.Join(t.TempDir(), "missing")}, wantErr: "list tracked files in"},
-	}
+	})
+}
+
+// runCases runs each case against its own fixture repository.
+func runCases(t *testing.T, tests []runCase) {
+	t.Helper()
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
