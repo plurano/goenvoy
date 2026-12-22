@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.1.9](https://github.com/plurano/goenvoy/compare/metadata/music/audiodb/v2.1.8...metadata/music/audiodb/v2.1.9) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** move to Go 1.26.12 for the net/http advisory GO-2026-7051 ([#469](https://github.com/plurano/goenvoy/issues/469)) ([6979460](https://github.com/plurano/goenvoy/commit/697946023b9317c5c27c96c616f6bf5909539826))
+* keep credentials out of transport errors (errors.As no longer finds *url.Error; use net.Error) ([8cae18a](https://github.com/plurano/goenvoy/commit/8cae18a16b23c451521bdfc69eccdb81f360ca90))
+* keep request URLs out of request-builder errors ([#433](https://github.com/plurano/goenvoy/issues/433)) ([bed3683](https://github.com/plurano/goenvoy/commit/bed36835eb0443536351acaaa4a0f9767aa946a6))
+
 ## [2.1.8](https://github.com/plurano/goenvoy/compare/metadata/music/audiodb/v2.1.7...metadata/music/audiodb/v2.1.8) (2026-11-28)
 
 

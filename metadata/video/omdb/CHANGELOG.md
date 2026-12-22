@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.9](https://github.com/plurano/goenvoy/compare/metadata/video/omdb/v1.3.8...metadata/video/omdb/v1.3.9) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** move to Go 1.26.12 for the net/http advisory GO-2026-7051 ([#469](https://github.com/plurano/goenvoy/issues/469)) ([6979460](https://github.com/plurano/goenvoy/commit/697946023b9317c5c27c96c616f6bf5909539826))
+* keep API keys out of transport errors ([#451](https://github.com/plurano/goenvoy/issues/451)) ([5df8092](https://github.com/plurano/goenvoy/commit/5df80924ea637cb229f78706e9e91f3bcd522043))
+* keep credentials out of transport errors (errors.As no longer finds *url.Error; use net.Error) ([8cae18a](https://github.com/plurano/goenvoy/commit/8cae18a16b23c451521bdfc69eccdb81f360ca90))
+* wrap goenvoy helper errors with module context ([#442](https://github.com/plurano/goenvoy/issues/442)) ([a6610fc](https://github.com/plurano/goenvoy/commit/a6610fc9c448427aeb6417d2c505515cef77d070))
+
 ## [1.3.8](https://github.com/plurano/goenvoy/compare/metadata/video/omdb/v1.3.7...metadata/video/omdb/v1.3.8) (2026-11-28)
 
 
