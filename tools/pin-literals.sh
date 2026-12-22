@@ -60,6 +60,8 @@ for line in "${pin_lines[@]}"; do
   case "$value" in *[!A-Za-z0-9._-]*) printf 'unsupported pin value for %s: only letters, digits, dot, underscore and hyphen\n' "$name" >&2; exit 1 ;; esac
   while IFS= read -r -d '' file; do
     case "$file" in CHANGELOG.md|*/CHANGELOG.md) continue ;; esac
+    # Why: release-please writes module versions here, so only digest pins are meaningful in the root manifest.
+    if [ "$file" = .release-please-manifest.json ] && [ "$digest" -eq 0 ]; then continue; fi
     [ "$ROOT/$file" != "$PIN_FILE" ] || continue
     [ -f "$ROOT/$file" ] || continue
     if scan_file; then :; else
