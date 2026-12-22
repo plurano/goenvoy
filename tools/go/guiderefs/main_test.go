@@ -27,8 +27,8 @@ func TestRun(t *testing.T) {
 	t.Parallel()
 	runCases(t, []runCase{
 		{name: "clean_tree", tracked: cleanFiles(), wantOut: []string{"guiderefs: 2 file(s), 1 upstream page(s), 0 reference(s) checked"}},
-		{name: "flat_placeholder", tracked: withDoc("docs/upstream/<category>-<service>.md")},
-		{name: "exact_glob", tracked: withDoc("docs/upstream/*.md")},
+		{name: "flat_placeholder", tracked: withDoc("docs/upstream/<category>-<service>.md"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "exact_glob", tracked: withDoc("docs/upstream/*.md"), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "short_placeholder", tracked: withDoc("docs/upstream/<service>.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/<service>.md"}},
 		{name: "nested_placeholder", tracked: withDoc("docs/upstream/<category>/<service>.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/<category>/<service>.md"}},
 		{name: "missing_page_name", tracked: withDoc("docs/upstream/nope.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope.md"}},
@@ -37,19 +37,19 @@ func TestRun(t *testing.T) {
 		{name: "nested_page_reference", tracked: map[string]string{"go.mod": "module x\n", "docs/upstream/a-b/page.md": "page\n", "AGENTS.readonly.md": "guide\n", "README.md": "docs/upstream/a-b/page.md\n"}, wantErr: "2 finding(s)", wantOut: []string{"docs/upstream/a-b/page.md:1: upstream page is nested", "README.md:1: reference to docs/upstream/a-b/page.md"}},
 		{name: "page_without_module", tracked: map[string]string{"docs/upstream/no-module.md": "page\n", "AGENTS.readonly.md": "guide\n"}, wantErr: "1 finding(s)", wantOut: []string{"docs/upstream/no-module.md:1: upstream page has no matching tracked go.mod directory"}},
 		{name: "link_wrong_depth", tracked: withDoc("](../docs/upstream/foo.md)", "docs/upstream/foo.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: relative Markdown link", "resolves to a different page"}},
-		{name: "link_right_depth", tracked: withDoc("](docs/upstream/foo.md)", "docs/upstream/foo.md")},
-		{name: "nested_module_link_right_depth", tracked: nestedModuleFiles("../../../docs/upstream/metadata-game-igdb.md")},
+		{name: "link_right_depth", tracked: withDoc("](docs/upstream/foo.md)", "docs/upstream/foo.md"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "nested_module_link_right_depth", tracked: nestedModuleFiles("../../../docs/upstream/metadata-game-igdb.md"), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "nested_module_link_wrong_depth", tracked: nestedModuleFiles("../../docs/upstream/metadata-game-igdb.md"), wantErr: "1 finding(s)", wantOut: []string{"metadata/game/igdb/AGENTS.md:1: relative Markdown link ../../docs/upstream/metadata-game-igdb.md"}},
-		{name: "link_fragment", tracked: withDoc("](docs/upstream/foo.md#part)", "docs/upstream/foo.md")},
+		{name: "link_fragment", tracked: withDoc("](docs/upstream/foo.md#part)", "docs/upstream/foo.md"), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "https_good_and_bad_page", tracked: withDoc("](https://example.test/docs/upstream/foo.md) and https://example.test/docs/upstream/nope.md", "docs/upstream/foo.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope.md"}},
 		{name: "readonly_without_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
-		{name: "readonly_with_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session -> report it.\n")},
-		{name: "readonly_evidence_path", tracked: readonlyFiles("- append to `.workingdir/evidence/STATE.md` same turn.\n")},
+		{name: "readonly_with_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session -> report it.\n"), wantOut: []string{", 0 reference(s) checked"}},
+		{name: "readonly_evidence_path", tracked: readonlyFiles("- append to `.workingdir/evidence/STATE.md` same turn.\n"), wantOut: []string{", 0 reference(s) checked"}},
 		{name: "readonly_evidence_then_ledger", tracked: readonlyFiles("- `.workingdir/evidence/STATE.md` then `.workingdir/STATE.md` same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
 		{name: "bad_mdc_reference", tracked: withMDC("docs/upstream/nope.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/nope.md"}},
-		{name: "agents_only_duty", tracked: agentsDutyFiles()},
-		{name: "changelog_ignored", tracked: changelogFiles()},
-		{name: "untracked_ignored", tracked: cleanFiles(), untracked: map[string]string{"untracked.md": "docs/upstream/nope.md\n"}},
+		{name: "agents_only_duty", tracked: agentsDutyFiles(), wantOut: []string{", 0 reference(s) checked"}},
+		{name: "changelog_ignored", tracked: changelogFiles(), wantOut: []string{", 0 reference(s) checked"}},
+		{name: "untracked_ignored", tracked: cleanFiles(), untracked: map[string]string{"untracked.md": "docs/upstream/nope.md\n"}, wantOut: []string{", 0 reference(s) checked"}},
 		{name: "no_pages", tracked: map[string]string{"README.md": "plain\n", "AGENTS.readonly.md": "guide\n"}, wantErr: "no tracked docs/upstream pages"},
 		{name: "no_readonly", tracked: map[string]string{"foo/go.mod": "module x\n", "docs/upstream/foo.md": "page\n"}, wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: no tracked AGENTS.readonly.md"}},
 		{name: "bad_args", args: []string{"-root"}, wantErr: "usage: guiderefs -root DIR"},
@@ -63,30 +63,65 @@ func TestRunPathForms(t *testing.T) {
 	runCases(t, []runCase{
 		{name: "full_page_token", tracked: withDoc(`docs/upstream/foo.md-bar.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/foo.md-bar.md"}},
 		{name: "page_token_suffix", tracked: withDoc(`docs/upstream/foo.mdx`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/foo.mdx"}},
-		{name: "full_page_token_tracked", tracked: map[string]string{"foo.md-bar/go.mod": "module x\n", "docs/upstream/foo.md-bar.md": "page\n", "AGENTS.readonly.md": "guide\n", "README.md": "docs/upstream/foo.md-bar.md\n"}},
-		{name: "sentence_and_emphasis", tracked: withDoc(`See **docs/upstream/foo.md** and docs/upstream/foo.md.`)},
+		{name: "full_page_token_tracked", tracked: map[string]string{"foo.md-bar/go.mod": "module x\n", "docs/upstream/foo.md-bar.md": "page\n", "AGENTS.readonly.md": "guide\n", "README.md": "docs/upstream/foo.md-bar.md\n"}, wantOut: []string{", 1 reference(s) checked"}},
+		{name: "sentence_and_emphasis", tracked: withDoc(`See **docs/upstream/foo.md** and docs/upstream/foo.md.`), wantOut: []string{", 2 reference(s) checked"}},
 		{name: "definition_wrong_depth", tracked: withDoc(`[pin]: ../docs/upstream/foo.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: relative Markdown link ../docs/upstream/foo.md resolves to a different page"}},
 		{name: "definition_angle_wrong_depth", tracked: withDoc(`  [pin]: <../docs/upstream/foo.md>`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: relative Markdown link ../docs/upstream/foo.md resolves to a different page"}},
-		{name: "definition_right_depth", tracked: withDoc(`[pin]: docs/upstream/foo.md`)},
+		{name: "definition_right_depth", tracked: withDoc(`[pin]: docs/upstream/foo.md`), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "definition_nested_wrong_depth", tracked: withMDC("[pin]: docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
-		{name: "link_title", tracked: withDoc(`[a](docs/upstream/foo.md "API docs")`)},
+		{name: "link_title", tracked: withDoc(`[a](docs/upstream/foo.md "API docs")`), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "link_title_wrong_depth", tracked: withDoc(`[a](../docs/upstream/foo.md "API docs")`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: relative Markdown link ../docs/upstream/foo.md resolves to a different page"}},
-		{name: "link_angle", tracked: withDoc(`[a](<docs/upstream/foo.md>)`)},
+		{name: "link_angle", tracked: withDoc(`[a](<docs/upstream/foo.md>)`), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "link_angle_wrong_depth", tracked: withDoc(`[a](<../docs/upstream/foo.md>)`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: relative Markdown link ../docs/upstream/foo.md resolves to a different page"}},
 		{name: "link_angle_nested_wrong_depth", tracked: withMDC("[a](<docs/upstream/foo.md>)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
-		{name: "link_query", tracked: withDoc(`[a](docs/upstream/foo.md?plain=1)`)},
-		{name: "link_query_fragment", tracked: withDoc(`[a](docs/upstream/foo.md?plain=1#part)`)},
+		{name: "link_query", tracked: withDoc(`[a](docs/upstream/foo.md?plain=1)`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_query_fragment", tracked: withDoc(`[a](docs/upstream/foo.md?plain=1#part)`), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "link_query_wrong_depth", tracked: withDoc(`[a](../docs/upstream/foo.md?plain=1)`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: relative Markdown link ../docs/upstream/foo.md resolves to a different page"}},
-		{name: "link_absolute", tracked: withMDC("[a](/docs/upstream/foo.md)\n")},
-		{name: "prose_path_in_folder", tracked: withMDC("Read docs/upstream/foo.md first.\n")},
-		{name: "prose_label_path", tracked: withMDC("See [pin]: docs/upstream/foo.md\n")},
+		{name: "link_absolute", tracked: withMDC("[a](/docs/upstream/foo.md)\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "prose_path_in_folder", tracked: withMDC("Read docs/upstream/foo.md first.\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "prose_label_path", tracked: withMDC("See [pin]: docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "prose_relative_wrong_depth", tracked: withMDC("Read ../../docs/upstream/foo.md first.\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link ../../docs/upstream/foo.md resolves to a different page"}},
+		{name: "html_closing_tag", tracked: withDoc(`<code>docs/upstream/foo.md</code> and docs/upstream/<category>-<service>.md</b>`), wantOut: []string{", 2 reference(s) checked"}},
+		{name: "html_folder_then_page", tracked: withDoc(`<code>docs/upstream/</code>docs/upstream/foo.md`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "html_line_break", tracked: withDoc(`docs/upstream/foo.md<br>docs/upstream/foo.md<!-- pin -->`), wantOut: []string{", 2 reference(s) checked"}},
+		{name: "html_unquoted_link", tracked: withDoc(`<a href=docs/upstream/foo.md>foo</a>`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "html_bad_page", tracked: withDoc(`<code>docs/upstream/nope.md</code>`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope.md is not"}},
+		{name: "html_wrong_depth", tracked: withDoc(`<code>../docs/upstream/foo.md</code>`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: relative Markdown link ../docs/upstream/foo.md resolves to a different page"}},
+		{name: "definition_in_bullet", tracked: withMDC("- [pin]: docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
+		{name: "definition_in_ordered_item", tracked: withMDC("> 12) [pin]: docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
+		{name: "definition_in_bullet_right_depth", tracked: withDoc(`* [pin]: docs/upstream/foo.md`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "footnote_text", tracked: withMDC("[^1]: docs/upstream/foo.md has the limits.\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "readonly_linked_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session -> [report it](#reporting).\n"), wantOut: []string{", 0 reference(s) checked"}},
+		{name: "readonly_empty_link_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session -> [](report.md).\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
 		{name: "readonly_empty_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session ->\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
 		{name: "readonly_punctuation_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session -> ``. Next rule.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
 		{name: "readonly_double_quoted", tracked: readonlyFiles("- append to \".workingdir/STATE.md\" same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
 		{name: "readonly_single_quoted", tracked: readonlyFiles("- append to '.workingdir/STATE.md' same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
-		{name: "readonly_quoted_evidence", tracked: readonlyFiles("- append to \".workingdir/evidence/STATE.md\" same turn.\n")},
+		{name: "readonly_quoted_evidence", tracked: readonlyFiles("- append to \".workingdir/evidence/STATE.md\" same turn.\n"), wantOut: []string{", 0 reference(s) checked"}},
 	})
+}
+
+// TestRunLongLines checks that one very long line costs time in proportion to its length.
+func TestRunLongLines(t *testing.T) {
+	t.Parallel()
+	const size = 1 << 20
+	tests := []struct{ name, unit, wantOut string }{
+		{name: "prefixes_without_page", unit: "docs/upstream/", wantOut: ", 0 reference(s) checked"},
+		{name: "pages_without_space", unit: "docs/upstream/foo.md;", wantOut: ", 49932 reference(s) checked"},
+		{name: "pages_with_anchor", unit: "docs/upstream/foo.md#", wantOut: ", 49932 reference(s) checked"},
+		{name: "closing_tags", unit: "docs/upstream/</", wantOut: ", 0 reference(s) checked"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := repo(t, withDoc(strings.Repeat(tc.unit, size/len(tc.unit))), nil)
+			began := time.Now()
+			assertRun(t, []string{"-root", dir}, "", []string{tc.wantOut})
+			if took := time.Since(began); took > 10*time.Second {
+				t.Errorf("one %d byte line took %v, want under 10s", size, took)
+			}
+		})
+	}
 }
 
 // runCases runs each case against its own fixture repository.

@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -208,37 +209,42 @@ func checkReferenceLine(file, line string, lineNo int, pages map[string]bool, fi
 			break
 		}
 		begin := start + rel
-		ref := pageRef(line[begin:])
+		ref, size := pageRef(line[begin:])
+		// Why: resuming after the whole token, and reading prefixes only back to the last one, scans a line once.
+		previous := start
+		start = begin + size
 		if ref == "" {
-			start = begin + len(upstreamDir)
 			continue
 		}
 		count++
 		if !validReference(ref, pages) {
 			*findings = append(*findings, finding{file, "reference to " + ref + " is not a tracked upstream page or exact placeholder", "use a tracked flat page, docs/upstream/<category>-<service>.md, or docs/upstream/*.md", lineNo})
 		}
-		if prefix := relativePrefix(line[:begin]); prefix != "" && path.Join(path.Dir(file), prefix+ref) != ref {
+		if prefix := relativePrefix(line[:begin], previous); prefix != "" && path.Join(path.Dir(file), prefix+ref) != ref {
 			*findings = append(*findings, finding{file, "relative Markdown link " + strings.TrimPrefix(prefix, "./") + ref + " resolves to a different page", "correct the relative path so it resolves to " + ref, lineNo})
 		}
-		start = begin + len(ref)
 	}
 	return count
 }
 
-// pageRef returns the whole page token at the start of text, or "" when the token names no Markdown file.
-func pageRef(text string) string {
-	end := strings.IndexFunc(text, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-/<>*", r)
-	})
-	if end >= 0 {
-		text = text[:end]
+// pageRef returns the page named by the token at the start of text and the token's full length.
+// The page is "" when the token names no Markdown file.
+func pageRef(text string) (string, int) {
+	for i, r := range text {
+		// Why: a tag may follow the name directly, while a placeholder keeps its angle brackets before the suffix.
+		markup := (r == '<' || r == '>') && (strings.HasSuffix(text[:i], ".md") || strings.HasPrefix(text[i:], "</"))
+		if markup || (!unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-/<>*", r)) {
+			text = text[:i]
+			break
+		}
 	}
+	size := len(text)
 	// Why: a sentence dot, emphasis mark, or closing angle bracket after the name is not part of it.
 	text = strings.TrimRight(text, "._-/>*")
 	if !strings.Contains(text, ".md") {
-		return ""
+		return "", size
 	}
-	return text
+	return text, size
 }
 
 // validReference accepts tracked flat pages and the two documented reference forms.
@@ -247,9 +253,9 @@ func validReference(ref string, pages map[string]bool) bool {
 }
 
 // relativePrefix returns the path before a page token when that path must resolve from the source file.
-// It returns "" for a URL, an absolute path, and a repository path named outside a link.
-func relativePrefix(before string) string {
-	left := strings.LastIndexAny(before, " \t\r\"'`(<[]|=,") + 1
+// It reads back no further than from, and returns "" for a URL, an absolute path, and a repository path outside a link.
+func relativePrefix(before string, from int) string {
+	left := from + strings.LastIndexAny(before[from:], " \t\r\"'`(<>[]|=,;") + 1
 	prefix := before[left:]
 	if strings.Contains(prefix, "://") || path.IsAbs(prefix) {
 		return ""
@@ -261,10 +267,14 @@ func relativePrefix(before string) string {
 	return "./" + prefix
 }
 
+// definition matches a line that starts a link reference definition, also inside a block quote or list item.
+// A footnote definition holds text, not a link destination.
+var definition = regexp.MustCompile(`^(?:[ \t>]|[-*+][ \t]|[0-9]{1,9}[.)][ \t])*\[[^\]^]`)
+
 // opensLink reports whether text ends where an inline link or a reference definition expects its destination.
 func opensLink(text string) bool {
 	text = strings.TrimRight(text, " \t<")
-	return strings.HasSuffix(text, "](") || (strings.HasSuffix(text, "]:") && strings.HasPrefix(strings.TrimLeft(text, " \t>"), "["))
+	return strings.HasSuffix(text, "](") || (strings.HasSuffix(text, "]:") && definition.MatchString(text))
 }
 
 // checkReadonly requires tracked readonly guidance to hand off a direct private-state Markdown ledger.
@@ -292,7 +302,7 @@ func checkReadonly(files []string, contents map[string]string, findings *[]findi
 // hasHandoff reports whether a line carries the read-only marker followed by an instruction.
 func hasHandoff(line string) bool {
 	_, after, found := strings.Cut(line, "Read-only session ->")
-	after = strings.TrimLeft(after, " \t\"'`*_")
+	after = strings.TrimLeft(after, " \t\"'`*_[(")
 	return found && strings.IndexFunc(after, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) == 0
 }
 
