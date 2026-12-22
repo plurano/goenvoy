@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.4.6](https://github.com/plurano/goenvoy/compare/metadata/v1.4.5...metadata/v1.4.6) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** move to Go 1.26.12 for the net/http advisory GO-2026-7051 ([#469](https://github.com/plurano/goenvoy/issues/469)) ([6979460](https://github.com/plurano/goenvoy/commit/697946023b9317c5c27c96c616f6bf5909539826))
+* keep API keys out of transport errors ([#451](https://github.com/plurano/goenvoy/issues/451)) ([5df8092](https://github.com/plurano/goenvoy/commit/5df80924ea637cb229f78706e9e91f3bcd522043))
+* keep credentials out of transport errors (errors.As no longer finds *url.Error; use net.Error) ([8cae18a](https://github.com/plurano/goenvoy/commit/8cae18a16b23c451521bdfc69eccdb81f360ca90))
+* keep request URLs out of request-builder errors ([#433](https://github.com/plurano/goenvoy/issues/433)) ([bed3683](https://github.com/plurano/goenvoy/commit/bed36835eb0443536351acaaa4a0f9767aa946a6))
+
 ## [1.4.5](https://github.com/golusoris/goenvoy/compare/metadata/v1.4.4...metadata/v1.4.5) (2026-11-20)
 
 

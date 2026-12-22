@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.9.0](https://github.com/plurano/goenvoy/compare/arr/whisparr/v1.8.0...arr/whisparr/v1.9.0) (2026-12-22)
+
+
+### Features
+
+* **whisparr:** decode v2 episode releaseDate and runtime ([#424](https://github.com/plurano/goenvoy/issues/424)) ([29c8d70](https://github.com/plurano/goenvoy/commit/29c8d705dc7fce61fabf3a71b6a7d9113497e283))
+
+
+### Bug Fixes
+
+* **deps:** move to Go 1.26.12 for the net/http advisory GO-2026-7051 ([#469](https://github.com/plurano/goenvoy/issues/469)) ([6979460](https://github.com/plurano/goenvoy/commit/697946023b9317c5c27c96c616f6bf5909539826))
+* **deps:** update module github.com/golusoris/goenvoy/arr/v2 to v2.7.0 ([#421](https://github.com/plurano/goenvoy/issues/421)) ([247102e](https://github.com/plurano/goenvoy/commit/247102e1e9143eef206f70109c347a898929dd1a))
+* wrap goenvoy helper errors with module context ([#442](https://github.com/plurano/goenvoy/issues/442)) ([a6610fc](https://github.com/plurano/goenvoy/commit/a6610fc9c448427aeb6417d2c505515cef77d070))
+
+
+### Code Refactoring
+
+* **arr:** fold the sonarr and whisparr manual import queries ([74bf280](https://github.com/plurano/goenvoy/commit/74bf2808f3449de09a9ee29b673b1a6a475441a9))
+
 ## [1.8.0](https://github.com/plurano/goenvoy/compare/arr/whisparr/v1.7.0...arr/whisparr/v1.8.0) (2026-12-01)
 
 

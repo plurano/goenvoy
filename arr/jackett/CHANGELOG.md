@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.8](https://github.com/plurano/goenvoy/compare/arr/jackett/v2.0.7...arr/jackett/v2.0.8) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** move to Go 1.26.12 for the net/http advisory GO-2026-7051 ([#469](https://github.com/plurano/goenvoy/issues/469)) ([6979460](https://github.com/plurano/goenvoy/commit/697946023b9317c5c27c96c616f6bf5909539826))
+
 ## [2.0.7](https://github.com/plurano/goenvoy/compare/arr/jackett/v2.0.6...arr/jackett/v2.0.7) (2026-11-28)
 
 
