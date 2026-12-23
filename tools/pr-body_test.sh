@@ -35,6 +35,115 @@ filled "$BODY"
 # Why: test template defaults, line normalization, and accepted agent footer content.
 expect_status 'unfilled template rejected' 1 'Description is empty' bash "$CHECK" "$TEMPLATE"
 expect_pass 'filled template accepted' bash "$CHECK" "$BODY"
+
+# Why: module scope covers client files and their upstream pages, but excludes unrelated paths and prefix collisions.
+CHANGED="$WORK/changed.txt"
+printf '%s\n' arr/sonarr/sonarr.go docs/upstream/arr-sonarr.md > "$CHANGED"
+expect_pass 'module files and upstream page in scope' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '%s\n' .github/workflows/ci.yml >> "$CHANGED"
+expect_status 'scope creep rejected' 1 '.github/workflows/ci.yml lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '%s\n' arrx/a.go > "$CHANGED"
+expect_status 'module prefix boundary enforced' 1 'arrx/a.go lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '%s\n' docs/upstream/metadata-video-omdb.md > "$CHANGED"
+expect_status 'other upstream page rejected' 1 'docs/upstream/metadata-video-omdb.md lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+# Why: exact service selections cover their upstream page without granting sibling or longer-name scope.
+# shellcheck disable=SC2016
+sed 's|^- \[x\] `arr/\.\.\.`|- [x] `arr/sonarr`|' "$BODY" > "$WORK/sonarr.md"
+printf '%s\n' docs/upstream/arr-radarr.md > "$CHANGED"
+expect_status 'service excludes sibling upstream page' 1 'docs/upstream/arr-radarr.md lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/sonarr.md"
+printf '%s\n' docs/upstream/arr-sonarrx.md > "$CHANGED"
+expect_status 'service upstream page boundary enforced' 1 'docs/upstream/arr-sonarrx.md lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/sonarr.md"
+printf '%s\n' arr/sonarr/go.mod docs/upstream/arr-sonarr.md > "$CHANGED"
+if scope_output=$(bash "$CHECK" --changed-files "$CHANGED" "$WORK/sonarr.md" 2>&1); then scope_status=0; else scope_status=$?; fi
+expect_pass 'service body check ran' test "$scope_status" -eq 0
+expect_pass 'service module and its upstream page in scope' test "${scope_output#*lies outside the ticked modules}" = "$scope_output"
+# shellcheck disable=SC2016
+sed 's|^- \[x\] `arr/\.\.\.`|- [x] `metadata/game/steam`|' "$BODY" > "$WORK/steam.md"
+printf '%s\n' docs/upstream/metadata-game-steam.md > "$CHANGED"
+if scope_output=$(bash "$CHECK" --changed-files "$CHANGED" "$WORK/steam.md" 2>&1); then scope_status=0; else scope_status=$?; fi
+expect_pass 'nested service body check ran' test "$scope_status" -eq 0
+expect_pass 'nested service upstream page in scope' test "${scope_output#*lies outside the ticked modules}" = "$scope_output"
+printf '%s\n' .github/workflows/ci.yml > "$CHANGED"
+sed 's/^- \[ \] Repository-wide/- [x] Repository-wide/' "$BODY" > "$WORK/repo-wide.md"
+expect_pass 'repository-wide scope accepted' bash "$CHECK" --changed-files "$CHANGED" "$WORK/repo-wide.md"
+# Why: only a repository-wide label at the start of the entry grants unrestricted scope.
+sed 's/^- \[x\] Repository-wide (tools, CI, docs)$/- [x] Repository-wide/' "$WORK/repo-wide.md" > "$WORK/repo-wide-bare.md"
+expect_pass 'bare repository-wide scope accepted' bash "$CHECK" --changed-files "$CHANGED" "$WORK/repo-wide-bare.md"
+# shellcheck disable=SC2016
+sed 's|^- \[x\] `arr/\.\.\.`$|- [x] `arr/...` (not Repository-wide)|' "$BODY" > "$WORK/repo-wide-note.md"
+expect_status 'repository-wide mention grants no scope' 1 '.github/workflows/ci.yml lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/repo-wide-note.md"
+sed 's/^- \[x\] Repository-wide (tools, CI, docs)$/- [x] Repository-widely/' "$WORK/repo-wide.md" > "$WORK/repo-widely.md"
+expect_status 'repository-wide label boundary enforced' 1 '.github/workflows/ci.yml lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/repo-widely.md"
+# Why: NUL records preserve quotes, backslashes, embedded newlines, and boundaries before unrelated paths.
+printf '%s\0' 'arr/a"b.go' 'arr/c\d.go' > "$CHANGED"
+expect_pass 'NUL paths with quotes and backslashes in scope' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '%s\0' 'arr/a"b.go' 'arr/c\d.go' .github/workflows/ci.yml > "$CHANGED"
+expect_status 'NUL scope creep rejected' 1 '.github/workflows/ci.yml lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '%s\0' $'arr/new\nline.go' > "$CHANGED"
+expect_pass 'NUL path with an embedded newline in scope' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+# Why: control characters in an offending path must not split its diagnostic across lines.
+printf '%s\0' $'other/a\nb.go' > "$CHANGED"
+if scope_output=$(bash "$CHECK" --changed-files "$CHANGED" "$BODY" 2>&1); then scope_status=0; else scope_status=$?; fi
+expect_pass 'NUL newline path rejected' test "$scope_status" -eq 1
+expect_pass 'NUL newline path has one escaped diagnostic' test "$scope_output" = 'FAIL pr-body: other/a\nb.go lies outside the ticked modules; tick its module or Repository-wide'
+# Why: a carriage return in a NUL record remains part of its directory name.
+printf '%s\0' $'arr\r/file.go' > "$CHANGED"
+expect_status 'NUL carriage-return directory rejected' 1 'arr\r/file.go lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+# Why: whitespace-only NUL records name real files rather than blank lines.
+printf '%s\0' ' ' > "$CHANGED"
+expect_status 'NUL space-only path rejected' 1 'FAIL pr-body:   lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+# shellcheck disable=SC2016
+sed 's|^- \[x\] `arr/\.\.\.`|- [x] `tools`|' "$BODY" > "$WORK/tools.md"
+printf '%s\n' tools/tool-versions.env > "$CHANGED"
+if scope_output=$(bash "$CHECK" --changed-files "$CHANGED" "$WORK/tools.md" 2>&1); then scope_status=0; else scope_status=$?; fi
+expect_pass 'tools body check ran' test "$scope_status" -eq 0
+expect_pass 'tools without ellipsis in scope' test "${scope_output#*lies outside the ticked modules}" = "$scope_output"
+
+# Why: diagnostics name only the first twenty offending paths and count every remaining path once.
+: > "$CHANGED"
+expected_scope=''
+for ((index = 1; index <= 25; index++)); do
+  printf 'other/file-%s.go\n' "$index" >> "$CHANGED"
+  if ((index <= 20)); then
+    expected_scope+="FAIL pr-body: other/file-$index.go lies outside the ticked modules; tick its module or Repository-wide"$'\n'
+  fi
+done
+expected_scope+='FAIL pr-body: ... and 5 more'
+expect_status 'scope diagnostics capped' 1 '... and 5 more' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+if scope_output=$(bash "$CHECK" --changed-files "$CHANGED" "$BODY" 2>&1); then scope_status=0; else scope_status=$?; fi
+expect_pass 'capped scope status is 1' test "$scope_status" -eq 1
+expect_pass 'exactly twenty named paths and one summary' test "$scope_output" = "$expected_scope"
+
+# Why: changed-file input preserves the usage contract and has a bounded, CRLF-tolerant read.
+: > "$CHANGED"
+expect_pass 'empty changed-file list accepted' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+expect_status 'missing changed-file list rejected' 2 "pr-body: cannot read $WORK/missing.txt" bash "$CHECK" --changed-files "$WORK/missing.txt" "$BODY"
+expect_status 'changed-files flag without value rejected' 2 'pr-body: usage' bash "$CHECK" --changed-files
+expect_status 'changed-files flag without body rejected' 2 'pr-body: usage' bash "$CHECK" --changed-files "$CHANGED"
+expect_status 'directory changed-file list rejected' 2 "pr-body: cannot read $WORK" bash "$CHECK" --changed-files "$WORK" "$BODY"
+printf 'arr/sonarr/sonarr.go\r\n\r\n  \r\ndocs/upstream/arr-sonarr.md\r\n' > "$CHANGED"
+expect_pass 'CRLF changed-file list accepted' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+for ((index = 0; index < 20000; index++)); do printf '\n'; done > "$CHANGED"
+expect_pass 'changed-file list at line limit accepted' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '\n' >> "$CHANGED"
+expect_status 'changed-file list over limit rejected' 2 "pr-body: cannot read $CHANGED" bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+for ((index = 0; index < 20000; index++)); do printf '\0'; done > "$CHANGED"
+expect_pass 'NUL changed-file list at record limit accepted' bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+printf '\0' >> "$CHANGED"
+expect_status 'NUL changed-file list over limit rejected' 2 "pr-body: cannot read $CHANGED" bash "$CHECK" --changed-files "$CHANGED" "$BODY"
+
+# Why: scope uses visible checked boxes and the first code span, with category slashes mapped to upstream-page hyphens.
+# shellcheck disable=SC2016
+sed 's|^- \[x\] `arr/\.\.\.`|- [X] `metadata/video/...`|' "$BODY" > "$WORK/nested-module.md"
+printf '%s\n' metadata/video/omdb/omdb.go docs/upstream/metadata-video-omdb.md > "$CHANGED"
+expect_pass 'uppercase nested module scope accepted' bash "$CHECK" --changed-files "$CHANGED" "$WORK/nested-module.md"
+# shellcheck disable=SC2016
+sed 's|^- \[x\] `arr/\.\.\.`|- [x] `arr/...` and `metadata/...`|' "$BODY" > "$WORK/two-spans.md"
+expect_status 'only first backtick span grants scope' 1 'metadata/video/omdb/omdb.go lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/two-spans.md"
+sed 's/^- \[ \] Repository-wide/<!-- - [x] Repository-wide/; s/(tools, CI, docs)$/(tools, CI, docs) -->/' "$BODY" > "$WORK/hidden-wide.md"
+printf '%s\n' .github/workflows/ci.yml > "$CHANGED"
+expect_status 'hidden repository-wide box grants no scope' 1 '.github/workflows/ci.yml lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/hidden-wide.md"
+
 sed 's/$/\r/' "$BODY" > "$WORK/crlf.md"
 expect_pass 'CRLF body accepted' bash "$CHECK" "$WORK/crlf.md"
 sed 's/- \[x\] /- [X] /g' "$BODY" > "$WORK/uppercase.md"
@@ -183,6 +292,20 @@ renovate_notes_body() {
 renovate_notes=$(jq -r '.prBodyNotes | join("\n\n")' "$REPO_ROOT/renovate.json" | sed 's|{{#if packageFileDir}}{{packageFileDir}}{{else}}(repository root){{/if}}|arr/lidarr|g')
 renovate_notes_body "$WORK/renovate-notes.md" "$renovate_notes"
 expect_pass 'Renovate notes accepted' bash "$CHECK" "$WORK/renovate-notes.md"
+# Why: Renovate's root marker covers root files only; grouped updates keep each ticked directory in scope.
+sed 's|arr/lidarr|(repository root)|g' "$WORK/renovate-notes.md" > "$WORK/renovate-root.md"
+printf '%s\n' .node-version > "$CHANGED"
+expect_pass 'Renovate repository root file in scope' bash "$CHECK" --changed-files "$CHANGED" "$WORK/renovate-root.md"
+printf '%s\n' arr/x.go > "$CHANGED"
+expect_status 'Renovate repository root excludes subdirectories' 1 'arr/x.go lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/renovate-root.md"
+sed 's|(repository root)|(repository root)/...|' "$WORK/renovate-root.md" > "$WORK/renovate-not-root.md"
+printf '%s\n' .node-version > "$CHANGED"
+expect_status 'only exact repository root marker grants root scope' 1 '.node-version lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/renovate-not-root.md"
+# shellcheck disable=SC2016
+sed 's|arr/lidarr|.github/workflows|; /^- \[x\] `.github\/workflows`$/a\
+- [x] `.github/actions/install-release-tools`' "$WORK/renovate-notes.md" > "$WORK/renovate-multiple.md"
+printf '%s\n' .github/workflows/ci.yml .github/actions/install-release-tools/action.yml > "$CHANGED"
+expect_pass 'Renovate multiple ticked directories in scope' bash "$CHECK" --changed-files "$CHANGED" "$WORK/renovate-multiple.md"
 # Why: prove the configured notes fail closed when the go.work checklist item is removed.
 renovate_notes_without_go_work=$(jq -r '.prBodyNotes |= map(sub("\n- \\[ \\] `go.work` updated if new module added"; "")) | .prBodyNotes | join("\n\n")' "$REPO_ROOT/renovate.json" | sed 's|{{#if packageFileDir}}{{packageFileDir}}{{else}}(repository root){{/if}}|arr/lidarr|g')
 renovate_notes_body "$WORK/renovate-notes-no-go-work.md" "$renovate_notes_without_go_work"
@@ -216,6 +339,8 @@ jq -r '."pull-request-header"' "$REPO_ROOT/release-please-config.json" > "$RELEA
 # Why: the generated release body carries the configured header verbatim and passes without the template rules.
 release_body "$WORK/release.md" "$RELEASE_HEADER"
 expect_pass 'release-please body accepted' bash "$CHECK" "$WORK/release.md"
+printf '%s\n' .release-please-manifest.json > "$CHANGED"
+expect_pass 'release-please body exempt from scope' bash "$CHECK" --changed-files "$CHANGED" "$WORK/release.md"
 # Why: a pasted header with a wrong change type is no generated body, so the template rules apply.
 sed 's/^Release: version bumps and changelogs only\.$/Bug fix (non-breaking change that fixes an issue)/' "$RELEASE_HEADER" > "$WORK/release-header-wrong-type.md"
 release_body "$WORK/release-wrong-type.md" "$WORK/release-header-wrong-type.md"
@@ -322,5 +447,9 @@ fi
 # shellcheck disable=SC2016
 grep -q '"\$GITHUB_EVENT_PATH"' "$workflow" || { echo 'FAIL workflow does not read $GITHUB_EVENT_PATH' >&2; exit 1; }
 echo 'ok   workflow reads the body from the event file'
+
+# Why: disabling rename detection lists both paths, and NUL records preserve filenames without quoting or splitting.
+# shellcheck disable=SC2016
+expect_pass 'workflow preserves rename sources and unquoted NUL paths' grep -Fxq '          git -c core.quotepath=off diff -z --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/pr-changed.txt"' "$workflow"
 
 echo 'pr-body_test: all cases pass'

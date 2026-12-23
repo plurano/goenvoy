@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.3](https://github.com/plurano/goenvoy/compare/mediaserver/v1.3.2...mediaserver/v1.3.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** move to Go 1.26.12 for the net/http advisory GO-2026-7051 ([#469](https://github.com/plurano/goenvoy/issues/469)) ([6979460](https://github.com/plurano/goenvoy/commit/697946023b9317c5c27c96c616f6bf5909539826))
+
 ## [1.3.2](https://github.com/golusoris/goenvoy/compare/mediaserver/v1.3.1...mediaserver/v1.3.2) (2026-11-12)
 
 

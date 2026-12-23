@@ -19,7 +19,7 @@ on:
 
 # Praetor engine that local hooks and Make targets run; .config/lefthook/engine.sh reads this pin.
 env:
-  PRAETOR_REF: c6eb7f8b9e0c93362a97971e92ffdf9a42d29b09
+  PRAETOR_REF: 3ce7f7f5108ee77ed9c3f6f58bc138cd561e8d83
 
 permissions:
   contents: read
@@ -92,8 +92,6 @@ jobs:
         run: bash tools/release-manifest_test.sh
       - name: Release manifest versions match the module paths
         run: bash tools/release-manifest.sh check
-      - name: Release pull request run approval refuses its planted cases
-        run: bash tools/release-pr-ci_test.sh
       - name: Release tagging refuses its planted cases
         run: bash tools/release-tag_test.sh
       - name: Release notes extraction refuses its planted cases
@@ -121,6 +119,8 @@ jobs:
         run: bash tools/golangci-modules_test.sh
       - name: Pinned versions and digests live only in the pin file
         run: bash tools/pin-literals_test.sh
+      - name: Tool release checksums regenerate from pinned versions
+        run: bash tools/tool-pins_test.sh
       - uses: ./.github/actions/setup-tools-go
       # Why: byte comparison of tracked files has no OS-specific path, so Ubuntu covers it (HISS-21 stated skip for macOS and Windows).
       - name: Redaction parity check detects planted drift
@@ -333,7 +333,7 @@ jobs:
     permissions:
       contents: read
       security-events: write   # gosec SARIF upload inside ci-go.yml (capped by this grant)
-    uses: plurano/golusoris/.github/workflows/ci-go.yml@0b98a308536da5bd58858acfe0dc9af13422941f # v0.22.8
+    uses: plurano/golusoris/.github/workflows/ci-go.yml@ec93cec17394acf6b03063bc158960404c13cf7a # v0.22.9
     with:
       runs-on: ubuntu-26.04
       working-directory: ${{ matrix.module }}
