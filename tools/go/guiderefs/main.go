@@ -197,7 +197,7 @@ func checkReferences(file, body string, pages map[string]bool, findings *[]findi
 	wrapped := false
 	for lineNo, line := range strings.Split(body, "\n") {
 		// Why: a line starts at most one destination outside `](`, so it is located once and not again for each page.
-		text, markup := escaped.ReplaceAllString(line, "$1"), escaped.ReplaceAllStringFunc(line, maskEscape)
+		text, markup := unescape(line), escaped.ReplaceAllStringFunc(line, maskEscape)
 		dest := definitionDest(markup)
 		if wrapped {
 			dest = continuation.FindStringIndex(markup)[1]
@@ -210,6 +210,11 @@ func checkReferences(file, body string, pages map[string]bool, findings *[]findi
 
 // escaped matches a backslash escape and captures the character it stands for.
 var escaped = regexp.MustCompile("\\\\([!-/:-@\\[-`{-~])")
+
+// unescape decodes the backslash escapes in text.
+func unescape(text string) string {
+	return escaped.ReplaceAllString(text, "$1")
+}
 
 // maskEscape replaces a backslash escape with one letter, so that only real delimiters are left.
 // An escaped `?` or `#` still ends the path of a URL, so both stay.
@@ -231,9 +236,10 @@ func checkReferenceLine(file, text, markup string, lineNo, dest int, pages map[s
 			break
 		}
 		begin := start + rel
-		ref, size := pageRef(text[begin:])
 		// Why: resuming after the whole token, and reading prefixes only back to the last one, scans a line once.
 		previous := start
+		left := linkStart(markup[:begin], previous, dest)
+		ref, size := pageRef(text[begin:], markup[begin:], left >= 0)
 		start = begin + size
 		if ref == "" {
 			continue
@@ -242,7 +248,7 @@ func checkReferenceLine(file, text, markup string, lineNo, dest int, pages map[s
 		if !validReference(ref, pages) {
 			*findings = append(*findings, finding{file, "reference to " + ref + " is not a tracked upstream page or exact placeholder", "use a tracked flat page, docs/upstream/<category>-<service>.md, or docs/upstream/*.md", lineNo})
 		}
-		if prefix := relativePrefix(text[:begin], linkStart(markup[:begin], previous, dest), previous); prefix != "" && path.Join(path.Dir(file), prefix+ref) != ref {
+		if prefix := relativePrefix(text[:begin], left, previous); prefix != "" && path.Join(path.Dir(file), prefix+ref) != ref {
 			*findings = append(*findings, finding{file, "relative Markdown link " + strings.TrimPrefix(prefix, "./") + ref + " resolves to a different page", "correct the relative path so it resolves to " + ref, lineNo})
 		}
 	}
@@ -250,23 +256,32 @@ func checkReferenceLine(file, text, markup string, lineNo, dest int, pages map[s
 }
 
 // pageRef returns the page named by the token at the start of text and the token's full length.
-// The page is "" when the token names no Markdown file.
-func pageRef(text string) (string, int) {
-	for i, r := range text {
-		// Why: a tag may follow the name directly, while a placeholder keeps its angle brackets before the suffix.
-		markup := (r == '<' || r == '>') && (strings.HasSuffix(text[:i], ".md") || strings.HasPrefix(text[i:], "</"))
-		if markup || (!unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-/<>*", r)) {
-			text = text[:i]
-			break
-		}
+// The page is "" when the token names no Markdown file. The strings text and markup are as in checkReferenceLine.
+// Inside a link destination every escaped character is part of the name. In prose an escaped bracket or quote still ends it.
+func pageRef(text, markup string, linked bool) (string, int) {
+	scan := text
+	if linked {
+		scan = markup
 	}
-	size := len(text)
-	// Why: a sentence dot, emphasis mark, or closing angle bracket after the name is not part of it.
-	text = strings.TrimRight(text, "._-/>*")
+	size := tokenLength(text, scan)
+	// Why: a sentence dot, emphasis mark, or closing angle bracket after the name is not part of it, unless it is escaped.
+	text = text[:len(strings.TrimRight(markup[:size], "._-/>*"))]
 	if !strings.Contains(text, ".md") {
 		return "", size
 	}
 	return text, size
+}
+
+// tokenLength returns the length of the page token at the start of text, using the delimiters in scan.
+func tokenLength(text, scan string) int {
+	for i, r := range scan {
+		// Why: a tag may follow the name directly, while a placeholder keeps its angle brackets before the suffix.
+		tag := (r == '<' || r == '>') && (strings.HasSuffix(text[:i], ".md") || strings.HasPrefix(scan[i:], "</"))
+		if tag || (!unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-/<>*", r)) {
+			return i
+		}
+	}
+	return len(scan)
 }
 
 // validReference accepts tracked flat pages and the two documented reference forms.
@@ -362,7 +377,7 @@ func checkReadonly(files []string, contents map[string]string, findings *[]findi
 			continue
 		}
 		found = true
-		for lineNo, line := range strings.Split(contents[file], "\n") {
+		for lineNo, line := range strings.Split(unescape(contents[file]), "\n") {
 			if !hasDirectLedgerPath(line) {
 				continue
 			}

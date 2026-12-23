@@ -146,6 +146,15 @@ func TestRunLinkDestinations(t *testing.T) {
 		{name: "page_escaped_dot", tracked: withMDC("docs/upstream/missing\\.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/missing.md is not a tracked upstream page"}},
 		{name: "page_escaped_directory", tracked: withMDC("docs\\/upstream\\/missing.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/missing.md is not a tracked upstream page"}},
 		{name: "page_escaped_placeholder", tracked: withMDC("docs/upstream/\\<category\\>-\\<service\\>.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "page_escaped_trailing_mark", tracked: withMDC("docs/upstream/foo.md\\_.\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md_ is not a tracked upstream page"}},
+		{name: "link_escaped_trailing_mark", tracked: withMDC("[a](../docs/upstream/foo.md\\*)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md* is not a tracked upstream page"}},
+		{name: "link_escaped_trailing_parenthesis", tracked: withMDC("[a](../docs/upstream/foo.md\\))\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md) is not a tracked upstream page"}},
+		{name: "link_escaped_trailing_angle", tracked: withMDC("[a](<../docs/upstream/foo.md\\>>)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md> is not a tracked upstream page"}},
+		{name: "prose_escaped_brackets", tracked: withMDC("\\[docs/upstream/foo.md\\]\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "readonly_escaped_ledger", tracked: readonlyFiles("- append to .workingdir\\/STATE.md same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
+		{name: "readonly_escaped_quotes", tracked: readonlyFiles("- append to \\\".workingdir/STATE\\.md\\\" same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
+		{name: "readonly_escaped_evidence", tracked: readonlyFiles("- append to .workingdir\\/evidence\\/STATE.md same turn.\n"), wantOut: []string{", 0 reference(s) checked"}},
+		{name: "readonly_escaped_handoff", tracked: readonlyFiles("- append to .workingdir\\/STATE.md same turn. Read-only session -\\> report it.\n"), wantOut: []string{", 0 reference(s) checked"}},
 		{name: "link_escaped_fragment_page", tracked: withMDC("[a](b.md\\#docs/upstream/foo.md)\n"), wantOut: []string{", 1 reference(s) checked"}},
 	})
 }
