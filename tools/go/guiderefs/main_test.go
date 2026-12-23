@@ -239,6 +239,7 @@ func TestRunRefusedEncodings(t *testing.T) {
 		{"dot_step", "[a](../docs/./upstream/foo.md)\n", 1},
 		{"parent_step", "[a](../docs/x/../upstream/foo.md)\n", 1},
 		{"folder_with_dot_step", "[a](../docs/./upstream/)\n", 1},
+		{"definition_ends_at_folder", "[pin]: ../docs/./upstream/\n", 1},
 		{"path_leaves_folder", "[a](../docs/upstream/../foo.txt)\n", 1},
 		{"double_slash", "[a](../docs//upstream/foo.md)\n", 1},
 		{"second_path", "[a](../docs/upstream/foo.md)docs&#47;upstream/nope.md\n", 1},
