@@ -313,6 +313,10 @@ rules:
           - metavariable-regex:
               metavariable: $CALL
               regex: ^(?!fmt\.)
+      # Why: a host name or port holds no password, key or query text; the path stays marked, since some services put a token in it.
+      - pattern: $URL.Host
+      - pattern: $URL.Hostname()
+      - pattern: $URL.Port()
       # Why: a length, a count or a yes-or-no answer does not repeat the URL.
       - pattern: len(...)
       - patterns:

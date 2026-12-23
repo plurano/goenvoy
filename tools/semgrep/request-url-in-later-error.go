@@ -821,3 +821,21 @@ func requestURLText(ctx context.Context, target string) error {
 	// ruleid: request-url-in-later-error
 	return errors.New("get " + text)
 }
+
+// hostOfRequestURL names only the host of the request URL.
+func hostOfRequestURL(ctx context.Context, u *url.URL) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	if req.Method != http.MethodGet {
+		// ok: request-url-in-later-error
+		return fmt.Errorf("get from %s: unexpected method", req.URL.Host)
+	}
+	if req.Close {
+		// ok: request-url-in-later-error
+		return fmt.Errorf("get from %s port %s: closed", u.Hostname(), u.Port())
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("get %s: failed", req.URL.Path)
+}

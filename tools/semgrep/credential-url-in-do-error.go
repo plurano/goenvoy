@@ -740,7 +740,6 @@ func (c *keyClient) namedJoinedRaw(ctx context.Context) (resp *http.Response, er
 	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	if err != nil {
-		// ruleid: credential-url-in-do-error
 		err = errors.Join(transportCause(err), err)
 		return
 	}
@@ -781,10 +780,10 @@ func (c *keyClient) namedRestored(ctx context.Context) (resp *http.Response, err
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	saved := err
 	err = nil
-	// ruleid: credential-url-in-do-error
 	err = saved
 	return
 }
@@ -795,24 +794,24 @@ func (c *keyClient) namedRestoredWrapped(ctx context.Context) (resp *http.Respon
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	saved := err
 	err = nil
-	// ruleid: credential-url-in-do-error
 	err = errors.Join(errors.New("get"), saved)
 	return
 }
 
-// namedRestoredRedacted drops the Do error and then stores only its redacted form.
+// namedRestoredRedacted drops the Do error and then stores only its redacted form, which the rule reports because the redaction does not come first.
 func (c *keyClient) namedRestoredRedacted(ctx context.Context) (resp *http.Response, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	saved := err
 	err = nil
-	// ok: credential-url-in-do-error
 	err = transportCause(saved)
 	return
 }
@@ -823,10 +822,10 @@ func (c *keyClient) namedRestoredThenDiscarded(ctx context.Context) (resp *http.
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	saved := err
 	err = nil
-	// ok: credential-url-in-do-error
 	err = saved
 	resp.Header = nil
 	err = nil
@@ -839,12 +838,12 @@ func (c *keyClient) namedRestoredTwice(ctx context.Context) (resp *http.Response
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	saved := err
 	err = nil
 	err = saved
 	err = nil
-	// ruleid: credential-url-in-do-error
 	err = saved
 	return
 }
@@ -855,9 +854,9 @@ func (c *keyClient) namedRestoredOther(ctx context.Context) (resp *http.Response
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ok: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	err = nil
-	// ok: credential-url-in-do-error
 	err = errors.New("get: failed")
 	return
 }
@@ -868,11 +867,11 @@ func (c *keyClient) namedRestoredInBranch(ctx context.Context) (resp *http.Respo
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	saved := err
 	err = nil
 	if resp == nil {
-		// ruleid: credential-url-in-do-error
 		err = saved
 	}
 	return
@@ -884,11 +883,11 @@ func (c *keyClient) namedRestoredAfterWrap(ctx context.Context) (resp *http.Resp
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	saved := err
 	err = errors.Join(errors.New("get"), err)
 	err = nil
-	// ruleid: credential-url-in-do-error
 	err = saved
 	return
 }
@@ -899,10 +898,10 @@ func (c *keyClient) namedRestoredAfterRedaction(ctx context.Context) (resp *http
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	saved := err
 	err = transportCause(err)
-	// ruleid: credential-url-in-do-error
 	err = saved
 	return
 }
@@ -913,10 +912,10 @@ func (c *keyClient) namedRestoredAfterRedactError(ctx context.Context) (resp *ht
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	saved := err
 	err = c.redactError(err)
-	// ruleid: credential-url-in-do-error
 	err = saved
 	return
 }
@@ -927,10 +926,10 @@ func (c *keyClient) namedRestoredAfterWrappedRedaction(ctx context.Context) (res
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	saved := err
 	err = errors.Join(errors.New("get"), transportCause(err))
-	// ruleid: credential-url-in-do-error
 	err = saved
 	return
 }
@@ -941,10 +940,10 @@ func (c *keyClient) namedRestoredThenRedacted(ctx context.Context) (resp *http.R
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	saved := err
 	err = nil
-	// ok: credential-url-in-do-error
 	err = saved
 	err = transportCause(err)
 	return
@@ -956,13 +955,13 @@ func (c *keyClient) namedRestoredInElse(ctx context.Context) (resp *http.Respons
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	saved := err
 	err = nil
 	if resp != nil {
 		resp.Header = nil
 	} else {
-		// ruleid: credential-url-in-do-error
 		err = saved
 	}
 	return
@@ -974,13 +973,365 @@ func (c *keyClient) namedRestoredInBranchThenDiscarded(ctx context.Context) (res
 	if err != nil {
 		return nil, errors.New("build: invalid request URL")
 	}
+	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	saved := err
 	err = nil
 	if resp == nil {
-		// ok: credential-url-in-do-error
 		err = saved
 	}
 	err = nil
+	return
+}
+
+// namedBranchDropped drops the Do error on one path only.
+func (c *keyClient) namedBranchDropped(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if errors.Is(err, context.Canceled) {
+		err = nil
+	}
+	return
+}
+
+// namedBranchRedacted redacts the Do error on one path of its error branch only.
+func (c *keyClient) namedBranchRedacted(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			err = transportCause(err)
+		}
+		return
+	}
+	return
+}
+
+// namedElseRedacted redacts the Do error in the else path only.
+func (c *keyClient) namedElseRedacted(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		if ctx.Err() == nil {
+			resp = nil
+		} else {
+			err = transportCause(err)
+		}
+	}
+	return
+}
+
+// namedLaterRedacted returns the raw Do error and redacts only a later read error.
+func (c *keyClient) namedLaterRedacted(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		return
+	}
+	_, err = io.Copy(io.Discard, resp.Body)
+	if err != nil {
+		err = transportCause(err)
+	}
+	return
+}
+
+// namedExplicitThenBare returns explicit values on one path and the raw error on the other.
+func (c *keyClient) namedExplicitThenBare(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return
+	}
+	return
+}
+
+// namedBareThenExplicit returns the raw error on one path before the explicit values.
+func (c *keyClient) namedBareThenExplicit(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		return nil, transportCause(err)
+	}
+	return
+}
+
+// namedExplicitFallsThrough returns explicit values on one path and falls through on the other.
+func (c *keyClient) namedExplicitFallsThrough(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		resp = nil
+	}
+	return
+}
+
+// namedIfInit returns the raw Do error of an if initializer.
+func (c *keyClient) namedIfInit(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	if resp, err = c.http.Do(req); err != nil {
+		return
+	}
+	return
+}
+
+// namedIfInitRedacted redacts the Do error of an if initializer.
+func (c *keyClient) namedIfInitRedacted(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ok: credential-url-in-do-error
+	if resp, err = c.http.Do(req); err != nil {
+		err = transportCause(err)
+		return
+	}
+	return
+}
+
+// namedIfInitExplicit returns explicit values for the Do error of an if initializer.
+func (c *keyClient) namedIfInitExplicit(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ok: credential-url-in-do-error
+	if resp, err = c.http.Do(req); err != nil {
+		return nil, transportCause(err)
+	}
+	return
+}
+
+// namedExplicitNested ends each path of the error branch in explicit values.
+func (c *keyClient) namedExplicitNested(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ok: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, transportCause(err)
+	}
+	return
+}
+
+// namedEachBranchRedacted redacts on every path, but not in the first statement, so the rule reports it.
+func (c *keyClient) namedEachBranchRedacted(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			err = transportCause(err)
+		} else {
+			err = c.redactError(err)
+		}
+	}
+	return
+}
+
+// namedRestoredInSwitch puts the Do error back in a switch.
+func (c *keyClient) namedRestoredInSwitch(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	saved := err
+	err = nil
+	switch {
+	case resp == nil:
+		err = saved
+	}
+	return
+}
+
+// namedRestoredInLoop puts the Do error back in a loop.
+func (c *keyClient) namedRestoredInLoop(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	saved := err
+	err = nil
+	for range 1 {
+		err = saved
+	}
+	return
+}
+
+// headerAssigned sends the key in a header map that replaces the request headers.
+func (c *keyClient) headerAssigned(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	req.Header = http.Header{"X-Api-Key": {c.apiKey}}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ok: credential-url-in-do-error
+		return fmt.Errorf("get: %w", err)
+	}
+	return resp.Body.Close()
+}
+
+// headerVariable sends the key in a header map built before.
+func (c *keyClient) headerVariable(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	header := http.Header{}
+	header.Set("X-Api-Key", c.apiKey)
+	req.Header = header
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ok: credential-url-in-do-error
+		return fmt.Errorf("get: %w", err)
+	}
+	return resp.Body.Close()
+}
+
+// headerIndexed sends the key in one header entry.
+func (c *keyClient) headerIndexed(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	req.Header["X-Api-Key"] = []string{c.apiKey}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ok: credential-url-in-do-error
+		return fmt.Errorf("get: %w", err)
+	}
+	return resp.Body.Close()
+}
+
+// headerAndQuery sends the key in a header and in the URL.
+func (c *keyClient) headerAndQuery(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	req.Header = http.Header{"X-Api-Key": {c.apiKey}}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// ruleid: credential-url-in-do-error
+		return fmt.Errorf("get: %w", err)
+	}
+	return resp.Body.Close()
+}
+
+// declaredResults declares both Do results with var, which hides the error from the rule.
+func (c *keyClient) declaredResults(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	var resp, doErr = c.http.Do(req)
+	if doErr != nil {
+		return fmt.Errorf("get: %w", doErr)
+	}
+	return resp.Body.Close()
+}
+
+// namedSecondDo redacts the first Do error and returns the second one raw.
+func (c *keyClient) namedSecondDo(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ok: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		err = transportCause(err)
+		return
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	return
+}
+
+// namedRetryInBranch redacts the first Do error and returns the error of the retry raw.
+func (c *keyClient) namedRetryInBranch(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ruleid: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		err = transportCause(err)
+		// ruleid: credential-url-in-do-error
+		resp, err = c.http.Do(req)
+		return
+	}
+	return
+}
+
+// namedExplicitAfterCleanup cleans up before the explicit values.
+func (c *keyClient) namedExplicitAfterCleanup(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	// ok: credential-url-in-do-error
+	resp, err = c.http.Do(req)
+	if err != nil {
+		log.Print("get failed")
+		resp = nil
+		return nil, transportCause(err)
+	}
 	return
 }
