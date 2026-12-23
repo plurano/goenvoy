@@ -218,10 +218,31 @@ func TestRunRefusedSpacedAngles(t *testing.T) {
 		{"second_link_after_parentheses", "[a](x(y))[c](<wrong ../docs/upstream/foo.md >)\n", 1},
 		{"second_link_after_angled_parenthesis", "[a](<(x>)[c](<wrong ../docs/upstream/foo.md >)\n", 1},
 		{"page_on_next_line", "[a](<wrong\n../docs/upstream/foo.md >)\n", 2},
+		{"page_on_next_quoted_line", "> [a](<wrong\n> ../docs/upstream/foo.md >)\n", 2},
 		{"angle_on_next_line", "> [pin]:\n> <wrong ../docs/upstream/foo.md >\n", 2},
 	})
 	root := repo(t, withDoc("[a](<wrong docs/upstream/foo.md >)"), nil)
 	assertRun(t, []string{"-root", root}, "1 finding(s)", []string{"README.md:1: unsupported form"})
+}
+
+// TestRunRefusedEncodings checks spellings that a Markdown parser or a browser turns into the upstream folder.
+func TestRunRefusedEncodings(t *testing.T) {
+	t.Parallel()
+	refuseCases(t, []refusedCase{
+		{"angled_numeric", "[a](<docs&#47;upstream&#47;missing.md>)\n", 1},
+		{"numeric", "[a](../docs&#47;upstream/foo.md)\n", 1},
+		{"hexadecimal", "[a](../docs&#x2F;upstream/foo.md)\n", 1},
+		{"named", "[a](../docs&sol;upstream/foo.md)\n", 1},
+		{"letter", "[a](../docs/&#117;pstream/foo.md)\n", 1},
+		{"percent_letter", "[a](../docs/%75pstream/foo.md)\n", 1},
+		{"percent_slash", "[pin]: ../docs%2fupstream/foo.md\n", 1},
+		{"dot_step", "[a](../docs/./upstream/foo.md)\n", 1},
+		{"parent_step", "[a](../docs/x/../upstream/foo.md)\n", 1},
+		{"folder_with_dot_step", "[a](../docs/./upstream/)\n", 1},
+		{"path_leaves_folder", "[a](../docs/upstream/../foo.txt)\n", 1},
+		{"double_slash", "[a](../docs//upstream/foo.md)\n", 1},
+		{"second_path", "[a](../docs/upstream/foo.md)docs&#47;upstream/nope.md\n", 1},
+	})
 }
 
 // TestRunRefusedCodeMarks checks backticks joined to a link destination, wherever a Markdown parser would see a code span.
@@ -306,8 +327,13 @@ func TestRunLinkPositions(t *testing.T) {
 		{name: "footnote_text", tracked: withMDC("[^1]: docs/upstream/foo.md has the limits.\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: " + wrong}},
 		{name: "prose_label_next_line", tracked: withMDC("See [pin]:\ndocs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: " + wrong}},
 		{name: "footnote_next_line", tracked: withMDC("[^1]:\ndocs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: " + wrong}},
-		{name: "escaped_bracket_next_line", tracked: withMDC("a\\](\ndocs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: " + wrong}},
-		{name: "escaped_bracket_before_page", tracked: withMDC("a\\](docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: " + wrong}},
+		{name: "escaped_bracket_next_line", tracked: withMDC("a\\](\ndocs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "escaped_bracket_before_page", tracked: withMDC("a\\](docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "escaped_backslash_before_link", tracked: withMDC("[a\\\\](docs/upstream/foo.md)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: " + wrong}},
+		{name: "escaped_backslash_then_escaped_bracket", tracked: withMDC("[a\\\\\\](docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "page_after_separate_closing_angle", tracked: withMDC("[b]: <another page.md >\ndocs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "page_after_separate_closing_angle_in_quote", tracked: withMDC("> > [b]: <another page.md >\n> > docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_after_two_quote_marks", tracked: withMDC("> > [a](\n> > docs/upstream/foo.md)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: " + wrong}},
 		{name: "link_space_before_page", tracked: withMDC("[a]( docs/upstream/foo.md )\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: " + wrong}},
 		{name: "link_after_quote_mark", tracked: withMDC("> [a](\n> docs/upstream/foo.md)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: " + wrong}},
 		{name: "link_to_folder", tracked: withMDC("[a](docs/upstream/)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link docs/upstream/ resolves to a different page"}},

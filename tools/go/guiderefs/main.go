@@ -4,8 +4,9 @@
 //   - the destination of a link or definition, such as [label](../docs/upstream/foo.md#part)
 //   - the path as its own word, with only punctuation or backticks around it
 //
-// The path may start with ../ steps or an https address. Escapes, angle brackets, HTML attributes, and
-// text joined to the path are refused, also where Markdown would accept them.
+// The path may start with ../ steps or an https address. Escapes, character references, percent encoding,
+// angle brackets, HTML attributes, a definition without a space after its colon, and text joined to the
+// path are refused, also where Markdown would accept them.
 //
 // The state-ledger check looks only for the marker "Read-only session ->" with text after it. A reviewer
 // must still check that the text tells a read-only session to return its record instead of writing it.
@@ -15,11 +16,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"os"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -209,6 +212,22 @@ func unescape(text string) string {
 	return escaped.ReplaceAllString(text, "$1")
 }
 
+// percentCode matches one percent-encoded byte and captures its hexadecimal digits.
+var percentCode = regexp.MustCompile(`%([0-9A-Fa-f]{2})`)
+
+// namesUpstream reports whether text names the upstream folder, also behind escapes, character references, percent encoding, or extra path steps.
+func namesUpstream(text string) bool {
+	decoded := percentCode.ReplaceAllStringFunc(html.UnescapeString(unescape(text)), func(code string) string {
+		value, err := strconv.ParseUint(code[1:], 16, 8)
+		if err != nil {
+			return code
+		}
+		return string([]byte{byte(value)})
+	})
+	// Why: Clean drops a trailing slash, so the added letter keeps the bare folder recognizable.
+	return strings.Contains(decoded, upstreamDir) || strings.Contains(path.Clean(decoded+"x"), upstreamDir)
+}
+
 // location matches the path of an upstream page: an optional web address or parent steps, the page or the bare folder, and an optional anchor.
 const location = `(https://[\w./-]+/|(?:\.\./)+)?(docs/upstream/(?:[\w./<>*-]*\.md)?)(?:#[\w-]+)?`
 
@@ -220,6 +239,9 @@ var proseForm = regexp.MustCompile(`^[(\["'*_|` + "`" + `]*` + location + `[)\]"
 
 // closedLink matches text that ends the link destination it stands in, before it can open another link.
 var closedLink = regexp.MustCompile(`^[^()\\]*\)`)
+
+// linkEnd matches text that ends by opening a link. An odd number of backslashes before "](" makes it plain text.
+var linkEnd = regexp.MustCompile(`(?:^|[^\\])(?:\\\\)*\]\($`)
 
 // openAngle matches text whose last angled destination is still open. A backslash before ">" keeps it open.
 var openAngle = regexp.MustCompile(`(?:^|\]\(|\]:)<(?:[^\\>]|\\.)*\\?$`)
@@ -255,6 +277,10 @@ func checkReferences(file, body string, pages map[string]bool, findings *[]findi
 // because a destination may start on the line after its opening. A blank line ends that search.
 func splitLine(line, opener string) (words []lineWord, next string) {
 	for _, rest := range strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune(" \t\r", r) }) {
+		if len(words) == 0 && strings.Trim(rest, ">") == "" {
+			// Why: a quote mark may stand between a link and its destination on the next line.
+			continue
+		}
 		for word := ""; rest != ""; opener = nextOpener(word, opener) {
 			word, rest = cutWord(rest, opener)
 			words = append(words, lineWord{text: word, opener: opener})
@@ -293,10 +319,7 @@ func nextOpener(word, opener string) string {
 	switch {
 	case openAngle.MatchString(text):
 		return "<"
-	case strings.Trim(word, ">") == "":
-		// Why: a quote mark may stand between a link and its destination on the next line.
-		return opener
-	case strings.HasSuffix(word, "]("):
+	case linkEnd.MatchString(word):
 		return "]("
 	case strings.HasSuffix(word, "]:"):
 		return "]:"
@@ -306,7 +329,7 @@ func nextOpener(word, opener string) string {
 
 // checkWord reports whether word names an upstream page, and what is wrong with it.
 func checkWord(file string, word lineWord, pages map[string]bool) (page bool, problem finding) {
-	if !strings.Contains(unescape(word.text), upstreamDir) {
+	if !namesUpstream(word.text) {
 		return false, finding{}
 	}
 	prefix, ref := splitWord(word)
@@ -338,7 +361,7 @@ func splitWord(word lineWord) (prefix, ref string) {
 		form = linkForm
 	}
 	match := form.FindStringSubmatch(word.text)
-	if match == nil || strings.Contains(unescape(word.text[len(match[0]):]), upstreamDir) {
+	if match == nil || namesUpstream(word.text[len(match[0]):]) {
 		return "", ""
 	}
 	return match[1], match[2]
