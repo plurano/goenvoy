@@ -146,16 +146,44 @@ func TestRunLinkDestinations(t *testing.T) {
 		{name: "page_escaped_dot", tracked: withMDC("docs/upstream/missing\\.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/missing.md is not a tracked upstream page"}},
 		{name: "page_escaped_directory", tracked: withMDC("docs\\/upstream\\/missing.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/missing.md is not a tracked upstream page"}},
 		{name: "page_escaped_placeholder", tracked: withMDC("docs/upstream/\\<category\\>-\\<service\\>.md\n"), wantOut: []string{", 1 reference(s) checked"}},
-		{name: "page_escaped_trailing_mark", tracked: withMDC("docs/upstream/foo.md\\_.\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md_ is not a tracked upstream page"}},
-		{name: "link_escaped_trailing_mark", tracked: withMDC("[a](../docs/upstream/foo.md\\*)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md* is not a tracked upstream page"}},
-		{name: "link_escaped_trailing_parenthesis", tracked: withMDC("[a](../docs/upstream/foo.md\\))\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md) is not a tracked upstream page"}},
-		{name: "link_escaped_trailing_angle", tracked: withMDC("[a](<../docs/upstream/foo.md\\>>)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md> is not a tracked upstream page"}},
-		{name: "prose_escaped_brackets", tracked: withMDC("\\[docs/upstream/foo.md\\]\n"), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "readonly_escaped_ledger", tracked: readonlyFiles("- append to .workingdir\\/STATE.md same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
 		{name: "readonly_escaped_quotes", tracked: readonlyFiles("- append to \\\".workingdir/STATE\\.md\\\" same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
 		{name: "readonly_escaped_evidence", tracked: readonlyFiles("- append to .workingdir\\/evidence\\/STATE.md same turn.\n"), wantOut: []string{", 0 reference(s) checked"}},
 		{name: "readonly_escaped_handoff", tracked: readonlyFiles("- append to .workingdir\\/STATE.md same turn. Read-only session -\\> report it.\n"), wantOut: []string{", 0 reference(s) checked"}},
 		{name: "link_escaped_fragment_page", tracked: withMDC("[a](b.md\\#docs/upstream/foo.md)\n"), wantOut: []string{", 1 reference(s) checked"}},
+	})
+}
+
+// TestRunPageNames checks where a page name ends, which a link and prose decide differently.
+func TestRunPageNames(t *testing.T) {
+	t.Parallel()
+	runCases(t, []runCase{
+		{name: "page_escaped_trailing_mark", tracked: withMDC("docs/upstream/foo.md\\_.\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md_ is not a tracked upstream page"}},
+		{name: "link_escaped_trailing_mark", tracked: withMDC("[a](../docs/upstream/foo.md\\*)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md* is not a tracked upstream page"}},
+		{name: "link_escaped_trailing_parenthesis", tracked: withMDC("[a](../docs/upstream/foo.md\\))\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md) is not a tracked upstream page"}},
+		{name: "link_escaped_trailing_angle", tracked: withMDC("[a](<../docs/upstream/foo.md\\>>)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md> is not a tracked upstream page"}},
+		{name: "prose_escaped_brackets", tracked: withMDC("\\[docs/upstream/foo.md\\]\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_trailing_mark", tracked: withMDC("[a](../docs/upstream/foo.md_)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md_ is not a tracked upstream page"}},
+		{name: "link_trailing_dot", tracked: withMDC("[a](../docs/upstream/foo.md.)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md. is not a tracked upstream page"}},
+		{name: "link_trailing_slash", tracked: withMDC("[a](../docs/upstream/foo.md/)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md/ is not a tracked upstream page"}},
+		{name: "link_balanced_parentheses", tracked: withMDC("[a](../docs/upstream/foo.md(extra))\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md(extra) is not a tracked upstream page"}},
+		{name: "link_nested_parentheses", tracked: withMDC("[a](../docs/upstream/foo.md(b(c)))\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md(b(c)) is not a tracked upstream page"}},
+		{name: "link_trailing_comma", tracked: withMDC("[a](../docs/upstream/foo.md,b)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md,b is not a tracked upstream page"}},
+		{name: "link_trailing_quote", tracked: withMDC("[a](../docs/upstream/foo.md\"b\")\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md\"b\" is not a tracked upstream page"}},
+		{name: "link_trailing_backtick", tracked: withMDC("[a](../docs/upstream/foo.md`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "link_trailing_backtick_after_code", tracked: withMDC("`x` [a](../docs/upstream/foo.md`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "link_cut_by_code_span", tracked: withMDC("`[a](../docs/upstream/foo.md`\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_parenthesis_open_before_page", tracked: withMDC("[a](x(/../../docs/upstream/foo.md))\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md) is not a tracked upstream page"}},
+		{name: "link_trailing_tag", tracked: withMDC("[a](../docs/upstream/foo.md</b>)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md</b> is not a tracked upstream page"}},
+		{name: "link_angle_trailing_space", tracked: withMDC("[a](<../docs/upstream/foo.md b>)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md b is not a tracked upstream page"}},
+		{name: "link_angle_trailing_parenthesis", tracked: withMDC("[a](<../docs/upstream/foo.md)>)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md) is not a tracked upstream page"}},
+		{name: "definition_trailing_mark", tracked: withMDC("[pin]: ../docs/upstream/foo.md_\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md_ is not a tracked upstream page"}},
+		{name: "link_title_after_page", tracked: withMDC("[a](../docs/upstream/foo.md \"t\")\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_fragment_after_page", tracked: withMDC("[a](../docs/upstream/foo.md#b_)\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_placeholder", tracked: withMDC("[a](../docs/upstream/<category>-<service>.md)\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "prose_parentheses_after_page", tracked: withMDC("docs/upstream/foo.md(extra)\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "prose_mark_after_page", tracked: withMDC("docs/upstream/foo.md_\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "prose_mark_after_link", tracked: withMDC("([a](../docs/upstream/foo.md))._\n"), wantOut: []string{", 1 reference(s) checked"}},
 	})
 }
 
