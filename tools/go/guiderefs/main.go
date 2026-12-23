@@ -195,14 +195,14 @@ type finding struct {
 func checkReferences(file, body string, pages map[string]bool, findings *[]finding) int {
 	count := 0
 	wrapped := false
-	for lineNo, line := range strings.Split(body, "\n") {
+	texts, markups := decodeLines(strings.Split(body, "\n"))
+	for lineNo, markup := range markups {
 		// Why: a line starts at most one destination outside `](`, so it is located once and not again for each page.
-		text, markup := unescape(line), delimiters(line)
 		dest := definitionDest(markup)
 		if wrapped {
 			dest = continuation.FindStringIndex(markup)[1]
 		}
-		count += checkReferenceLine(file, text, markup, lineNo+1, dest, pages, findings)
+		count += checkReferenceLine(file, texts[lineNo], markup, lineNo+1, dest, pages, findings)
 		wrapped = destinationWraps(markup, dest)
 	}
 	return count
@@ -216,14 +216,82 @@ func unescape(text string) string {
 	return escaped.ReplaceAllString(text, "$1")
 }
 
-// delimiters masks every character of line that only looks like a Markdown delimiter, once its escapes are decoded.
-func delimiters(line string) string {
-	markup := escaped.ReplaceAllStringFunc(line, maskEscape)
-	// Why: backticks pair from the left, so an odd last one opens no code span and is an ordinary character.
-	if last := strings.LastIndex(markup, "`"); strings.Count(markup, "`")%2 == 1 {
-		markup = markup[:last] + "x" + markup[last+1:]
+// block matches a line that starts a new Markdown block, or ends one: a blank line, list item, heading, fence, table row or rule.
+var block = regexp.MustCompile("^[ \t>]*(?:\r?$|[-*+][ \t]|[0-9]{1,9}[.)][ \t]|#{1,6}[ \t]|```|~~~|\\||[-=*_]{3,}[ \t\r]*$)")
+
+// heading matches a line that is a whole block of its own.
+var heading = regexp.MustCompile(`^[ \t>]*#{1,6}[ \t]`)
+
+// startsBlock reports whether line belongs to another Markdown block than the line previous before it.
+func startsBlock(previous, line string) bool {
+	quoted := func(text string) bool { return strings.HasPrefix(strings.TrimLeft(text, " \t"), ">") }
+	return block.MatchString(line) || heading.MatchString(previous) || (quoted(line) && !quoted(previous))
+}
+
+// decodeLines decodes each line into its text and its markup, as decodeBlock does.
+// Why: a code span may cross a line ending but not the end of its block.
+func decodeLines(lines []string) (texts, markups []string) {
+	for start := 0; start < len(lines); {
+		end := start + 1
+		for end < len(lines) && !startsBlock(lines[end-1], lines[end]) {
+			end++
+		}
+		text, markup := decodeBlock(strings.Join(lines[start:end], "\n"))
+		texts = append(texts, strings.Split(text, "\n")...)
+		markups = append(markups, strings.Split(markup, "\n")...)
+		start = end
 	}
-	return markup
+	return texts, markups
+}
+
+// backticks matches one run of backticks.
+var backticks = regexp.MustCompile("`+")
+
+// target matches a whole link target up to its closing parenthesis or title. A plain one may hold one level of parentheses.
+var target = regexp.MustCompile("\\]\\([ \t]*(?:\r?\n[ \t>]*)?(?:<(?:\\\\.|[^<>\n\\\\])*>|(?:\\\\.|\\([^ \t\r\n()]*\\)|[^ \t\r\n()\\\\])*)(?:\\)|[ \t\r\n]+[\"'()])")
+
+// special matches a backslash escape, one run of backticks, or a whole link target.
+var special = regexp.MustCompile(escaped.String() + "|" + backticks.String() + "|" + target.String())
+
+// decodeBlock returns the text of a Markdown block with its backslash escapes decoded, and its markup.
+// The markup has the same length, and masks every character that only looks like a delimiter.
+func decodeBlock(source string) (decoded, delimiters string) {
+	runs := map[int][]int{}
+	for _, run := range backticks.FindAllStringIndex(source, -1) {
+		runs[run[1]-run[0]] = append(runs[run[1]-run[0]], run[0])
+	}
+	var text, markup strings.Builder
+	for at := 0; at < len(source); {
+		next := special.FindStringIndex(source[at:])
+		if next == nil {
+			next = []int{len(source) - at, len(source) - at}
+		}
+		plain, token := source[at:at+next[0]], source[at+next[0]:at+next[1]]
+		at += next[1]
+		text.WriteString(plain)
+		markup.WriteString(plain)
+		// Why: a link that starts outside a code span is read before any span inside its target, so a backtick there is literal.
+		if strings.Trim(token, "`") != "" {
+			text.WriteString(unescape(token))
+			markup.WriteString(strings.ReplaceAll(escaped.ReplaceAllStringFunc(token, maskEscape), "`", "x"))
+			continue
+		}
+		// Why: a run closes only a code span opened by a run of the same length, and a backslash inside a span is literal.
+		size := len(token)
+		for len(runs[size]) > 0 && runs[size][0] < at {
+			runs[size] = runs[size][1:]
+		}
+		if len(runs[size]) == 0 {
+			text.WriteString(token)
+			markup.WriteString(strings.Repeat("x", size))
+			continue
+		}
+		end := runs[size][0] + size
+		text.WriteString(token + source[at:end])
+		markup.WriteString(token + source[at:end])
+		at = end
+	}
+	return text.String(), markup.String()
 }
 
 // maskEscape replaces a backslash escape with one letter, so that only real delimiters are left.

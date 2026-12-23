@@ -187,6 +187,44 @@ func TestRunPageNames(t *testing.T) {
 	})
 }
 
+// TestRunCodeSpans checks which runs of backticks open a code span, and that a span ends with its Markdown block.
+func TestRunCodeSpans(t *testing.T) {
+	t.Parallel()
+	runCases(t, []runCase{
+		{name: "span_over_two_lines", tracked: withMDC("`\n[a](../docs/upstream/foo.md`\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "span_over_three_lines", tracked: withMDC("See `a\nb\n[a](../docs/upstream/foo.md` c\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "span_in_quote", tracked: withMDC("> a `\n> [a](../docs/upstream/foo.md`\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "span_beside_other_run", tracked: withMDC("Text ``` then `[a](../docs/upstream/foo.md`\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "span_of_double_run", tracked: withMDC("``a ` [a](../docs/upstream/foo.md`` b\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "span_closed_after_backslash", tracked: withMDC("`x\\` `[a](../docs/upstream/foo.md`\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "target_with_pair", tracked: withMDC("[a](../docs/upstream/foo.md`b`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md`b` is not a tracked upstream page"}},
+		{name: "target_before_code", tracked: withMDC("[a](../docs/upstream/foo.md`) and `code`\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "target_with_pair_and_title", tracked: withMDC("[a](../docs/upstream/foo.md`b` \"t\")\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md`b` is not a tracked upstream page"}},
+		{name: "target_angled_with_pair", tracked: withMDC("[a](<../docs/upstream/foo.md`b`>)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md`b` is not a tracked upstream page"}},
+		{name: "target_wrapped_with_pair", tracked: withMDC("[a](\n../docs/upstream/foo.md`b`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: reference to docs/upstream/foo.md`b` is not a tracked upstream page"}},
+		{name: "target_with_pair_in_parentheses", tracked: withMDC("[a](../docs/upstream/foo.md(`b`))\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md(`b`) is not a tracked upstream page"}},
+		{name: "target_with_escape_and_pair", tracked: withMDC("[a](../docs/upstream/foo.md\\)`b`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md)`b` is not a tracked upstream page"}},
+		{name: "target_never_closed", tracked: withMDC("[a](../docs/upstream/foo.md`b` c\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "target_in_span", tracked: withMDC("`[a](../docs/upstream/foo.md` b)\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "target_angled_with_escape_in_pair", tracked: withMDC("[a](<../docs/upstream/foo.md `b\\>`>)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md `b>` is not a tracked upstream page"}},
+		{name: "definition_unpaired_run", tracked: withMDC("[pin]: ../docs/upstream/foo.md`\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "definition_unpaired_double_run", tracked: withMDC("[pin]: ../docs/upstream/foo.md``\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md`` is not a tracked upstream page"}},
+		{name: "unpaired_double_run", tracked: withMDC("[a](../docs/upstream/foo.md``)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md`` is not a tracked upstream page"}},
+		{name: "unpaired_triple_run", tracked: withMDC("[a](../docs/upstream/foo.md```)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md``` is not a tracked upstream page"}},
+		{name: "unpaired_after_escape", tracked: withMDC("\\` [a](../docs/upstream/foo.md`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "unpaired_after_other_run", tracked: withMDC("a `` [a](../docs/upstream/foo.md`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "no_span_over_blank_line", tracked: withMDC("a `\n\n[a](../docs/upstream/foo.md`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:3: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "no_span_over_list_item", tracked: withMDC("- a `\n- [a](../docs/upstream/foo.md`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "no_span_over_ordered_item", tracked: withMDC("1. a `\n2. [a](../docs/upstream/foo.md`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "no_span_over_next_heading", tracked: withMDC("a `\n# [a](../docs/upstream/foo.md`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "no_span_over_heading", tracked: withMDC("# a `\n[a](../docs/upstream/foo.md`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "no_span_over_quote_start", tracked: withMDC("a `\n> [a](../docs/upstream/foo.md`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "no_span_over_table_row", tracked: withMDC("| a ` |\n| [a](../docs/upstream/foo.md`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "no_span_over_rule", tracked: withMDC("a `\n---\n[a](../docs/upstream/foo.md`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:3: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+		{name: "no_span_over_fence", tracked: withMDC("a `\n~~~\n[a](../docs/upstream/foo.md`)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:3: reference to docs/upstream/foo.md` is not a tracked upstream page"}},
+	})
+}
+
 // TestRunLongLines checks that one very long line costs time in proportion to its length.
 func TestRunLongLines(t *testing.T) {
 	t.Parallel()
