@@ -678,3 +678,146 @@ func requestWithContext(ctx, sendCtx context.Context, hc *http.Client, target st
 	}
 	return resp.Body.Close()
 }
+
+// requestRebuilt replaces the request and then builds a new one, whose URL is URL text again.
+func requestRebuilt(ctx context.Context, target string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	req = &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "health"}}
+	if ctx.Err() != nil {
+		// ok: request-url-in-later-error
+		return fmt.Errorf("get %s", req.URL)
+	}
+	req, err = http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("get %s", req.URL)
+}
+
+// helperRequestRebuilt does the same through the helper constructor.
+func helperRequestRebuilt(ctx context.Context, target string) error {
+	req, err := newRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return err
+	}
+	req = &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "health"}}
+	req, err = newRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return err
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("get %s", req.URL)
+}
+
+// replacedWithContext derives a request from the replacement, which never held the constructor text.
+func replacedWithContext(ctx context.Context, target string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	req = &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "health"}}
+	req = req.WithContext(ctx)
+	// ok: request-url-in-later-error
+	return fmt.Errorf("get %s", req.URL)
+}
+
+// helperReplacedWithContext does the same through the helper constructor.
+func helperReplacedWithContext(ctx context.Context, target string) error {
+	req, err := newRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return err
+	}
+	req = &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "health"}}
+	req = req.WithContext(ctx)
+	// ok: request-url-in-later-error
+	return fmt.Errorf("get %s", req.URL)
+}
+
+// requestWithContextTwice derives the request twice, which keeps its URL.
+func requestWithContextTwice(ctx, sendCtx context.Context, target string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	req = req.WithContext(ctx)
+	req = req.WithContext(sendCtx)
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("get %s", req.URL)
+}
+
+// helperRequestWithContextTwice does the same through the helper constructor.
+func helperRequestWithContextTwice(ctx, sendCtx context.Context, target string) error {
+	req, err := newRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return err
+	}
+	req = req.WithContext(ctx)
+	req = req.WithContext(sendCtx)
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("get %s", req.URL)
+}
+
+// requestCloned clones the request into another variable, which keeps the URL.
+func requestCloned(ctx, sendCtx context.Context, target string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	sent := req.Clone(sendCtx)
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("get %s", sent.URL)
+}
+
+// requestMethod reports another field of the request, which holds no URL text.
+func requestMethod(ctx context.Context, hc *http.Client, target string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		// ok: request-url-in-later-error
+		return fmt.Errorf("%s failed: %w", req.Method, err)
+	}
+	// ok: request-url-in-later-error
+	return fmt.Errorf("status %d", resp.StatusCode)
+}
+
+// methodJoined joins the request method with the URL in one argument.
+func methodJoined(ctx context.Context, target string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	// ruleid: request-url-in-later-error
+	return errors.New(req.Method + " " + target)
+}
+
+// statusBesideURL reports the response status beside the URL.
+func statusBesideURL(ctx context.Context, hc *http.Client, target string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return errors.New("get: failed")
+	}
+	// ruleid: request-url-in-later-error
+	return fmt.Errorf("%s from %s", resp.Status, target)
+}
+
+// requestURLText formats the text of the request URL.
+func requestURLText(ctx context.Context, target string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return errors.New("build: invalid request URL")
+	}
+	text := req.URL.String()
+	// ruleid: request-url-in-later-error
+	return errors.New("get " + text)
+}

@@ -740,6 +740,7 @@ func (c *keyClient) namedJoinedRaw(ctx context.Context) (resp *http.Response, er
 	// ruleid: credential-url-in-do-error
 	resp, err = c.http.Do(req)
 	if err != nil {
+		// ruleid: credential-url-in-do-error
 		err = errors.Join(transportCause(err), err)
 		return
 	}
@@ -771,5 +772,215 @@ func (c *keyClient) namedRedactedThenWrapped(ctx context.Context) (resp *http.Re
 		err = errors.Join(errors.New("get"), err)
 		return
 	}
+	return
+}
+
+// namedRestored drops the Do error and then puts it back.
+func (c *keyClient) namedRestored(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	saved := err
+	err = nil
+	// ruleid: credential-url-in-do-error
+	err = saved
+	return
+}
+
+// namedRestoredWrapped drops the Do error and then puts it back inside another error.
+func (c *keyClient) namedRestoredWrapped(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	saved := err
+	err = nil
+	// ruleid: credential-url-in-do-error
+	err = errors.Join(errors.New("get"), saved)
+	return
+}
+
+// namedRestoredRedacted drops the Do error and then stores only its redacted form.
+func (c *keyClient) namedRestoredRedacted(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	saved := err
+	err = nil
+	// ok: credential-url-in-do-error
+	err = transportCause(saved)
+	return
+}
+
+// namedRestoredThenDiscarded drops the Do error for good after putting it back.
+func (c *keyClient) namedRestoredThenDiscarded(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	saved := err
+	err = nil
+	// ok: credential-url-in-do-error
+	err = saved
+	resp.Header = nil
+	err = nil
+	return
+}
+
+// namedRestoredTwice drops the Do error twice and puts it back each time.
+func (c *keyClient) namedRestoredTwice(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	saved := err
+	err = nil
+	err = saved
+	err = nil
+	// ruleid: credential-url-in-do-error
+	err = saved
+	return
+}
+
+// namedRestoredOther stores an unrelated error after the drop.
+func (c *keyClient) namedRestoredOther(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	err = nil
+	// ok: credential-url-in-do-error
+	err = errors.New("get: failed")
+	return
+}
+
+// namedRestoredInBranch puts the Do error back in a branch.
+func (c *keyClient) namedRestoredInBranch(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	saved := err
+	err = nil
+	if resp == nil {
+		// ruleid: credential-url-in-do-error
+		err = saved
+	}
+	return
+}
+
+// namedRestoredAfterWrap wraps the raw error before the drop and puts it back.
+func (c *keyClient) namedRestoredAfterWrap(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	saved := err
+	err = errors.Join(errors.New("get"), err)
+	err = nil
+	// ruleid: credential-url-in-do-error
+	err = saved
+	return
+}
+
+// namedRestoredAfterRedaction redacts the Do error and then puts the raw one back.
+func (c *keyClient) namedRestoredAfterRedaction(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	saved := err
+	err = transportCause(err)
+	// ruleid: credential-url-in-do-error
+	err = saved
+	return
+}
+
+// namedRestoredAfterRedactError redacts the Do error with the method and then puts the raw one back.
+func (c *keyClient) namedRestoredAfterRedactError(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	saved := err
+	err = c.redactError(err)
+	// ruleid: credential-url-in-do-error
+	err = saved
+	return
+}
+
+// namedRestoredAfterWrappedRedaction stores the wrapped redacted error and then puts the raw one back.
+func (c *keyClient) namedRestoredAfterWrappedRedaction(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	saved := err
+	err = errors.Join(errors.New("get"), transportCause(err))
+	// ruleid: credential-url-in-do-error
+	err = saved
+	return
+}
+
+// namedRestoredThenRedacted puts the raw Do error back and redacts it before the return.
+func (c *keyClient) namedRestoredThenRedacted(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	saved := err
+	err = nil
+	// ok: credential-url-in-do-error
+	err = saved
+	err = transportCause(err)
+	return
+}
+
+// namedRestoredInElse puts the Do error back in an else branch.
+func (c *keyClient) namedRestoredInElse(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	saved := err
+	err = nil
+	if resp != nil {
+		resp.Header = nil
+	} else {
+		// ruleid: credential-url-in-do-error
+		err = saved
+	}
+	return
+}
+
+// namedRestoredInBranchThenDiscarded puts the Do error back in a branch and drops it after that.
+func (c *keyClient) namedRestoredInBranchThenDiscarded(ctx context.Context) (resp *http.Response, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if err != nil {
+		return nil, errors.New("build: invalid request URL")
+	}
+	resp, err = c.http.Do(req)
+	saved := err
+	err = nil
+	if resp == nil {
+		// ok: credential-url-in-do-error
+		err = saved
+	}
+	err = nil
 	return
 }
