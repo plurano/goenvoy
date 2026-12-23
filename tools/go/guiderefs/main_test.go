@@ -132,6 +132,15 @@ func TestRunLinkDestinations(t *testing.T) {
 		{name: "link_query_page", tracked: withMDC("[a](b.md?c=docs/upstream/foo.md)\n"), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "link_angle_query_page", tracked: withMDC("[a](<b.md?c=docs/upstream/foo.md>)\n"), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "link_url_parenthesis", tracked: withMDC("[a](https://example.test/(old)/docs/upstream/foo.md)\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_escaped_close", tracked: withMDC("[a](old\\)/docs/upstream/foo.md)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link old\\)/docs/upstream/foo.md resolves to a different page"}},
+		{name: "definition_escaped_close", tracked: withMDC("[pin]: old\\)/docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link old\\)/docs/upstream/foo.md resolves to a different page"}},
+		{name: "link_angle_escaped_close", tracked: withMDC("[a](<old\\>/docs/upstream/foo.md>)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link old\\>/docs/upstream/foo.md resolves to a different page"}},
+		{name: "definition_escaped_caret", tracked: withMDC("[\\^1]: docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
+		{name: "link_next_line_after_backslash", tracked: withMDC("[a\\\\](\ndocs/upstream/foo.md)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
+		{name: "link_escaped_open_closed_before_page", tracked: withMDC("[a](x\\()docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "escaped_bracket_next_line", tracked: withMDC("a\\](\ndocs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "escaped_bracket_before_page", tracked: withMDC("a\\](docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_escaped_query_page", tracked: withMDC("[a](b.md\\?c=docs/upstream/foo.md)\n"), wantOut: []string{", 1 reference(s) checked"}},
 	})
 }
 

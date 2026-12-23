@@ -197,19 +197,25 @@ func checkReferences(file, body string, pages map[string]bool, findings *[]findi
 	wrapped := false
 	for lineNo, line := range strings.Split(body, "\n") {
 		// Why: a line starts at most one destination outside `](`, so it is located once and not again for each page.
-		dest := definitionDest(line)
+		markup := escaped.ReplaceAllString(line, "xx")
+		dest := definitionDest(markup)
 		if wrapped {
-			dest = continuation.FindStringIndex(line)[1]
+			dest = continuation.FindStringIndex(markup)[1]
 		}
-		count += checkReferenceLine(file, line, lineNo+1, dest, pages, findings)
-		wrapped = destinationWraps(line, dest)
+		count += checkReferenceLine(file, line, markup, lineNo+1, dest, pages, findings)
+		wrapped = destinationWraps(markup, dest)
 	}
 	return count
 }
 
+// escaped matches a backslash escape. Masking it with two letters keeps every offset and leaves only real delimiters.
+// An escaped `?` or `#` still ends the path of a URL, so both stay.
+var escaped = regexp.MustCompile("\\\\[!\"$-/:->@\\[-`{-~]")
+
 // checkReferenceLine checks all upstream page tokens and links on one line.
+// The text markup is the line with its backslash escapes masked.
 // The offset dest is where a definition or a link wrapped from the line before expects its destination, or -1.
-func checkReferenceLine(file, line string, lineNo, dest int, pages map[string]bool, findings *[]finding) int {
+func checkReferenceLine(file, line, markup string, lineNo, dest int, pages map[string]bool, findings *[]finding) int {
 	count := 0
 	for start := 0; start < len(line); {
 		rel := strings.Index(line[start:], upstreamDir)
@@ -228,7 +234,7 @@ func checkReferenceLine(file, line string, lineNo, dest int, pages map[string]bo
 		if !validReference(ref, pages) {
 			*findings = append(*findings, finding{file, "reference to " + ref + " is not a tracked upstream page or exact placeholder", "use a tracked flat page, docs/upstream/<category>-<service>.md, or docs/upstream/*.md", lineNo})
 		}
-		if prefix := relativePrefix(line[:begin], previous, dest); prefix != "" && path.Join(path.Dir(file), prefix+ref) != ref {
+		if prefix := relativePrefix(line[:begin], linkStart(markup[:begin], previous, dest), previous); prefix != "" && path.Join(path.Dir(file), prefix+ref) != ref {
 			*findings = append(*findings, finding{file, "relative Markdown link " + strings.TrimPrefix(prefix, "./") + ref + " resolves to a different page", "correct the relative path so it resolves to " + ref, lineNo})
 		}
 	}
@@ -262,9 +268,8 @@ func validReference(ref string, pages map[string]bool) bool {
 
 // relativePrefix returns the path before a page token when that path must resolve from the source file.
 // It reads back no further than from, and returns "" for a URL, an absolute path, and a repository path outside a link.
-// The offset dest is where the line expects a destination outside `](`, or -1.
-func relativePrefix(before string, from, dest int) string {
-	left := linkStart(before, from, dest)
+// The offset left is where the link destination around the page starts, or -1 outside a link.
+func relativePrefix(before string, left, from int) string {
 	linked := left >= 0
 	if !linked {
 		left = from + strings.LastIndexAny(before[from:], " \t\r\"'`(<>[]|=,;") + 1
@@ -281,6 +286,7 @@ func relativePrefix(before string, from, dest int) string {
 }
 
 // linkStart returns the offset of the link destination that is still open at the end of before, or -1.
+// It reads back no further than from. The offset dest is where the line expects a destination outside `](`, or -1.
 func linkStart(before string, from, dest int) int {
 	start := dest
 	if open := strings.LastIndex(before[from:], "]("); open >= 0 {
@@ -330,7 +336,7 @@ func destinationWraps(line string, dest int) bool {
 
 // definition matches everything before the destination of a link reference definition, also inside a block quote or list item.
 // A label holds no bare bracket, and a footnote definition holds text, not a link destination.
-var definition = regexp.MustCompile(`^(?:[ \t>]|[-*+][ \t]|[0-9]{1,9}[.)][ \t])*\[(?:[^\]\[\\^]|\\.)(?:[^\]\[\\]|\\.)*\]:[ \t]*<?`)
+var definition = regexp.MustCompile(`^(?:[ \t>]|[-*+][ \t]|[0-9]{1,9}[.)][ \t])*\[[^\]\[^][^\]\[]*\]:[ \t]*<?`)
 
 // definitionDest returns the offset where a line's reference definition expects its destination, or -1.
 func definitionDest(line string) int {
