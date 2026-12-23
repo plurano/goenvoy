@@ -5,8 +5,8 @@
 //   - the path as its own word, with only punctuation or backticks around it
 //
 // The path may start with ../ steps or an https address. Escapes, character references, percent encoding,
-// angle brackets, HTML attributes, a definition without a space after its colon, and text joined to the
-// path are refused, also where Markdown would accept them.
+// angle brackets, HTML attributes, a definition without a space after its colon, a link directly after a
+// bracketed term and a colon, and text joined to the path are refused, also where Markdown would accept them.
 //
 // The state-ledger check looks only for the marker "Read-only session ->" with text after it. A reviewer
 // must still check that the text tells a read-only session to return its record instead of writing it.
@@ -170,7 +170,7 @@ func markdownFiles(files []string) []string {
 	return selected
 }
 
-// readFile rejects symlinks, missing files, and files over the configured size bound.
+// readFile returns a file with LF line endings. It rejects symlinks, missing files, and files over the configured size bound.
 func readFile(root *os.Root, file string) (body string, err error) {
 	info, err := root.Lstat(file)
 	if err != nil {
@@ -195,7 +195,8 @@ func readFile(root *os.Root, file string) (body string, err error) {
 	if len(data) > maxFileBytes {
 		return "", fmt.Errorf("tracked file %s exceeds %d bytes", file, maxFileBytes)
 	}
-	return string(data), nil
+	// Why: Markdown also ends a line at CRLF and at a bare CR.
+	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(string(data)), nil
 }
 
 // finding describes one file-and-line diagnostic.
@@ -276,7 +277,7 @@ func checkReferences(file, body string, pages map[string]bool, findings *[]findi
 // splitLine splits a line at spaces and link openings. It takes and returns the mark described at nextOpener,
 // because a destination may start on the line after its opening. A blank line ends that search.
 func splitLine(line, opener string) (words []lineWord, next string) {
-	for _, rest := range strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune(" \t\r", r) }) {
+	for _, rest := range strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune(" \t", r) }) {
 		if len(words) == 0 && strings.Trim(rest, ">") == "" {
 			// Why: a quote mark may stand between a link and its destination on the next line.
 			continue
@@ -334,7 +335,7 @@ func checkWord(file string, word lineWord, pages map[string]bool) (page bool, pr
 	}
 	prefix, ref := splitWord(word)
 	if ref == "" {
-		return false, finding{file: file, what: fmt.Sprintf("unsupported form of an upstream reference: %.120s", word.text), fix: "write [label](../docs/upstream/<category>-<service>.md), or the plain path between spaces or backticks"}
+		return false, finding{file: file, what: fmt.Sprintf("unsupported form of an upstream reference: %.120s", word.text), fix: "write [label](../docs/upstream/<category>-<service>.md) with no [term]: before it, or the plain path between spaces or backticks"}
 	}
 	page = ref != upstreamDir
 	if page && !validReference(ref, pages) {

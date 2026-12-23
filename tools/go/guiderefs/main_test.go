@@ -225,6 +225,33 @@ func TestRunRefusedSpacedAngles(t *testing.T) {
 	assertRun(t, []string{"-root", root}, "1 finding(s)", []string{"README.md:1: unsupported form"})
 }
 
+// TestRunLineEndings checks that CRLF and bare CR files give the same findings, on the same lines, as LF files.
+func TestRunLineEndings(t *testing.T) {
+	t.Parallel()
+	const missing = "private-state ledger duty lacks a read-only handoff"
+	for name, end := range map[string]string{"lf": "\n", "crlf": "\r\n", "cr": "\r"} {
+		text := func(lines ...string) string { return strings.Join(lines, end) + end }
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runCases(t, []runCase{
+				{name: "blank_line_ends_link", tracked: withMDC(text("a](", "", "docs/upstream/foo.md)")), wantOut: []string{", 1 reference(s) checked"}},
+				{name: "page_line", tracked: withMDC(text("a", "", "docs/upstream/nope.md")), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:3: reference to docs/upstream/nope.md"}},
+				{name: "ledger_ends_line", tracked: readonlyFiles(text("a", "append to .workingdir/STATE.md")), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:2: " + missing}},
+				{name: "handoff_on_other_line", tracked: readonlyFiles(text("append to `.workingdir/STATE.md` same turn.", "Read-only session -> report it.")), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: " + missing}},
+			})
+		})
+	}
+}
+
+// TestRunLinkAfterTerm checks that the finding for a link behind a bracketed term and a colon names that term as the cause.
+func TestRunLinkAfterTerm(t *testing.T) {
+	t.Parallel()
+	runCases(t, []runCase{
+		{name: "in_sentence", tracked: withMDC("See [API]: [a](../docs/upstream/foo.md)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: unsupported form", "with no [term]: before it"}},
+		{name: "reworded", tracked: withMDC("See API: [a](../docs/upstream/foo.md)\n"), wantOut: []string{", 1 reference(s) checked"}},
+	})
+}
+
 // TestRunRefusedEncodings checks spellings that a Markdown parser or a browser turns into the upstream folder.
 func TestRunRefusedEncodings(t *testing.T) {
 	t.Parallel()
