@@ -197,33 +197,41 @@ func checkReferences(file, body string, pages map[string]bool, findings *[]findi
 	wrapped := false
 	for lineNo, line := range strings.Split(body, "\n") {
 		// Why: a line starts at most one destination outside `](`, so it is located once and not again for each page.
-		markup := escaped.ReplaceAllString(line, "xx")
+		text, markup := escaped.ReplaceAllString(line, "$1"), escaped.ReplaceAllStringFunc(line, maskEscape)
 		dest := definitionDest(markup)
 		if wrapped {
 			dest = continuation.FindStringIndex(markup)[1]
 		}
-		count += checkReferenceLine(file, line, markup, lineNo+1, dest, pages, findings)
+		count += checkReferenceLine(file, text, markup, lineNo+1, dest, pages, findings)
 		wrapped = destinationWraps(markup, dest)
 	}
 	return count
 }
 
-// escaped matches a backslash escape. Masking it with two letters keeps every offset and leaves only real delimiters.
+// escaped matches a backslash escape and captures the character it stands for.
+var escaped = regexp.MustCompile("\\\\([!-/:-@\\[-`{-~])")
+
+// maskEscape replaces a backslash escape with one letter, so that only real delimiters are left.
 // An escaped `?` or `#` still ends the path of a URL, so both stay.
-var escaped = regexp.MustCompile("\\\\[!\"$-/:->@\\[-`{-~]")
+func maskEscape(escape string) string {
+	if char := escape[1:]; char == "?" || char == "#" {
+		return char
+	}
+	return "x"
+}
 
 // checkReferenceLine checks all upstream page tokens and links on one line.
-// The text markup is the line with its backslash escapes masked.
+// The strings text and markup are the line with its backslash escapes decoded and masked, so they share every offset.
 // The offset dest is where a definition or a link wrapped from the line before expects its destination, or -1.
-func checkReferenceLine(file, line, markup string, lineNo, dest int, pages map[string]bool, findings *[]finding) int {
+func checkReferenceLine(file, text, markup string, lineNo, dest int, pages map[string]bool, findings *[]finding) int {
 	count := 0
-	for start := 0; start < len(line); {
-		rel := strings.Index(line[start:], upstreamDir)
+	for start := 0; start < len(text); {
+		rel := strings.Index(text[start:], upstreamDir)
 		if rel < 0 {
 			break
 		}
 		begin := start + rel
-		ref, size := pageRef(line[begin:])
+		ref, size := pageRef(text[begin:])
 		// Why: resuming after the whole token, and reading prefixes only back to the last one, scans a line once.
 		previous := start
 		start = begin + size
@@ -234,7 +242,7 @@ func checkReferenceLine(file, line, markup string, lineNo, dest int, pages map[s
 		if !validReference(ref, pages) {
 			*findings = append(*findings, finding{file, "reference to " + ref + " is not a tracked upstream page or exact placeholder", "use a tracked flat page, docs/upstream/<category>-<service>.md, or docs/upstream/*.md", lineNo})
 		}
-		if prefix := relativePrefix(line[:begin], linkStart(markup[:begin], previous, dest), previous); prefix != "" && path.Join(path.Dir(file), prefix+ref) != ref {
+		if prefix := relativePrefix(text[:begin], linkStart(markup[:begin], previous, dest), previous); prefix != "" && path.Join(path.Dir(file), prefix+ref) != ref {
 			*findings = append(*findings, finding{file, "relative Markdown link " + strings.TrimPrefix(prefix, "./") + ref + " resolves to a different page", "correct the relative path so it resolves to " + ref, lineNo})
 		}
 	}
