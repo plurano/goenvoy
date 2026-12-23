@@ -6,6 +6,9 @@
 //
 // The path may start with ../ steps or an https address. Escapes, angle brackets, HTML attributes, and
 // text joined to the path are refused, also where Markdown would accept them.
+//
+// The state-ledger check looks only for the marker "Read-only session ->" with text after it. A reviewer
+// must still check that the text tells a read-only session to return its record instead of writing it.
 package main
 
 import (
@@ -218,10 +221,12 @@ var proseForm = regexp.MustCompile(`^[(\["'*_|` + "`" + `]*` + location + `[)\]"
 // closedLink matches text that ends the link destination it stands in, before it can open another link.
 var closedLink = regexp.MustCompile(`^[^()\\]*\)`)
 
-// lineWord is a part of a line without spaces. The flag linked reports that a link destination starts there.
+// openAngle matches text whose last angled destination is still open. A backslash before ">" keeps it open.
+var openAngle = regexp.MustCompile(`(?:^|\]\(|\]:)<(?:[^\\>]|\\.)*\\?$`)
+
+// lineWord is a part of a line without spaces, with the mark described at nextOpener that stands before it.
 type lineWord struct {
-	text   string
-	linked bool
+	text, opener string
 }
 
 // checkReferences checks every word that names the upstream folder, and returns the number of page references.
@@ -233,7 +238,7 @@ func checkReferences(file, body string, pages map[string]bool, findings *[]findi
 		var words []lineWord
 		words, opener = splitLine(line, opener)
 		for _, word := range words {
-			page, problem := checkWord(file, word.text, word.linked, pages)
+			page, problem := checkWord(file, word, pages)
 			if page {
 				count++
 			}
@@ -252,7 +257,7 @@ func splitLine(line, opener string) (words []lineWord, next string) {
 	for _, rest := range strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune(" \t\r", r) }) {
 		for word := ""; rest != ""; opener = nextOpener(word, opener) {
 			word, rest = cutWord(rest, opener)
-			words = append(words, lineWord{text: word, linked: opener != ""})
+			words = append(words, lineWord{text: word, opener: opener})
 		}
 	}
 	if len(words) == 0 {
@@ -277,9 +282,16 @@ func cutWord(text, opener string) (word, rest string) {
 // nextOpener returns the mark that makes the text after word a link destination, or "" outside a destination.
 // The marks are "](" for a link, "]:" for a definition, and "<" for an angled destination that is still open.
 func nextOpener(word, opener string) string {
-	angled := opener == "<" || (opener != "" && strings.HasPrefix(word, "<"))
+	text := word
+	switch opener {
+	case "":
+		// Why: outside a destination, "<" at the start of a word opens none.
+		text = " " + word
+	case "<":
+		text = "<" + word
+	}
 	switch {
-	case angled && !strings.Contains(word, ">"):
+	case openAngle.MatchString(text):
 		return "<"
 	case strings.Trim(word, ">") == "":
 		// Why: a quote mark may stand between a link and its destination on the next line.
@@ -293,21 +305,20 @@ func nextOpener(word, opener string) string {
 }
 
 // checkWord reports whether word names an upstream page, and what is wrong with it.
-// The flag linked reports whether the word stands where a link destination starts.
-func checkWord(file, word string, linked bool, pages map[string]bool) (page bool, problem finding) {
-	if !strings.Contains(unescape(word), upstreamDir) {
+func checkWord(file string, word lineWord, pages map[string]bool) (page bool, problem finding) {
+	if !strings.Contains(unescape(word.text), upstreamDir) {
 		return false, finding{}
 	}
-	prefix, ref := splitWord(word, linked)
+	prefix, ref := splitWord(word)
 	if ref == "" {
-		return false, finding{file: file, what: fmt.Sprintf("unsupported form of an upstream reference: %.120s", word), fix: "write [label](../docs/upstream/<category>-<service>.md), or the plain path between spaces or backticks"}
+		return false, finding{file: file, what: fmt.Sprintf("unsupported form of an upstream reference: %.120s", word.text), fix: "write [label](../docs/upstream/<category>-<service>.md), or the plain path between spaces or backticks"}
 	}
 	page = ref != upstreamDir
 	if page && !validReference(ref, pages) {
 		return page, finding{file: file, what: "reference to " + ref + " is not a tracked upstream page or exact placeholder", fix: "use a tracked flat page, docs/upstream/<category>-<service>.md, or docs/upstream/*.md"}
 	}
 	// Why: a plain path outside a link names a page from the repository root, and a web address names no local file.
-	local := !strings.HasPrefix(prefix, "https://") && (linked || prefix != "")
+	local := !strings.HasPrefix(prefix, "https://") && (word.opener != "" || prefix != "")
 	if local && path.Join(path.Dir(file), prefix+ref) != path.Clean(ref) {
 		return page, finding{file: file, what: "relative Markdown link " + prefix + ref + " resolves to a different page", fix: "correct the relative path so it resolves to " + ref}
 	}
@@ -316,13 +327,18 @@ func checkWord(file, word string, linked bool, pages map[string]bool) (page bool
 
 // splitWord returns the address or parent steps before the upstream path in word, and the path.
 // The path is "" when the word has an unsupported form.
-func splitWord(word string, linked bool) (prefix, ref string) {
+func splitWord(word lineWord) (prefix, ref string) {
 	form := proseForm
-	if linked {
+	switch word.opener {
+	case "":
+	case "<":
+		// Why: an angled destination may hold spaces, so this word can be only a part of it.
+		return "", ""
+	default:
 		form = linkForm
 	}
-	match := form.FindStringSubmatch(word)
-	if match == nil || strings.Contains(unescape(word[len(match[0]):]), upstreamDir) {
+	match := form.FindStringSubmatch(word.text)
+	if match == nil || strings.Contains(unescape(word.text[len(match[0]):]), upstreamDir) {
 		return "", ""
 	}
 	return match[1], match[2]
@@ -333,7 +349,7 @@ func validReference(ref string, pages map[string]bool) bool {
 	return (pages[ref] && path.Dir(ref) == "docs/upstream") || ref == "docs/upstream/<category>-<service>.md" || ref == "docs/upstream/*.md"
 }
 
-// checkReadonly requires tracked readonly guidance to hand off a direct private-state Markdown ledger.
+// checkReadonly requires tracked readonly guidance to carry the handoff marker for a direct private-state Markdown ledger.
 func checkReadonly(files []string, contents map[string]string, findings *[]finding) {
 	found := false
 	for _, file := range files {

@@ -200,6 +200,30 @@ func TestRunRefusedLinks(t *testing.T) {
 	})
 }
 
+// TestRunRefusedSpacedAngles checks pages that stand as their own word inside an angled destination, at a depth that is right for a plain one.
+func TestRunRefusedSpacedAngles(t *testing.T) {
+	t.Parallel()
+	refuseCases(t, []refusedCase{
+		{"text_before_page", "[a](<wrong ../docs/upstream/foo.md >)\n", 1},
+		{"only_spaces", "[a](< ../docs/upstream/foo.md >)\n", 1},
+		{"text_after_page", "[a](< ../docs/upstream/foo.md wrong>)\n", 1},
+		{"space_before_angle", "[a]( <wrong ../docs/upstream/foo.md >)\n", 1},
+		{"tabs", "[a](<wrong\t../docs/upstream/foo.md\t>)\n", 1},
+		{"web_address", "[a](<wrong https://example.test/docs/upstream/foo.md >)\n", 1},
+		{"folder", "[a](<wrong ../docs/upstream/ >)\n", 1},
+		{"definition", "[pin]: <wrong ../docs/upstream/foo.md >\n", 1},
+		{"escaped_close", "[a](<wrong\\> ../docs/upstream/foo.md >)\n", 1},
+		{"escaped_close_alone", "> [pin]: < \\>\thttps://example.test/docs/upstream/foo.md\t>\n", 1},
+		{"second_link_after_angle", "[a](<x y>)[c](<wrong ../docs/upstream/foo.md >)\n", 1},
+		{"second_link_after_parentheses", "[a](x(y))[c](<wrong ../docs/upstream/foo.md >)\n", 1},
+		{"second_link_after_angled_parenthesis", "[a](<(x>)[c](<wrong ../docs/upstream/foo.md >)\n", 1},
+		{"page_on_next_line", "[a](<wrong\n../docs/upstream/foo.md >)\n", 2},
+		{"angle_on_next_line", "> [pin]:\n> <wrong ../docs/upstream/foo.md >\n", 2},
+	})
+	root := repo(t, withDoc("[a](<wrong docs/upstream/foo.md >)"), nil)
+	assertRun(t, []string{"-root", root}, "1 finding(s)", []string{"README.md:1: unsupported form"})
+}
+
 // TestRunRefusedCodeMarks checks backticks joined to a link destination, wherever a Markdown parser would see a code span.
 func TestRunRefusedCodeMarks(t *testing.T) {
 	t.Parallel()
@@ -286,12 +310,15 @@ func TestRunLinkPositions(t *testing.T) {
 		{name: "escaped_bracket_before_page", tracked: withMDC("a\\](docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: " + wrong}},
 		{name: "link_space_before_page", tracked: withMDC("[a]( docs/upstream/foo.md )\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: " + wrong}},
 		{name: "link_after_quote_mark", tracked: withMDC("> [a](\n> docs/upstream/foo.md)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: " + wrong}},
-		{name: "link_after_spaced_angle", tracked: withMDC("[a](< docs/upstream/foo.md >)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: " + wrong}},
 		{name: "link_to_folder", tracked: withMDC("[a](docs/upstream/)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link docs/upstream/ resolves to a different page"}},
 		{name: "link_to_folder_right_depth", tracked: withMDC("[a](../docs/upstream/).\n"), wantOut: []string{", 0 reference(s) checked"}},
 		{name: "link_web_address", tracked: withMDC("[a](https://example.test/blob/main/docs/upstream/foo.md#part)\n"), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "link_labeled_with_page", tracked: withMDC("([`docs/upstream/foo.md`](../docs/upstream/foo.md)), then\n"), wantOut: []string{", 2 reference(s) checked"}},
 		{name: "two_links", tracked: withMDC("[a](../docs/upstream/foo.md)/[b](docs/upstream/foo.md)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: " + wrong}},
+		{name: "page_after_closed_angle", tracked: withMDC("[a](<b c.md>) docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "page_after_escaped_backslash_and_close", tracked: withMDC("[a](<b c\\\\>) docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "page_after_open_angle_and_blank_line", tracked: withMDC("[a](<b\n\ndocs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "page_after_prose_angle", tracked: withMDC("a < b docs/upstream/foo.md > c\n"), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "prose_after_link", tracked: withMDC("[a](b.md) docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "prose_marks", tracked: withMDC("| (**`docs/upstream/foo.md`**), | \"docs/upstream/foo.md#part\"! |\n"), wantOut: []string{", 2 reference(s) checked"}},
 	})

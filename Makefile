@@ -138,7 +138,7 @@ subtest-names-check: ## Subtest names do not repeat within tables or sibling Run
 	cd tools/go && go run ./subtestnames -root ../..
 
 .PHONY: guide-refs-check
-guide-refs-check: ## Agent guides name tracked upstream pages and hand off readonly ledger duties: planted cases, then tracked Markdown files
+guide-refs-check: ## Agent guides name tracked upstream pages and mark readonly ledger duties: planted cases, then tracked Markdown files
 	cd tools/go && go vet ./guiderefs/ && go test -count=1 ./guiderefs/
 	cd tools/go && go run ./guiderefs -root ../..
 
