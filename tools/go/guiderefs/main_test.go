@@ -107,6 +107,34 @@ func TestRunPathForms(t *testing.T) {
 	})
 }
 
+// TestRunLinkDestinations checks where a link destination starts and ends, also across one line break.
+func TestRunLinkDestinations(t *testing.T) {
+	t.Parallel()
+	runCases(t, []runCase{
+		{name: "definition_next_line", tracked: withMDC("[pin]:\n  docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
+		{name: "definition_next_line_quoted", tracked: withMDC("> [pin]:\r\n> <docs/upstream/foo.md>\r\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
+		{name: "definition_next_line_right_depth", tracked: withMDC("[pin]:\n  ../docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_next_line", tracked: withMDC("[a](\ndocs/upstream/foo.md)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
+		{name: "link_next_line_angle", tracked: withMDC("[a]( \n  <docs/upstream/foo.md>)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:2: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
+		{name: "definition_then_blank_line", tracked: withMDC("[pin]:\n\ndocs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "definition_then_later_line", tracked: withMDC("[pin]:\nb.md\ndocs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "prose_label_next_line", tracked: withMDC("See [pin]:\ndocs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "footnote_next_line", tracked: withMDC("[^1]:\ndocs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "definition_parenthesis", tracked: withMDC("[pin]: ../(old)/docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link ../(old)/docs/upstream/foo.md resolves to a different page"}},
+		{name: "definition_undotted_folder", tracked: withMDC("[pin]: a,b/docs/upstream/foo.md\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link a,b/docs/upstream/foo.md resolves to a different page"}},
+		{name: "link_parenthesis", tracked: withMDC("[a](../(old)/docs/upstream/foo.md)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link ../(old)/docs/upstream/foo.md resolves to a different page"}},
+		{name: "link_angle_space", tracked: withMDC("[a]( <../my old/docs/upstream/foo.md>)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link ../my old/docs/upstream/foo.md resolves to a different page"}},
+		{name: "link_after_definition", tracked: withMDC("[pin]: b.md [a](docs/upstream/foo.md)\n"), wantErr: "1 finding(s)", wantOut: []string{"rules/guide.mdc:1: relative Markdown link docs/upstream/foo.md resolves to a different page"}},
+		{name: "definition_title_page", tracked: withMDC("[pin]: ../README.md \"see docs/upstream/foo.md\"\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_title_page", tracked: withMDC("[a](b.md \"docs/upstream/foo.md\")\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_closed_before_page", tracked: withMDC("[a](b.md)docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_angle_closed_before_page", tracked: withMDC("[a](<b.md>)docs/upstream/foo.md\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_query_page", tracked: withMDC("[a](b.md?c=docs/upstream/foo.md)\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_angle_query_page", tracked: withMDC("[a](<b.md?c=docs/upstream/foo.md>)\n"), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "link_url_parenthesis", tracked: withMDC("[a](https://example.test/(old)/docs/upstream/foo.md)\n"), wantOut: []string{", 1 reference(s) checked"}},
+	})
+}
+
 // TestRunLongLines checks that one very long line costs time in proportion to its length.
 func TestRunLongLines(t *testing.T) {
 	t.Parallel()
@@ -116,6 +144,7 @@ func TestRunLongLines(t *testing.T) {
 		{name: "pages_without_space", unit: "docs/upstream/foo.md;", wantOut: ", 49932 reference(s) checked"},
 		{name: "pages_with_anchor", unit: "docs/upstream/foo.md#", wantOut: ", 49932 reference(s) checked"},
 		{name: "closing_tags", unit: "docs/upstream/</", wantOut: ", 0 reference(s) checked"},
+		{name: "closed_links_before_pages", unit: "[a](b)docs/upstream/foo.md", wantOut: ", 40329 reference(s) checked"},
 		{name: "labels_after_long_quote", lead: strings.Repeat("> ", size/4), unit: "]: docs/upstream/foo.md", wantOut: ", 22795 reference(s) checked"},
 	}
 	for _, tc := range tests {

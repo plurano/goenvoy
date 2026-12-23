@@ -194,17 +194,23 @@ type finding struct {
 // checkReferences checks each line for upstream page tokens and relative Markdown links.
 func checkReferences(file, body string, pages map[string]bool, findings *[]finding) int {
 	count := 0
+	wrapped := false
 	for lineNo, line := range strings.Split(body, "\n") {
-		count += checkReferenceLine(file, line, lineNo+1, pages, findings)
+		// Why: a line starts at most one destination outside `](`, so it is located once and not again for each page.
+		dest := definitionDest(line)
+		if wrapped {
+			dest = continuation.FindStringIndex(line)[1]
+		}
+		count += checkReferenceLine(file, line, lineNo+1, dest, pages, findings)
+		wrapped = destinationWraps(line, dest)
 	}
 	return count
 }
 
 // checkReferenceLine checks all upstream page tokens and links on one line.
-func checkReferenceLine(file, line string, lineNo int, pages map[string]bool, findings *[]finding) int {
+// The offset dest is where a definition or a link wrapped from the line before expects its destination, or -1.
+func checkReferenceLine(file, line string, lineNo, dest int, pages map[string]bool, findings *[]finding) int {
 	count := 0
-	// Why: a line defines at most one link, so its destination is located once and not again for each page.
-	dest := definitionDest(line)
 	for start := 0; start < len(line); {
 		rel := strings.Index(line[start:], upstreamDir)
 		if rel < 0 {
@@ -256,21 +262,70 @@ func validReference(ref string, pages map[string]bool) bool {
 
 // relativePrefix returns the path before a page token when that path must resolve from the source file.
 // It reads back no further than from, and returns "" for a URL, an absolute path, and a repository path outside a link.
-// The offset dest is where the line's reference definition expects its destination, or -1.
+// The offset dest is where the line expects a destination outside `](`, or -1.
 func relativePrefix(before string, from, dest int) string {
-	left := from + strings.LastIndexAny(before[from:], " \t\r\"'`(<>[]|=,;") + 1
-	if dest > left && dest <= len(before) {
-		left = dest
+	left := linkStart(before, from, dest)
+	linked := left >= 0
+	if !linked {
+		left = from + strings.LastIndexAny(before[from:], " \t\r\"'`(<>[]|=,;") + 1
 	}
 	prefix := before[left:]
 	if strings.Contains(prefix, "://") || path.IsAbs(prefix) {
 		return ""
 	}
 	dotted := strings.HasPrefix(prefix, "./") || strings.HasPrefix(prefix, "../") || strings.Contains(prefix, "/../")
-	if !dotted && left != dest && !strings.HasSuffix(strings.TrimRight(before[:left], " \t<"), "](") {
+	if !dotted && !linked {
 		return ""
 	}
 	return "./" + prefix
+}
+
+// linkStart returns the offset of the link destination that is still open at the end of before, or -1.
+func linkStart(before string, from, dest int) int {
+	start := dest
+	if open := strings.LastIndex(before[from:], "]("); open >= 0 {
+		start = len(before) - len(strings.TrimLeft(before[from+open+len("]("):], " \t"))
+		if strings.HasPrefix(before[start:], "<") {
+			start++
+		}
+	}
+	if start < from || start > len(before) {
+		return -1
+	}
+	if !insideDestination(before[start:], start > 0 && before[start-1] == '<') {
+		return -1
+	}
+	return start
+}
+
+// insideDestination reports whether text, read from the start of a link destination, has not left its path yet.
+// An angled destination may hold spaces. A plain one ends at a space or at a parenthesis it did not open.
+func insideDestination(text string, angled bool) bool {
+	if angled {
+		return !strings.ContainsAny(text, "<>?#")
+	}
+	depth := 0
+	for _, r := range text {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		if depth < 0 || strings.ContainsRune(" \t\r\"`<>?#", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// continuation matches everything before a destination that starts on the line after its link.
+var continuation = regexp.MustCompile(`^[ \t>]*<?`)
+
+// destinationWraps reports whether a line ends where a link still expects its destination.
+func destinationWraps(line string, dest int) bool {
+	line = strings.TrimRight(line, " \t\r")
+	return strings.HasSuffix(line, "](") || (dest >= len(line) && strings.HasSuffix(line, "]:"))
 }
 
 // definition matches everything before the destination of a link reference definition, also inside a block quote or list item.
