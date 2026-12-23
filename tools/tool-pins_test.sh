@@ -10,12 +10,16 @@ trap 'rm -rf -- "$WORK"' EXIT
 
 GITLEAKS_ASSET="$WORK/gitleaks.asset"
 OSV_ASSET="$WORK/osv.asset"
+LYCHEE_ASSET="$WORK/lychee.asset"
 printf 'fake gitleaks archive\n' > "$GITLEAKS_ASSET"
 printf 'fake osv scanner\n' > "$OSV_ASSET"
+printf 'fake lychee archive\n' > "$LYCHEE_ASSET"
 GITLEAKS_SUM="$(sha256sum "$GITLEAKS_ASSET")"
 GITLEAKS_SUM="${GITLEAKS_SUM%% *}"
 OSV_SUM="$(sha256sum "$OSV_ASSET")"
 OSV_SUM="${OSV_SUM%% *}"
+LYCHEE_SUM="$(sha256sum "$LYCHEE_ASSET")"
+LYCHEE_SUM="${LYCHEE_SUM%% *}"
 
 # Why: serve deterministic release assets and checksum lists without network access.
 write_curl_stub() {
@@ -53,6 +57,8 @@ case "$url" in
     ;;
   *osv-scanner_linux_amd64) cp "$STUB_OSV_ASSET" "$out" ;;
   *osv-scanner_SHA256SUMS) printf '%s  osv-scanner_linux_amd64\n' "$STUB_OSV_SUM" > "$out" ;;
+  */lychee-v7.8.9/lychee-x86_64-unknown-linux-gnu.tar.gz) cp "$STUB_LYCHEE_ASSET" "$out" ;;
+  */lychee-v7.8.9/lychee-x86_64-unknown-linux-gnu.tar.gz.sha256) printf '%s  lychee-x86_64-unknown-linux-gnu.tar.gz\n' "$STUB_LYCHEE_SUM" > "$out" ;;
   *) exit 64 ;;
 esac
 STUB
@@ -71,6 +77,8 @@ GITLEAKS_LINUX_X64_SHA256=000000000000000000000000000000000000000000000000000000
 OTHER_PIN=keep-this-byte
 OSV_SCANNER_VERSION=4.5.6
 OSV_SCANNER_LINUX_X64_SHA256=1111111111111111111111111111111111111111111111111111111111111111
+LYCHEE_VERSION=7.8.9
+LYCHEE_LINUX_X64_SHA256=2222222222222222222222222222222222222222222222222222222222222222
 PINS
 }
 
@@ -79,6 +87,7 @@ run_updater() {
   CURL_BIN="$WORK/curl" \
     STUB_GITLEAKS_ASSET="$GITLEAKS_ASSET" STUB_GITLEAKS_SUM="$GITLEAKS_SUM" \
     STUB_OSV_ASSET="$OSV_ASSET" STUB_OSV_SUM="$OSV_SUM" \
+    STUB_LYCHEE_ASSET="$LYCHEE_ASSET" STUB_LYCHEE_SUM="$LYCHEE_SUM" \
     bash "$HERE/tool-pins.sh" "$WORK/tool-versions.env"
 }
 
@@ -98,7 +107,8 @@ make_pin_file "$WORK/tool-versions.env"
 cp "$WORK/tool-versions.env" "$WORK/expected"
 sed -i "s/^GITLEAKS_LINUX_X64_SHA256=.*/GITLEAKS_LINUX_X64_SHA256=$GITLEAKS_SUM/" "$WORK/expected"
 sed -i "s/^OSV_SCANNER_LINUX_X64_SHA256=.*/OSV_SCANNER_LINUX_X64_SHA256=$OSV_SUM/" "$WORK/expected"
-expect_pass stale_both run_updater
+sed -i "s/^LYCHEE_LINUX_X64_SHA256=.*/LYCHEE_LINUX_X64_SHA256=$LYCHEE_SUM/" "$WORK/expected"
+expect_pass stale_all run_updater
 cmp -s "$WORK/tool-versions.env" "$WORK/expected"
 cp "$WORK/tool-versions.env" "$WORK/current"
 expect_pass current run_updater
