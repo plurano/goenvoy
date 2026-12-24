@@ -212,6 +212,12 @@ func unescape(text string) string {
 	return escaped.ReplaceAllString(text, "$1")
 }
 
+// nameGoesOn stands behind a mark that is part of a page name. The word joiner is invisible, so no name shows it.
+const nameGoesOn = "\u2060"
+
+// escapedMark matches an escaped sentence or emphasis mark directly behind a page name.
+var escapedMark = regexp.MustCompile(`(\.md)\\([._*~-])`)
+
 // folderName matches the upstream folder at the start of a text or after a character that cannot belong to a folder name.
 var folderName = regexp.MustCompile(`(?i)(?:^|[^\dA-Za-z-])(docs/upstream/)`)
 
@@ -234,8 +240,9 @@ var openTag = regexp.MustCompile(`^<([\w-]+)>(\.\w|/|-[\w<])?`)
 func checkReferences(file, body string, pages map[string]bool, findings *[]finding) int {
 	count := 0
 	for lineNo, line := range strings.Split(body, "\n") {
-		// Why: a reader sees an escape or a character reference as the character it stands for.
-		rest := html.UnescapeString(unescape(line))
+		// Why: a reader sees an escape or a character reference as the character it stands for. An escaped mark closes no emphasis, so it
+		// belongs to the name before it. Code spans are read the same way, so an example there must not name the folder and a wrong page.
+		rest := html.UnescapeString(unescape(escapedMark.ReplaceAllString(line, "$1$2"+nameGoesOn)))
 		for at := folderName.FindStringSubmatchIndex(rest); at != nil; at = folderName.FindStringSubmatchIndex(rest) {
 			folder := rest[at[2]:at[3]]
 			rest = rest[at[3]:]
@@ -246,7 +253,7 @@ func checkReferences(file, body string, pages map[string]bool, findings *[]findi
 				continue
 			}
 			count++
-			if ref := folder + name; !validReference(ref, pages) {
+			if ref := strings.ReplaceAll(folder+name, nameGoesOn, ""); !validReference(ref, pages) {
 				*findings = append(*findings, finding{file: file, line: lineNo + 1, what: fmt.Sprintf("reference to %.200s is not a tracked upstream page or exact placeholder", ref), fix: "use a tracked flat page, docs/upstream/<category>-<service>.md, or docs/upstream/*.md"})
 			}
 		}
@@ -281,6 +288,9 @@ func startsName(text string) bool {
 // nameEnds reports whether a file name directly before text is complete, so that text does not continue the name.
 func nameEnds(text string) bool {
 	marks := nameMarks.FindString(text)
+	if strings.HasPrefix(text[len(marks):], nameGoesOn) {
+		return false
+	}
 	if strings.HasPrefix(marks, "*") || strings.HasPrefix(marks, "~~") {
 		return true
 	}
