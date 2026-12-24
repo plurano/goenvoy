@@ -1,0 +1,7 @@
+extensions:
+  - addsTo:
+      pack: plurano/go-url-error
+      extensible: redactor
+    data:
+      - [redactError]
+      - [transportCause]
