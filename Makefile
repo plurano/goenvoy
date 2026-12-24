@@ -178,7 +178,7 @@ workflow-ready-check: ## Workflows with pull_request trigger have ready_for_revi
 	bash tools/workflow-ready_test.sh
 
 .PHONY: required-triggers-check
-required-triggers-check: ## Required status checks run on pull requests into every ruleset branch: planted cases, then the repository
+required-triggers-check: ## Required status checks run on merge groups and on pull requests into every ruleset branch: planted cases, then the repository
 	cd tools/go && go vet ./requiredtriggers/ && go test -count=1 ./requiredtriggers/
 	cd tools/go && go run ./requiredtriggers -root ../..
 
@@ -232,7 +232,7 @@ git-env-check: ## Shell tests leave an exported Git repository untouched: plante
 	bash tools/test-git-env_test.sh
 	bash tools/test-git-env.sh
 
-# Why: BASE defaults to origin/main; CI passes the pull request's target branch.
+# Why: BASE defaults to origin/main; CI passes the pull request's target branch or the merge group's base commit.
 .PHONY: wrapcheck-new
 wrapcheck-new: ## Errors returned unwrapped on Go lines changed since BASE: planted cases, then the branch
 	cd tools/go && go vet ./genericwrap/ ./internal/gitout/ && go test -count=1 ./genericwrap/ ./internal/gitout/

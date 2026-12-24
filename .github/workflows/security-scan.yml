@@ -10,6 +10,8 @@ on:
     # Why: praetor-main-protection ruleset targets main and lts-* branches.
     branches: [main, 'lts-*']
     types: [opened, synchronize, reopened, ready_for_review]
+  # Why: a required check that does not report on the merge group blocks the merge queue.
+  merge_group:
   schedule:
     - cron: '30 7 * * 1'
   workflow_dispatch:

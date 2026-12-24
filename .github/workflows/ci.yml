@@ -15,6 +15,8 @@ on:
     # Why: praetor-main-protection ruleset targets main and lts-* branches.
     branches: [main, 'lts-*']
     types: [opened, synchronize, reopened, ready_for_review]
+  # Why: a required check that does not report on the merge group blocks the merge queue.
+  merge_group:
   workflow_dispatch:
 
 # Praetor engine that local hooks and Make targets run; .config/lefthook/engine.sh reads this pin.
@@ -41,6 +43,10 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            echo "Merge group: the title was checked on the pull request."
+            exit 0
+          fi
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             echo "No pull request: nothing to check."
             exit 0
@@ -163,7 +169,7 @@ jobs:
       - name: Check that tools/go is tidy
         run: make tools-tidy-check
       # Why: a required check that never runs on an lts-* pull request blocks it (PR 234 review lesson).
-      - name: Required checks run on pull requests into every protected branch
+      - name: Required checks run on merge groups and on pull requests into every protected branch
         run: make required-triggers-check
       # Why: examplecheck reads Go source through go/parser and go/doc only, so
       # its result is the same on every OS and it runs on Linux with the other
@@ -181,7 +187,7 @@ jobs:
       - name: Check that agent guides name real upstream pages
         run: make guide-refs-check
       # Why: a separate job would add a required status context that the live ruleset does not carry yet.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: npm
@@ -213,7 +219,7 @@ jobs:
       - name: Check the exceptions and list the ones expiring within 14 days
         run: make lint-exceptions
       - name: Lint tools/go
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: &golangci-lint-version v2.16.0
           working-directory: tools/go
@@ -222,7 +228,8 @@ jobs:
         run: make golangci-lint-install
       - name: Refuse errors returned unwrapped on changed lines
         env:
-          BASE: origin/${{ github.base_ref || 'main' }}
+          # Why: a merge group has no base_ref; its base_sha is the commit the group is built on.
+          BASE: ${{ github.event.merge_group.base_sha || format('origin/{0}', github.base_ref || 'main') }}
         run: make wrapcheck-new
       # Why: this job has Go and golangci-lint, which some shell tests need; each test reruns with a foreign repository exported.
       - name: Shell tests leave an exported Git repository untouched
@@ -265,15 +272,18 @@ jobs:
         name: Select changed modules (full matrix only when shared config changes)
         env:
           EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -uo pipefail
           ALL=$(bash tools/module-dirs.sh --all) || { echo "::error::module discovery failed"; exit 1; }
 
-          # Diff base: PR base for pull_request, the pushed-from commit otherwise.
-          if [ "$EVENT" = "pull_request" ]; then DIFF_BASE="$BASE_SHA"; else DIFF_BASE="$BEFORE_SHA"; fi
+          # Diff base: the base commit for pull_request and merge_group, the pushed-from commit otherwise.
+          case "$EVENT" in
+            pull_request|merge_group) DIFF_BASE="$BASE_SHA" ;;
+            *) DIFF_BASE="$BEFORE_SHA" ;;
+          esac
           CHANGED=""
           if [ -n "$DIFF_BASE" ] && [ "$DIFF_BASE" != "0000000000000000000000000000000000000000" ] \
              && git cat-file -e "${DIFF_BASE}^{commit}" 2>/dev/null; then
