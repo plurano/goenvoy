@@ -43,14 +43,14 @@ predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
   // Why: a server accepts the hash or encoding of a credential in its place
   exists(DataFlow::CallNode call, string name | name = call.getTarget().getQualifiedName() |
     name.regexpMatch("(crypto|encoding)/.*\\.(Sum.*|EncodeToString)") and
-    pred = call.getArgument(0) and succ = call.getResult()
+    pred = call.getArgument(0) and
+    succ = call.getResult()
   )
 }
 
 /**
  * Holds if the function or method `name` of `qualifier`, a package path or a type such as
- * `example.com/pkg.Client`, returns errors without request data. The rows are configuration of the
- * analyzed repository.
+ * `example.com/pkg.Client`, returns errors without request data (redactors.model.yml).
  */
 extensible predicate redactor(string qualifier, string name);
 
@@ -58,6 +58,14 @@ extensible predicate redactor(string qualifier, string name);
 predicate isRedactor(Function f) {
   exists(string qualifier, string name |
     redactor(qualifier, name) and f.hasQualifiedName(qualifier, name)
+  )
+}
+
+/** Holds if `return f()` hands on `pred` as `succ`; the library has no such step to named results. */
+predicate tailStep(DataFlow::Node pred, DataFlow::ResultNode succ) {
+  succ.asInstruction() instanceof IR::ReadResultInstruction and
+  exists(ReturnStmt ret | ret.getEnclosingFunction() = succ.getRoot() |
+    pred = DataFlow::exprNode(ret.getExpr()).(DataFlow::CallNode).getResult(succ.getIndex())
   )
 }
 
@@ -141,7 +149,8 @@ private predicate escapes(FuncLit f) {
   not runsAt(f, _)
   or
   exists(Ident use | DataFlow::localFlow(DataFlow::exprNode(f), DataFlow::exprNode(use)) |
-    use = any(SsaSourceVariable v | v.isCaptured()).getAReference() or
+    use = any(SsaSourceVariable v | v.isCaptured()).getAReference()
+    or
     not exists(CallExpr call | runsAt(f, call) and use = call.getCalleeExpr())
   )
 }

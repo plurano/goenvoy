@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Drop suppressed (nosemgrep) results and dated per-file exceptions from a Semgrep
+# Drop nosemgrep-suppressed results and dated per-file exceptions from a Semgrep
 # or CodeQL SARIF file in place, then fail when any result is left.
 #   usage: tools/semgrep-filter.sh SARIF [TODAY]   (TODAY defaults to the UTC date)
 # An exception past its expiry no longer drops its result, so the finding fails again.

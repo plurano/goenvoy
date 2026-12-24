@@ -4,4 +4,3 @@ extensions:
       extensible: redactor
     data:
       - ["fixture.keyClient", "redactError"]
-      - ["fixture", "transportCause"]

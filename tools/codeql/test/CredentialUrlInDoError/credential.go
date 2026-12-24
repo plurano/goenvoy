@@ -66,12 +66,17 @@ func (c *keyClient) namesake(ctx context.Context) error {
 	return passThrough{}.redactError(err) // $ Alert
 }
 
-// guarded tests the request for nil before it is sent.
-func (c *keyClient) guarded(ctx context.Context) error {
+// guarded tests the request for nil, and hands out the Do error through named results.
+func (c *keyClient) guarded(ctx context.Context) (resp *http.Response, err error) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
 	if req == nil {
-		return nil
+		return nil, nil
 	}
-	_, err := c.http.Do(req)
+	return c.http.Do(req) // $ Alert
+}
+
+// tailCaller returns the error of a method with named results.
+func (c *keyClient) tailCaller(ctx context.Context) error {
+	_, err := c.guarded(ctx)
 	return err // $ Alert
 }
