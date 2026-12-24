@@ -255,6 +255,11 @@ docs-site-check: ## Strict MkDocs build when Docker answers (named skip otherwis
 	bash tools/docs-site-check_test.sh
 	bash tools/docs-site-check.sh
 
+.PHONY: codeql-check
+codeql-check: ## Request URLs and credentials in errors, with CodeQL (named skip without its CLI): planted cases, then the tree
+	bash tools/codeql.sh test
+	@sarif=$$(mktemp) && trap 'rm -f "$$sarif"' EXIT && bash tools/codeql.sh scan "$$sarif"
+
 # Praetor declared verification; existing project recipes remain unchanged.
 # Praetor ships one binary under two names; resolve whichever is installed.
 PRAETORCTL ?= $(shell command -v praetorctl 2>/dev/null || command -v standardsctl 2>/dev/null || echo praetorctl)
@@ -283,6 +288,7 @@ verify-all:
 	@$(MAKE) --no-print-directory git-env-check
 	@$(MAKE) --no-print-directory wrapcheck-new
 	@$(MAKE) --no-print-directory docs-site-check
+	@$(MAKE) --no-print-directory codeql-check
 	@$(MAKE) --no-print-directory ci-all
 
 compile-context:

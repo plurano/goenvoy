@@ -1,0 +1,22 @@
+extensions:
+  - addsTo:
+      pack: plurano/go-url-error
+      extensible: redactor
+    data:
+      - ["github.com/golusoris/goenvoy/arr/jackett/v2.Client", "redactError"]
+      - ["github.com/golusoris/goenvoy/arr/mylar/v3.Client", "redactError"]
+      - ["github.com/golusoris/goenvoy/arr/nzbhydra/v2.Client", "redactError"]
+      - ["github.com/golusoris/goenvoy/downloadclient/sabnzbd/v2.Client", "redactError"]
+      - ["github.com/golusoris/goenvoy/mediaserver/tautulli/v2.Client", "redactError"]
+      - ["github.com/golusoris/goenvoy/mediaserver/navidrome/v2", "transportCause"]
+      - ["github.com/golusoris/goenvoy/metadata", "transportCause"]
+      - ["github.com/golusoris/goenvoy/metadata/book/googlebooks/v2", "transportCause"]
+      - ["github.com/golusoris/goenvoy/metadata/game/mobygames", "transportCause"]
+      - ["github.com/golusoris/goenvoy/metadata/game/rawg", "transportCause"]
+      - ["github.com/golusoris/goenvoy/metadata/game/retroachievements", "transportCause"]
+      - ["github.com/golusoris/goenvoy/metadata/game/screenscraper/v2", "transportCause"]
+      - ["github.com/golusoris/goenvoy/metadata/game/steam", "transportCause"]
+      - ["github.com/golusoris/goenvoy/metadata/music/audiodb/v2", "transportCause"]
+      - ["github.com/golusoris/goenvoy/metadata/music/deezer", "transportCause"]
+      - ["github.com/golusoris/goenvoy/metadata/music/lastfm", "transportCause"]
+      - ["github.com/golusoris/goenvoy/metadata/video/omdb", "transportCause"]

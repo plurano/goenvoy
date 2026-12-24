@@ -1,0 +1,7 @@
+name: plurano/go-url-error
+version: 0.1.0
+license: MIT
+dependencies:
+  codeql/go-all: "9.0.1"
+dataExtensions:
+  - redactors.model.yml

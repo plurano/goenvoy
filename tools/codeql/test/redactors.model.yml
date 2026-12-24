@@ -1,0 +1,6 @@
+extensions:
+  - addsTo:
+      pack: plurano/go-url-error
+      extensible: redactor
+    data:
+      - ["fixture.keyClient", "redactError"]

@@ -1,0 +1,11 @@
+name: plurano/go-url-error-tests
+version: 0.1.0
+license: MIT
+dependencies:
+  codeql/go-all: "9.0.1"
+  codeql/util: "2.0.50"
+  plurano/go-url-error: "*"
+extractor: go
+tests: .
+dataExtensions:
+  - redactors.model.yml
