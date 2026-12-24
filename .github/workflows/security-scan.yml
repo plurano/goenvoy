@@ -72,19 +72,20 @@ jobs:
       # CodeQL follows a credential in a request URL through helpers to a returned error.
       # Why: a separate job would add a required status context that the live ruleset does not carry.
       - uses: ./.github/actions/setup-tools-go
+        if: ${{ !cancelled() }} # Why: a failed Semgrep step must not hide the CodeQL result.
       - id: codeql
+        if: ${{ !cancelled() }}
         uses: github/codeql-action/setup-codeql@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           # Why: the CLI version then moves only with the action pin.
           tools: linked
           languages: go
       - name: Run the CodeQL queries on their planted cases, then on the tree
-        shell: bash
+        if: ${{ !cancelled() && steps.codeql.outcome == 'success' }}
         env:
           CODEQL: ${{ steps.codeql.outputs.codeql-path }}
           CODEQL_REQUIRED: '1'
         run: |
-          set -euo pipefail
           bash tools/codeql.sh test
           bash tools/codeql.sh scan codeql.sarif
       - name: Upload the CodeQL SARIF
