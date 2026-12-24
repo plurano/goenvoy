@@ -25,8 +25,14 @@ while IFS= read -r modfile; do
   fi
   svc=$(basename "$dir")
   cat_path=$(dirname "$rel")
-  # Why: only the category folder has a guide above the services, and metadata modules sit one level deeper.
-  up=$(printf '%*s' "$((depth - 1))" '' | sed 's# #../#g')
+  # Why: some sub-category folders have a guide of their own; the reader starts at the nearest one.
+  up=../
+  above=$cat_path
+  while [ "$above" != . ] && [ ! -f "$above/AGENTS.md" ]; do
+    up+=../
+    above=$(dirname "$above")
+  done
+  root=$(printf '%*s' "$depth" '' | sed 's# #../#g')
   doc_slug="${cat_path//\//-}-${svc}"
   cat > "$dir/AGENTS.md" <<EOF
 # AGENTS — ${cat_path}/${svc}
@@ -38,7 +44,7 @@ while IFS= read -r modfile; do
 - Canonical docs: <TODO: pinned upstream docs URL>
 - Pinned version / commit: <TODO>
 - Last verified: ${TODAY}
-- Details: [docs/upstream/${doc_slug}.md](${up}../docs/upstream/${doc_slug}.md)
+- Details: [docs/upstream/${doc_slug}.md](${root}docs/upstream/${doc_slug}.md)
 
 ## Auth model
 

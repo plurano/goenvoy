@@ -111,6 +111,10 @@ func TestRunMarkedPageText(t *testing.T) {
 func TestRunGluedPageText(t *testing.T) {
 	t.Parallel()
 	runCases(t, []runCase{
+		{name: "symbol_name", tracked: withDoc(`docs/upstream/🎉.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/🎉.md is not"}},
+		{name: "mark_before_name", tracked: withDoc(`docs/upstream/!nope.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/!nope.md is not"}},
+		{name: "colon_before_name", tracked: withDoc(`docs/upstream/:service.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/:service.md is not"}},
+		{name: "folder_before_other_file", tracked: withDoc(`docs/upstream/, docs/upstream/—README.md and docs/upstream/:docs/upstream/foo.md`), wantOut: []string{", 1 reference(s) checked"}},
 		{name: "wrong_after_break_tag", tracked: withDoc(`docs/upstream/foo.md<br>docs/upstream/nope`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope is not"}},
 		{name: "good_after_break_tag", tracked: withDoc(`docs/upstream/foo.md<br>docs/upstream/<category>-<service>.md`), wantOut: []string{", 2 reference(s) checked"}},
 		{name: "wrong_after_cell_tag", tracked: withDoc(`docs/upstream/foo.md<td>docs/upstream/nope`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope is not"}},
@@ -209,6 +213,7 @@ func TestRunLongLines(t *testing.T) {
 	tests := []struct{ name, unit, wantErr, wantOut string }{
 		{"one_word_of_folders", "docs/upstream/", "1 finding(s)", "README.md:1: reference to docs/upstream/docs/upstream/"},
 		{"one_word_of_pages", "docs/upstream/foo.md;", "", ", 49932 reference(s) checked"},
+		{"folders_before_marks", "docs/upstream/!", "", ", 0 reference(s) checked"},
 		{"one_word_of_marks", "`*", "", ", 0 reference(s) checked"},
 		{"many_pages", "docs/upstream/foo.md ", "", ", 49932 reference(s) checked"},
 		{"many_links", "[a](docs/upstream/foo.md)", "", ", 41943 reference(s) checked"},

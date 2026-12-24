@@ -221,6 +221,9 @@ var fileName = regexp.MustCompile(`^(?:<category>-<service>|\*|[\w.-]+?)\.md`)
 // gluedText matches the text behind the folder that a finding shows, up to a space or a closing mark.
 var gluedText = regexp.MustCompile("^(?:<[\\w-]+>|[^\\s)\\]>\"'`,;:!?#|\\\\&])*")
 
+// hiddenName matches a file name behind a character that no page name has, such as "!nope.md".
+var hiddenName = regexp.MustCompile("^[^\\s)\\]<>\"'`|,;“”‘’—–…]{0,100}?\\.md")
+
 // nameMarks matches sentence and emphasis marks, which can also stand inside a file name.
 var nameMarks = regexp.MustCompile(`^[._*~-]+`)
 
@@ -257,14 +260,22 @@ func pageReference(text string) string {
 	if name := fileName.FindString(text); name != "" && nameEnds(text[len(name):]) {
 		return name
 	}
+	if startsName(text) {
+		return gluedText.FindString(text)
+	}
+	if hidden := hiddenName.FindString(text); !strings.Contains(hidden, upstreamDir) {
+		return hidden
+	}
+	return ""
+}
+
+// startsName reports whether text directly behind the folder goes on with a name, a placeholder or a glob.
+func startsName(text string) bool {
 	tag := openTag.FindStringSubmatch(text)
 	placeholder := tag != nil && !strings.EqualFold(tag[1], "br")
 	glob := strings.HasPrefix(text, "*") && !nameEnds(strings.TrimLeft(text, "*"))
 	brackets := strings.HasPrefix(text, "[") || strings.HasPrefix(text, "(")
-	if !placeholder && !glob && !brackets && nameEnds(text) {
-		return ""
-	}
-	return gluedText.FindString(text)
+	return placeholder || glob || brackets || !nameEnds(text)
 }
 
 // nameEnds reports whether a file name directly before text is complete, so that text does not continue the name.

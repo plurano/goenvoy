@@ -1,6 +1,6 @@
 # AGENTS — metadata/game/steamgriddb
 
-> Per-service notes. Read [../../AGENTS.md](../../AGENTS.md) first.
+> Per-service notes. Read [../AGENTS.md](../AGENTS.md) first.
 
 ## Upstream API
 
