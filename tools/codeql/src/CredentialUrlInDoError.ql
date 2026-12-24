@@ -72,12 +72,15 @@ module CredentialConfig implements DataFlow::StateConfigSig {
   predicate isBarrier(DataFlow::Node node) {
     holdsNoText(node)
     or
-    redactor(node.(DataFlow::CallNode).getCalleeName())
+    // Why: the library ignores the order of writes to a captured variable, so none is followed yet
+    node = DataFlow::ssaNode(any(SsaUncertainWrite u))
+    or
+    isRedactor(node.(DataFlow::CallNode).getTarget())
     or
     // Why: reads follow each other in the data flow, so the parameter is the barrier, not the argument
-    exists(FuncDef f | redactor(f.getName()) | node = DataFlow::parameterNode(f.getAParameter()))
+    exists(Function f | isRedactor(f) | node = DataFlow::parameterNode(f.getParameter(_)))
     or
-    // Why: `nonNilStep` leads past the test to the uses that a non-nil error reaches
+    // Why: `nonNilStep` leads past the test to the uses that a non-nil value reaches
     isNilTest(node)
     or
     // Why: the cause inside the *url.Error of Do holds no URL
@@ -91,14 +94,11 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     )
   }
 
-  predicate isBarrier(DataFlow::Node node, FlowState state) {
-    // Why: `captureStep` replaces the unordered flow of an error through a captured variable
-    state = TError() and node = DataFlow::ssaNode(any(SsaUncertainWrite u))
-  }
-
   predicate isAdditionalFlowStep(
     DataFlow::Node pred, FlowState predState, DataFlow::Node succ, FlowState succState
   ) {
+    predState = succState and nonNilStep(pred, succ)
+    or
     predState = TText() and succState = TText() and textStep(pred, succ)
     or
     predState = TText() and
@@ -115,10 +115,6 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     succState = TError() and
     (
       TaintTracking::localTaintStep(pred, succ)
-      or
-      nonNilStep(pred, succ)
-      or
-      captureStep(pred, succ)
       or
       exists(DataFlow::CallNode call |
         buildsError(call) and pred = call.getASyntacticArgument() and succ = call.getResult()

@@ -42,10 +42,18 @@ predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
 }
 
 /**
- * Holds if functions and methods called `name` return errors without request data. The rows are
- * configuration of the analyzed repository.
+ * Holds if the function or method `name` of `qualifier`, a package path or a type such as
+ * `example.com/pkg.Client`, returns errors without request data. The rows are configuration of the
+ * analyzed repository.
  */
-extensible predicate redactor(string name);
+extensible predicate redactor(string qualifier, string name);
+
+/** Holds if `f` is a configured redactor. */
+predicate isRedactor(Function f) {
+  exists(string qualifier, string name |
+    redactor(qualifier, name) and f.hasQualifiedName(qualifier, name)
+  )
+}
 
 /** Holds if `test` compares `read`, a read of `v`, with nil. */
 private predicate testsNil(EqualityTestExpr test, SsaSourceVariable v, Expr read) {
@@ -100,45 +108,5 @@ private predicate reachesTest(DataFlow::Node pred, DataFlow::Node test) {
 predicate nonNilStep(DataFlow::Node pred, DataFlow::Node succ) {
   exists(DataFlow::Node test |
     reachesTest(pred, test) and nextNonNil(test, succ) and not isNilTest(succ)
-  )
-}
-
-/** Holds if the captured variable `v`, written at `write`, still holds that value at `node`. */
-private predicate stillHolds(IR::Instruction write, SsaSourceVariable v, ControlFlow::Node node) {
-  v.isCaptured() and write.writes(v, _) and node = write
-  or
-  exists(ControlFlow::Node previous |
-    stillHolds(write, v, previous) and
-    node = previous.getASuccessor() and
-    not node.(IR::Instruction).writes(v, _) and
-    not exists(EqualityTestExpr test | testsNil(test, v, _) and startsBranch(node, test, true))
-  )
-}
-
-/** Holds if the value that `pred` writes to a captured variable can be read at `succ`. */
-predicate captureStep(DataFlow::Node pred, DataFlow::Node succ) {
-  exists(
-    SsaExplicitWrite write, SsaUncertainWrite read, SsaSourceVariable v, BasicBlock block, int i
-  |
-    v = write.getSourceVariable() and
-    read.definesAt(v, block, i) and
-    pred = DataFlow::instructionNode(write.getDefinition().(IR::WriteInstruction).getRhs()) and
-    (
-      DataFlow::localFlowStep(DataFlow::ssaNode(read), succ) or
-      nonNilStep(DataFlow::ssaNode(read), succ)
-    )
-  |
-    stillHolds(write.getDefinition(), v, block.getNode(i))
-    or
-    write.getBasicBlock().getScope() != block.getScope() and
-    (
-      write.getBasicBlock().getScope() != v.getDeclaringFunction()
-      or
-      // Why: the closure exists while the value is held, or existed before the write
-      exists(ControlFlow::Node closure | closure = IR::evalExprInstruction(block.getScope()) |
-        stillHolds(write.getDefinition(), v, closure) or
-        closure.getASuccessor+() = write.getDefinition()
-      )
-    )
   )
 }

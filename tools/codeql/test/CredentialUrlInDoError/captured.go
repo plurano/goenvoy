@@ -21,31 +21,6 @@ func (c *keyClient) closeRedacted(ctx context.Context) (err error) {
 	return nil
 }
 
-// callsRedacted returns the clean error of closeRedacted.
-func (c *keyClient) callsRedacted(ctx context.Context) error {
-	err := c.closeRedacted(ctx)
-	return err
-}
-
-// closeRaw joins the Do error in the deferred closure.
-func (c *keyClient) closeRaw(ctx context.Context) (err error) {
-	defer func() {
-		err = errors.Join(err, errors.New("closed")) // $ Alert
-	}()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	_, err = c.http.Do(req)
-	return err // $ Alert
-}
-
-// requestCaptured sends a request from outside the closure.
-func (c *keyClient) requestCaptured(ctx context.Context, retry func(func() error) error) error {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	return retry(func() error {
-		_, err := c.http.Do(req)
-		return err // $ Alert
-	})
-}
-
 // priorReplaced returns the Do error in place of its parameter.
 func (c *keyClient) priorReplaced(ctx context.Context, prior error) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
@@ -53,4 +28,15 @@ func (c *keyClient) priorReplaced(ctx context.Context, prior error) error {
 		_, prior = c.http.Do(req)
 	}
 	return prior // $ Alert
+}
+
+// requestReplaced replaces the captured request before the closure runs.
+func (c *keyClient) requestReplaced(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	send := func() error {
+		_, err := c.http.Do(req)
+		return err
+	}
+	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	return send()
 }

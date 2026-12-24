@@ -7,3 +7,5 @@ dependencies:
   plurano/go-url-error: "*"
 extractor: go
 tests: .
+dataExtensions:
+  - redactors.model.yml

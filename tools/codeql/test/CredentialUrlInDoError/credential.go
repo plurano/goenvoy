@@ -48,3 +48,27 @@ func (c *keyClient) redacted(ctx context.Context, params url.Values) ([]byte, er
 	}
 	return body, nil
 }
+
+type passThrough struct{}
+
+// redactError has the name of a redactor and keeps the URL.
+func (passThrough) redactError(err error) error {
+	return err // $ Alert
+}
+
+// namesake hands the Do error to an unrelated method with the name of the redactor.
+func (c *keyClient) namesake(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	return passThrough{}.redactError(err) // $ Alert
+}
+
+// guarded tests the request for nil before it is sent.
+func (c *keyClient) guarded(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if req == nil {
+		return nil
+	}
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
