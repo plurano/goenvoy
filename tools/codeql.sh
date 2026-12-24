@@ -12,7 +12,8 @@ usage() { sed -n 's/^#   usage: /usage: /p; s/^#  \{8,\}/       /p' "$0" >&2; ex
 mode="${1:-}"
 case "$mode:$#" in
   test:1 | learn:1) ;;
-  scan:2) sarif="$(realpath -m -- "$2")" ;;
+  # Why: realpath -m and find -printf are GNU only, and would fail on macOS.
+  scan:2) case "$2" in /*) sarif="$2" ;; *) sarif="$PWD/$2" ;; esac ;;
   *) usage ;;
 esac
 
@@ -42,8 +43,8 @@ if [ "$mode" = scan ]; then
   GOWORK=off timeout 900 "$codeql" database create "$work/db" --language=go \
     --source-root="$work/tree" "${limits[@]}" >&2
   # Why: a file that was not extracted has no results, and the scan would pass without reading it.
-  (cd "$work/tree" && find . -name go.mod -printf '%h\n' |
-    xargs -I{} find {} -name '*.go' ! -name '*_test.go') | sed 's|^\./||' | sort -u >"$work/want"
+  (cd "$work/tree" && find . -name go.mod -exec sh -c \
+    'find "$(dirname "$1")" -name "*.go" ! -name "*_test.go"' _ {} \;) | sed 's|^\./||' | sort -u >"$work/want"
   unzip -Z1 "$work/db/src.zip" | sed "s|^${work#/}/tree/||" | sort >"$work/got"
   missing="$(comm -23 "$work/want" "$work/got")"
   if [ ! -s "$work/want" ] || [ -n "$missing" ]; then
