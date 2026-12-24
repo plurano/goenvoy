@@ -106,11 +106,14 @@
       "platformAutomerge": false
     },
     {
-      "description": "Group all GitHub Actions bumps into a single PR.",
+      "description": "Group all GitHub Actions bumps into a single PR. The body ticks Repository-wide because one action can be pinned in workflows and in local actions, and Renovate lists only one directory per package version.",
       "matchManagers": [
         "github-actions"
       ],
-      "groupName": "github actions"
+      "groupName": "github actions",
+      "prBodyNotes": [
+        "- [x] Repository-wide (tools, CI, docs)"
+      ]
     },
     {
       "description": "Modules here require each other at tagged versions; one branch carries every in-repo module bump of a Renovate run instead of one pull request per module. The body ticks Repository-wide because Renovate lists only one directory per package version.",
