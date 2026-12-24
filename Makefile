@@ -137,6 +137,17 @@ subtest-names-check: ## Subtest names do not repeat within tables or sibling Run
 	cd tools/go && go vet ./subtestnames/ && go test -count=1 ./subtestnames/
 	cd tools/go && go run ./subtestnames -root ../..
 
+.PHONY: guide-refs-check
+guide-refs-check: ## Markdown names tracked upstream pages, and agent guides mark readonly ledger duties and link the nearest guide: planted cases, then tracked Markdown files
+	bash tools/bootstrap-service-agents_test.sh
+	cd tools/go && go vet ./guiderefs/ && go test -count=1 ./guiderefs/
+	cd tools/go && go run ./guiderefs -root ../..
+
+.PHONY: doc-links-check
+doc-links-check: ## Relative links in tracked Markdown lead to tracked files: planted cases, then every tracked file (needs Node.js and npm)
+	node --test --test-reporter=dot tools/doc-links.test.mjs
+	node tools/doc-links.mjs
+
 gowork-probe: ## Print the effective Go workspace
 	@go env GOWORK
 
@@ -265,6 +276,8 @@ verify-all:
 	@$(MAKE) --no-print-directory examples-check
 	@$(MAKE) --no-print-directory os-neutral-check
 	@$(MAKE) --no-print-directory subtest-names-check
+	@$(MAKE) --no-print-directory guide-refs-check
+	@$(MAKE) --no-print-directory doc-links-check
 	@$(MAKE) --no-print-directory gowork-off-check
 	@$(MAKE) --no-print-directory module-scripts-check
 	@$(MAKE) --no-print-directory git-env-check

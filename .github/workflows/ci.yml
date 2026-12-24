@@ -177,6 +177,17 @@ jobs:
       # Why: Go silently renames repeated subtests, obscuring filters and failure lines.
       - name: Check that subtest names do not repeat
         run: make subtest-names-check
+      # Why: tracked Markdown path rules are OS-independent; this tools-check job runs on Ubuntu (HISS-21 stated skip for macOS and Windows).
+      - name: Check that agent guides name real upstream pages
+        run: make guide-refs-check
+      # Why: a separate job would add a required status context that the live ruleset does not carry yet.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: tools/markdownlint/package-lock.json
+      - name: Check that relative links in Markdown lead to tracked files
+        run: make doc-links-check
       # Why: local go.work files are ignored, so they must not change Makefile builds.
       - name: Check that make ignores a local go.work
         run: make gowork-off-check

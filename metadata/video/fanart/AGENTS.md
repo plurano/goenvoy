@@ -1,6 +1,6 @@
 # AGENTS — metadata/video/fanart
 
-> Per-service notes. Read [../AGENTS.md](../AGENTS.md) first.
+> Per-service notes. Read [../../AGENTS.md](../../AGENTS.md) first.
 
 ## Upstream API
 

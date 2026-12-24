@@ -1,6 +1,6 @@
 # AGENTS — metadata/music/musicbrainz
 
-> Per-service notes. Read [../AGENTS.md](../AGENTS.md) first.
+> Per-service notes. Read [../../AGENTS.md](../../AGENTS.md) first.
 
 ## Upstream API
 

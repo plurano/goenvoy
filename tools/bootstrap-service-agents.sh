@@ -25,18 +25,26 @@ while IFS= read -r modfile; do
   fi
   svc=$(basename "$dir")
   cat_path=$(dirname "$rel")
+  # Why: some sub-category folders have a guide of their own; the reader starts at the nearest one.
+  up=../
+  above=$cat_path
+  while [ "$above" != . ] && [ ! -f "$above/AGENTS.md" ]; do
+    up+=../
+    above=$(dirname "$above")
+  done
+  root=$(printf '%*s' "$depth" '' | sed 's# #../#g')
   doc_slug="${cat_path//\//-}-${svc}"
   cat > "$dir/AGENTS.md" <<EOF
 # AGENTS — ${cat_path}/${svc}
 
-> Per-service notes. Read [../AGENTS.md](../AGENTS.md) first.
+> Per-service notes. Read [${up}AGENTS.md](${up}AGENTS.md) first.
 
 ## Upstream API
 
 - Canonical docs: <TODO: pinned upstream docs URL>
 - Pinned version / commit: <TODO>
 - Last verified: ${TODAY}
-- Details: [docs/upstream/${doc_slug}.md](../../docs/upstream/${doc_slug}.md)
+- Details: [docs/upstream/${doc_slug}.md](${root}docs/upstream/${doc_slug}.md)
 
 ## Auth model
 
