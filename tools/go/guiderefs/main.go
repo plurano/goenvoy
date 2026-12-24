@@ -210,7 +210,8 @@ func unescape(text string) string {
 }
 
 // pageName matches the upstream folder and the page name after it, at the start of a line or after a character that cannot belong to a folder name.
-var pageName = regexp.MustCompile(`(?i)(?:^|[^\dA-Za-z-])(docs/upstream/(?:<[\w-]+>|[\w./*-])*)`)
+// The second group holds text that no page name allows and that does not end a name either, such as "{service}.md".
+var pageName = regexp.MustCompile(`(?i)(?:^|[^\dA-Za-z-])(docs/upstream/(?:<[\w-]+>|[\w./*-])*)([^\s)\]>"'\x60,;:!?#|\\&]*)`)
 
 // checkReferences checks every upstream page named in body, and returns the number of names. The bare folder names no page.
 func checkReferences(file, body string, pages map[string]bool, findings *[]finding) int {
@@ -219,6 +220,9 @@ func checkReferences(file, body string, pages map[string]bool, findings *[]findi
 		for _, match := range pageName.FindAllStringSubmatch(line, -1) {
 			// Why: a sentence end or an emphasis mark can follow the name.
 			ref := strings.TrimRight(match[1], ".*_")
+			if match[2] != "" {
+				ref = match[1] + match[2]
+			}
 			if ref == upstreamDir {
 				continue
 			}

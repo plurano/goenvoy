@@ -65,16 +65,51 @@ want 1 html_next_line docs/adr/a.md 'See <a href=\n"docs/upstream/arr-good.md">x
 want 1 html_block docs/adr/a.md '<div>\n<a href=\n"docs/upstream/arr-good.md">x</a>\n</div>'
 want 1 html_image docs/a.md '<img src = "docs/upstream/x.png">'
 
+# Links that lead out of the repository, to a file that exists on this machine.
+want 1 above_repository README.md '[x](../tracked)'
+want 1 above_repository_encoded README.md '[x](%2e%2e/tracked)'
+want 1 above_repository_html README.md '<a href="../files">x</a>'
+want 1 back_by_name README.md '[x](../repo/docs/upstream/arr-good.md)'
+want 1 system_file README.md '![x](../../../../../../etc/passwd)'
+want 1 system_file_address README.md '[x](file:///etc/passwd)'
+
+# Names that lychee would read as a mail address or a glob, or would not read as Markdown.
+want 1 image_like_mail README.md '![x](nope@2x.png)'
+want 1 image_like_mail_folder README.md '[x](docs/nope@2x.png)'
+want 1 image_like_mail_reference README.md '![x](nope&#64;2x.png)'
+want 1 brackets_in_name 'notes[v2].md' '[x](nope.md)'
+want 1 star_in_name 'a*.md' '[x](nope.md)'
+want 1 braces_in_name 'a{b,c}.md' '[x](nope.md)'
+want 1 upper_case_suffix B.MD '[x](nope.md)'
+want 1 long_suffix b.markdown '[x](nope.md)'
+want 1 mdc_copy_name a.mdc '[x](a.mdc.md)'
+
 # Good links, and text that is no link. A line that starts with ">" is a quote, so html_quote holds no link in CommonMark.
 want 0 good_link docs/a.md '[x](upstream/arr-good.md#page)'
 want 0 good_definition docs/a.md '[x]\n\n[x]: upstream/arr-good.md "t"'
 want 0 good_html docs/a.md '<a href = "upstream/arr-good.md" >x</a>'
 want 0 good_folder docs/adr/a.md '[x](../upstream/)'
 want 0 good_mdc rules/a.mdc '[x](../docs/upstream/arr-good.md)'
+want 0 good_brackets_in_name 'docs/notes[v2].md' '[x](upstream/arr-good.md)'
+want 0 good_at_in_name 'docs/a@2x.md' '[x](a@2x.md)'
+want 0 mail_address docs/a.md '[x](mailto:a@example.test)'
+want 0 mail_address_in_text docs/a.md 'Write to a@example.test or <b@example.test>.'
+want 0 good_from_root docs/a.md '[x](/docs/upstream/arr-good.md)'
 want 0 web_address docs/a.md '[x](https://example.test/upstream/arr-nope.md)'
 # shellcheck disable=SC2016 # Why: the backticks are Markdown code marks, not a command.
 want 0 code docs/a.md '`[x](upstream/arr-nope.md)`'
 want 0 html_quote docs/adr/a.md '<a href=\n"docs/upstream/arr-good.md"\n>x</a>'
+
+# Why: a tracked rules/a.mdc.md must be read beside rules/a.mdc, not replaced by its copy.
+want_both() {
+  run_case rules/a.mdc plain
+  printf '[x](nope.md)\n' > "$WORK/repo/rules/a.mdc.md"
+  git -C "$WORK/repo" add -A -- rules
+  status=0
+  bash "$HERE/doc-links.sh" "$WORK/repo" > "$WORK/out" 2>&1 || status=$?
+  [ "$status" -eq 1 ] || { printf 'FAIL mdc_beside_md: exit %s, want 1\n' "$status" >&2; exit 1; }
+}
+want_both
 
 # Why: a missing or different lychee must stop the check, not pass it.
 export LYCHEE="$WORK/absent"
@@ -87,5 +122,21 @@ want 2 lychee_version README.md 'plain'
 printf '#!/bin/sh\n[ "$1" = --version ] && echo "lychee %s" && exit 0\nexit 1\n' \
   "$(sed -n 's/^LYCHEE_VERSION=//p' "$HERE/tool-versions.env")" > "$WORK/other"
 want 2 lychee_failure README.md 'plain'
+
+# Why: the real lychee runs, but one step of it goes wrong.
+stub() {
+  {
+    printf '#!/bin/sh\ncase "$*" in\n'
+    printf '  *--dump-inputs*) %s ;;\n  *json*) %s ;;\nesac\nexec lychee "$@"\n' "$1" "$2"
+  } > "$WORK/other"
+}
+stub 'exit 0' ':'
+want 2 lychee_skips_input README.md 'plain'
+stub ':' 'exit 1'
+want 2 lychee_scan_failure README.md 'plain'
+stub ':' 'echo "no report"; exit 0'
+want 2 lychee_bad_report README.md 'plain'
+stub ':' 'echo "{\"error_map\":{},\"timeout_map\":{},\"success_map\":{},\"excluded_map\":{}}"; exit 2'
+want 2 lychee_error_without_link README.md 'plain'
 
 echo 'doc-links: all planted cases pass'

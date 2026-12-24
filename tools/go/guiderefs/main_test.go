@@ -68,6 +68,10 @@ func TestRunPageText(t *testing.T) {
 		{name: "letter_case", tracked: withDoc(`docs/Upstream/foo.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/Upstream/foo.md is not"}},
 		{name: "step_in_path", tracked: withDoc(`docs/upstream/../upstream/foo.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/../upstream/foo.md is not"}},
 		{name: "glob_with_more_text", tracked: withDoc(`docs/upstream/arr-*.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/arr-*.md is not"}},
+		{name: "brace_name", tracked: withDoc(`docs/upstream/{service}.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/{service}.md is not"}},
+		{name: "dollar_name", tracked: withDoc(`docs/upstream/${slug}.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/${slug}.md is not"}},
+		{name: "accented_name", tracked: withDoc(`docs/upstream/é.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/é.md is not"}},
+		{name: "accented_suffix", tracked: withDoc(`docs/upstream/foo.mdé`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/foo.mdé is not"}},
 		{name: "second_line", tracked: withDoc("docs/upstream/foo.md\r\ndocs/upstream/nope.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:2: reference to docs/upstream/nope.md is not"}},
 	})
 }
