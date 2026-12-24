@@ -78,9 +78,6 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     // Why: `nonNilStep` leads past the test to the uses that a non-nil error reaches
     isNilTest(node)
     or
-    // Why: `captureStep` replaces the unordered flow through a captured variable
-    node = DataFlow::ssaNode(any(SsaUncertainWrite u))
-    or
     // Why: the cause inside the *url.Error of Do holds no URL
     node.(DataFlow::FieldReadNode).getField().hasQualifiedName("net/url", "Error", ["Err", "Op"])
     or
@@ -90,6 +87,11 @@ module CredentialConfig implements DataFlow::StateConfigSig {
       sendsRequest(send, _) and
       DataFlow::localFlow(send.getResult(1), unwrap.getArgument(0))
     )
+  }
+
+  predicate isBarrier(DataFlow::Node node, FlowState state) {
+    // Why: `captureStep` replaces the unordered flow of an error through a captured variable
+    state = TError() and node = DataFlow::ssaNode(any(SsaUncertainWrite u))
   }
 
   predicate isAdditionalFlowStep(

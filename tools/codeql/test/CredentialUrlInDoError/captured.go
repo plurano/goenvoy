@@ -36,3 +36,22 @@ func (c *keyClient) closeRaw(ctx context.Context) (err error) {
 	_, err = c.http.Do(req)
 	return err // $ Alert
 }
+
+// requestCaptured sends a request from outside the closure.
+func (c *keyClient) requestCaptured(ctx context.Context, retry func(func() error) error) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	return retry(func() error {
+		_, err := c.http.Do(req)
+		return err // $ Alert
+	})
+}
+
+// urlCaptured builds the request in the closure from a URL outside it.
+func (c *keyClient) urlCaptured(ctx context.Context, retry func(func() error) error) error {
+	target := c.base + "?key=" + c.apiKey
+	return retry(func() error {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+		_, err := c.http.Do(req)
+		return err // $ Alert
+	})
+}
