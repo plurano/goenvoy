@@ -35,8 +35,19 @@ func ruleset(enforcement, include, checks string) string {
 // protected returns the active ruleset that protects main and lts-* and requires CI success.
 func protected() string { return ruleset("active", mainAndLTS, ciCheck) }
 
-// workflow returns a workflow with the given on: block and one job named CI success.
-func workflow(on string) string {
+// workflow returns a workflow with the given on: block, plus a merge_group trigger, and one job named CI success.
+func workflow(on string) string { return bareWorkflow(withMergeGroup(on)) }
+
+// withMergeGroup adds a merge_group trigger to an on: block in its mapping, sequence or scalar form.
+func withMergeGroup(on string) string {
+	if strings.HasPrefix(on, "\n") {
+		return on + "  merge_group:\n"
+	}
+	return " [" + strings.Trim(on, " []") + ", merge_group]"
+}
+
+// bareWorkflow returns a workflow with exactly the given on: block and one job named CI success.
+func bareWorkflow(on string) string {
 	return "name: CI\non:" + on + "\njobs:\n  status:\n    name: CI success\n    runs-on: ubuntu-26.04\n    steps:\n      - run: 'true'\n"
 }
 
@@ -50,7 +61,7 @@ func triggerCases() []checkCase {
 	return []checkCase{
 		{
 			name: "covered", files: withCI("\n  pull_request:\n    branches: [main, 'lts-*']\n"),
-			want: "1 required check(s) run on pull requests into every protected branch (lts-*, main)",
+			want: "1 required check(s) run on merge groups and on pull requests into every protected branch (lts-*, main)",
 		},
 		{name: "no_branch_filter", files: withCI("\n  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n"), want: "1 required check(s)"},
 		{name: "null_types", files: withCI("\n  pull_request:\n    types:\n"), want: "1 required check(s)"},
@@ -62,9 +73,62 @@ func triggerCases() []checkCase {
 		},
 		{name: "aliased_on", files: map[string]string{
 			rulesetPath: protected(),
-			ciPath:      "name: &t pull_request\non: *t\njobs:\n  s:\n    name: CI success\n",
+			ciPath:      "name: &t [pull_request, merge_group]\non: *t\njobs:\n  s:\n    name: CI success\n",
 		}, want: "1 required check(s)"},
 		{name: "aliased_filter_covered", files: withCI("\n  push: &f\n    branches: [main, 'lts-*']\n  pull_request: *f\n"), want: "1 required check(s)"},
+	}
+}
+
+// mergeGroupCases are merge_group trigger forms: every one but an unfiltered trigger leaves the merge queue waiting.
+func mergeGroupCases() []checkCase {
+	on := func(block string) map[string]string {
+		return map[string]string{rulesetPath: protected(), ciPath: bareWorkflow(block)}
+	}
+	const missing = "CI success: .github/workflows/ci.yml: no merge_group trigger"
+	return []checkCase{
+		{
+			name: "merge_group_mapping", files: on("\n  merge_group:\n  pull_request:\n"),
+			want: "1 required check(s) run on merge groups and on pull requests",
+		},
+		{name: "merge_group_sequence", files: on(" [merge_group, pull_request]"), want: "1 required check(s)"},
+		{name: "merge_group_empty_filter", files: on("\n  pull_request:\n  merge_group: {}\n"), want: "1 required check(s)"},
+		{name: "merge_group_missing_mapping", files: on("\n  pull_request:\n"), wantErr: "1 finding(s)", want: missing},
+		{name: "merge_group_missing_sequence", files: on(" [push, pull_request]"), wantErr: "1 finding(s)", want: missing},
+		{name: "merge_group_missing_scalar", files: on(" pull_request"), wantErr: "1 finding(s)", want: missing},
+		{name: "merge_group_only", files: on(" merge_group"), wantErr: "1 finding(s)", want: "no pull_request trigger"},
+		{
+			name: "merge_group_as_filter_value", files: on("\n  push: merge_group\n  pull_request:\n"),
+			wantErr: "1 finding(s)", want: missing,
+		},
+		{
+			name: "merge_group_filtered", files: on("\n  pull_request:\n  merge_group:\n    branches: [main]\n"),
+			wantErr: "1 finding(s)", want: "merge_group filter set",
+		},
+		{
+			name: "merge_group_filter_alias", files: on("\n  push: &f\n    branches: [main]\n  pull_request:\n  merge_group: *f\n"),
+			wantErr: "1 finding(s)", want: "merge_group filter set",
+		},
+	}
+}
+
+// scorecardCases are Scorecard jobs: one step outside the Scorecard API list costs the job its published results.
+func scorecardCases() []checkCase {
+	steps := func(list string) map[string]string {
+		wf := "on: [pull_request, merge_group]\njobs:\n  s:\n    name: CI success\n    steps: [" + list + "]\n"
+		return map[string]string{rulesetPath: protected(), ciPath: wf}
+	}
+	const (
+		scan    = "{uses: ossf/scorecard-action@v2}"
+		refused = "is not on the Scorecard API list"
+	)
+	allowed := "{uses: actions/checkout@v7}, {uses: actions/create-github-app-token@v3}, {uses: step-security/harden-runner@v2}, " +
+		scan + ", {uses: actions/upload-artifact@v7}, {uses: github/codeql-action/upload-sarif@v4}"
+	return []checkCase{
+		{name: "scorecard_allowed_steps", files: steps(allowed), want: "1 required check(s)"},
+		{name: "scorecard_run_before", files: steps("{if: false, run: 'true'}, " + scan), wantErr: "1 finding(s)", want: "step 1 " + refused},
+		{name: "scorecard_run_after", files: steps(scan + ", {run: 'true'}"), wantErr: "1 finding(s)", want: "step 2 " + refused},
+		{name: "scorecard_other_action", files: steps(scan + ", {uses: actions/cache@v5}"), wantErr: "1 finding(s)", want: "step 2 " + refused},
+		{name: "no_scorecard_run_step", files: steps("{uses: actions/checkout@v7}, {run: 'true'}"), want: "1 required check(s)"},
 	}
 }
 
@@ -97,7 +161,7 @@ func findingCases() []checkCase {
 		{name: "sequence_without_pr", files: withCI(" [push]"), wantErr: "1 finding(s)", want: "no pull_request trigger"},
 		{
 			name: "no_on_key", files: map[string]string{rulesetPath: protected(), ciPath: "jobs:\n  s:\n    name: CI success\n"},
-			wantErr: "1 finding(s)", want: "no pull_request trigger",
+			wantErr: "2 finding(s)", want: "no pull_request trigger",
 		},
 		{
 			name: "actions_app", files: map[string]string{
@@ -129,7 +193,7 @@ func typesCases() []checkCase {
 
 // producerCases cover how a job name maps to a required context.
 func producerCases() []checkCase {
-	reusable := "on: pull_request\njobs:\n  wc:\n    name: Workflow check\n    uses: org/repo/.github/workflows/x.yml@0123456789abcdef0123456789abcdef01234567\n"
+	reusable := "on: [pull_request, merge_group]\njobs:\n  wc:\n    name: Workflow check\n    uses: org/repo/.github/workflows/x.yml@0123456789abcdef0123456789abcdef01234567\n"
 	return []checkCase{
 		{
 			name: "orphan_context", files: map[string]string{
@@ -152,20 +216,20 @@ func producerCases() []checkCase {
 		{
 			name: "prefix_without_uses", files: map[string]string{
 				rulesetPath: ruleset("active", mainAndLTS, `{"context":"Workflow check / Workflow check"}`),
-				ciPath:      "on: pull_request\njobs:\n  wc:\n    name: Workflow check\n    runs-on: x\n",
+				ciPath:      "on: [pull_request, merge_group]\njobs:\n  wc:\n    name: Workflow check\n    runs-on: x\n",
 			},
 			wantErr: "1 finding(s)", want: "no workflow job produces",
 		},
 		{
 			name: "expression_name", files: map[string]string{
 				rulesetPath: ruleset("active", mainAndLTS, `{"context":"CI (${{ matrix.m }})"}`),
-				ciPath:      "on: pull_request\njobs:\n  ci:\n    name: CI (${{ matrix.m }})\n    runs-on: x\n",
+				ciPath:      "on: [pull_request, merge_group]\njobs:\n  ci:\n    name: CI (${{ matrix.m }})\n    runs-on: x\n",
 			},
 			wantErr: "1 finding(s)", want: "no workflow job produces",
 		},
 		{
 			name: "job_id_name", files: map[string]string{
-				rulesetPath: ruleset("active", mainAndLTS, `{"context":"build"}`), ciPath: "on: pull_request\njobs:\n  build:\n    runs-on: x\n",
+				rulesetPath: ruleset("active", mainAndLTS, `{"context":"build"}`), ciPath: "on: [pull_request, merge_group]\njobs:\n  build:\n    runs-on: x\n",
 			},
 			want: "1 required check(s)",
 		},
@@ -180,18 +244,18 @@ func scopeCases() []checkCase {
 	return []checkCase{
 		{name: "scope_per_ruleset", files: map[string]string{
 			rulesetPath: mainOnly, ".github/rulesets/lts.json": ltsOnly,
-			".github/workflows/main.yml": "on:\n  pull_request:\n    branches: [main]" + jobs("Main"),
-			".github/workflows/lts.yml":  "on:\n  pull_request:\n    branches: ['lts-*']" + jobs("LTS"),
-		}, want: "2 required check(s) run on pull requests into every protected branch (lts-*, main)"},
+			".github/workflows/main.yml": "on:\n  merge_group:\n  pull_request:\n    branches: [main]" + jobs("Main"),
+			".github/workflows/lts.yml":  "on:\n  merge_group:\n  pull_request:\n    branches: ['lts-*']" + jobs("LTS"),
+		}, want: "2 required check(s) run on merge groups and on pull requests into every protected branch (lts-*, main)"},
 		{name: "scope_shared_context", files: map[string]string{
 			rulesetPath:                  mainOnly,
 			".github/rulesets/lts.json":  strings.Replace(ltsOnly, `"context":"LTS"`, `"context":"Main"`, 1),
-			".github/workflows/main.yml": "on:\n  pull_request:\n    branches: [main]" + jobs("Main"),
+			".github/workflows/main.yml": "on:\n  merge_group:\n  pull_request:\n    branches: [main]" + jobs("Main"),
 		}, wantErr: "1 finding(s)", want: "Main: .github/workflows/main.yml: pull_request.branches lacks lts-*, which .github/rulesets/lts.json protects"},
 		{name: "scope_shared_context_other_ruleset", files: map[string]string{
 			rulesetPath:                  mainOnly,
 			".github/rulesets/lts.json":  strings.Replace(ltsOnly, `"context":"LTS"`, `"context":"Main"`, 1),
-			".github/workflows/main.yml": "on:\n  pull_request:\n    branches: ['lts-*']" + jobs("Main"),
+			".github/workflows/main.yml": "on:\n  merge_group:\n  pull_request:\n    branches: ['lts-*']" + jobs("Main"),
 		}, wantErr: "1 finding(s)", want: "Main: .github/workflows/main.yml: pull_request.branches lacks main, which .github/rulesets/main.json protects"},
 	}
 }
@@ -228,7 +292,7 @@ func errorCases() []checkCase {
 func TestCheck(t *testing.T) {
 	t.Parallel()
 	var cases []checkCase
-	for _, group := range [][]checkCase{triggerCases(), findingCases(), typesCases(), producerCases(), scopeCases(), errorCases()} {
+	for _, group := range [][]checkCase{triggerCases(), mergeGroupCases(), scorecardCases(), findingCases(), typesCases(), producerCases(), scopeCases(), errorCases()} {
 		cases = append(cases, group...)
 	}
 	names := map[string]bool{}

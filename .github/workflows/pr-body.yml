@@ -5,12 +5,14 @@ on:
     # Why: praetor-main-protection ruleset targets main and lts-* branches.
     branches: [main, 'lts-*']
     types: [opened, edited, synchronize, reopened, ready_for_review]
+  # Why: a required check that does not report on the merge group blocks the merge queue.
+  merge_group:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -21,12 +23,17 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: State where a merge group was checked
+        if: github.event_name == 'merge_group'
+        run: 'echo "Merge group: the body was checked on the pull request."'
+      - if: github.event_name != 'merge_group'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           # Why: the pull-request merge commit's first parent is the base tip used for the changed-file list.
           fetch-depth: 2
       - name: Check the PR body against the PR template
+        if: github.event_name != 'merge_group'
         # Why: the body comes from the event file; Linux caps one environment string at 128 KiB, below a 65536-character UTF-8 body.
         run: |
           body_file="$RUNNER_TEMP/pr-body.md"

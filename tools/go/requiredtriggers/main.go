@@ -1,4 +1,4 @@
-// Command requiredtriggers reports required status checks that do not run on pull requests into every branch the rulesets protect.
+// Command requiredtriggers reports required status checks that do not run on pull requests into every branch the rulesets protect, or not on merge groups, and steps that make the Scorecard API refuse a job's results.
 package main
 
 import (
@@ -25,6 +25,9 @@ const (
 	maxFileBytes   = 1 << 20
 	actionsAppID   = 15368
 	refHeadsPrefix = "refs/heads/"
+
+	mergeGroupEvent = "merge_group"
+	scorecardAction = "ossf/scorecard-action"
 )
 
 // rulesetFile holds the parts of a GitHub repository ruleset this check reads.
@@ -52,7 +55,7 @@ type protection struct {
 	contexts map[string]map[string]string
 }
 
-// workflowFile holds the trigger and the job names of one workflow.
+// workflowFile holds the triggers and the job names of one workflow.
 type workflowFile struct {
 	On   yaml.Node      `yaml:"on"`
 	Jobs map[string]job `yaml:"jobs"`
@@ -60,8 +63,20 @@ type workflowFile struct {
 
 // job is one workflow job; Uses is set for a call to a reusable workflow.
 type job struct {
-	Name string `yaml:"name"`
+	Name  string `yaml:"name"`
+	Uses  string `yaml:"uses"`
+	Steps []step `yaml:"steps"`
+}
+
+// step is one job step; Uses is empty for a run step.
+type step struct {
 	Uses string `yaml:"uses"`
+}
+
+// action returns the action s calls, without its ref.
+func (s step) action() string {
+	name, _, _ := strings.Cut(s.Uses, "@")
+	return name
 }
 
 // prFilter is the filter block of a pull_request trigger; Types is nil when the trigger keeps GitHub's default activity types.
@@ -82,12 +97,20 @@ type trigger struct {
 	filter  prFilter
 }
 
-// producer is a workflow job that reports a status check, with its workflow's pull_request trigger.
+// producer is a workflow job that reports a status check, with its workflow's pull_request and merge_group triggers.
 type producer struct {
-	path    string
-	display string
-	reuse   bool
-	pr      trigger
+	path       string
+	display    string
+	reuse      bool
+	steps      []step
+	pr         trigger
+	mergeGroup mergeTrigger
+}
+
+// mergeTrigger is the merge_group trigger of a workflow: present, and whether it carries a filter.
+type mergeTrigger struct {
+	present  bool
+	filtered bool
 }
 
 // main runs requiredtriggers on the command-line arguments and exits 1 on any finding or error.
@@ -135,9 +158,9 @@ func check(fsys fs.FS, dir string, out io.Writer) error {
 		}
 	}
 	if len(findings) > 0 {
-		return fmt.Errorf("%d finding(s): required checks that do not run on pull requests into every protected branch", len(findings))
+		return fmt.Errorf("%d finding(s): required checks that do not run on merge groups or on pull requests into every protected branch, or that lose their Scorecard results", len(findings))
 	}
-	_, err = fmt.Fprintf(out, "requiredtriggers: %d required check(s) run on pull requests into every protected branch (%s)\n",
+	_, err = fmt.Fprintf(out, "requiredtriggers: %d required check(s) run on merge groups and on pull requests into every protected branch (%s)\n",
 		len(prot.contexts), strings.Join(allBranches(prot), ", "))
 	if err != nil {
 		return fmt.Errorf("write summary: %w", err)
@@ -255,7 +278,7 @@ func requiredContexts(rs rulesetFile) []string {
 	return contexts
 }
 
-// loadProducers reads every workflow and lists its jobs with the workflow's pull_request trigger.
+// loadProducers reads every workflow and lists its jobs with the workflow's triggers.
 func loadProducers(fsys fs.FS) ([]producer, error) {
 	var names []string
 	for _, pattern := range []string{workflowDir + "/*.yml", workflowDir + "/*.yaml"} {
@@ -294,13 +317,14 @@ func workflowProducers(fsys fs.FS, name string) ([]producer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
+	mergeGroup := mergeGroupTrigger(&wf.On)
 	producers := make([]producer, 0, len(wf.Jobs))
 	for id, j := range wf.Jobs {
 		display := j.Name
 		if display == "" {
 			display = id
 		}
-		producers = append(producers, producer{path: name, display: display, reuse: j.Uses != "", pr: pr})
+		producers = append(producers, producer{path: name, display: display, reuse: j.Uses != "", steps: j.Steps, pr: pr, mergeGroup: mergeGroup})
 	}
 	return producers, nil
 }
@@ -324,6 +348,27 @@ func pullRequestTrigger(node *yaml.Node) (trigger, error) {
 		// Why: none of these holds a pull_request trigger; a missing on: key (zero Kind) also ends below.
 	}
 	return trigger{}, nil
+}
+
+// mergeGroupTrigger reads the merge_group trigger from the on: node in its scalar, sequence and mapping forms.
+func mergeGroupTrigger(node *yaml.Node) mergeTrigger {
+	node = resolve(node)
+	if node.Kind == yaml.ScalarNode {
+		return mergeTrigger{present: node.Value == mergeGroupEvent}
+	}
+	for i, item := range node.Content {
+		if item.Value != mergeGroupEvent {
+			continue
+		}
+		if node.Kind == yaml.SequenceNode {
+			return mergeTrigger{present: true}
+		}
+		// Why: a mapping lists key, value, key, value; only an even index holds an event name.
+		if node.Kind == yaml.MappingNode && i%2 == 0 && i+1 < len(node.Content) {
+			return mergeTrigger{present: true, filtered: len(resolve(node.Content[i+1]).Content) > 0}
+		}
+	}
+	return mergeTrigger{}
 }
 
 // resolve follows a YAML alias to the node its anchor names.
@@ -377,7 +422,7 @@ func (p producer) produces(context string) bool {
 	return context == p.display || (p.reuse && strings.HasPrefix(context, p.display+" / "))
 }
 
-// evaluate returns one sorted finding line per required context that some protected pull request would never receive.
+// evaluate returns one sorted finding line per required context that some protected pull request or merge group would never receive.
 func evaluate(prot protection, producers []producer) []string {
 	var findings []string
 	for _, context := range sortedKeys(prot.contexts) {
@@ -398,8 +443,45 @@ func evaluate(prot protection, producers []producer) []string {
 	return findings
 }
 
-// reasons lists why p's workflow would not report on a pull request into one of the protected branches.
+// reasons lists why p's workflow would not report on a merge group or on a pull request into one of the protected branches.
 func (p producer) reasons(branches map[string]string) []string {
+	out := append(p.pullRequestReasons(branches), p.mergeGroup.reasons()...)
+	return append(out, scorecardReasons(p.steps)...)
+}
+
+// scorecardReasons lists the steps next to scorecard-action that make the Scorecard API refuse the job's results.
+func scorecardReasons(steps []step) []string {
+	var out []string
+	scorecard := false
+	for i, s := range steps {
+		switch s.action() {
+		case scorecardAction:
+			scorecard = true
+		// Why: the list api/app/server/verify_workflow.go of ossf/scorecard-infra allows; the API reads the file, so an if: on the step changes nothing.
+		case "actions/checkout", "actions/create-github-app-token", "actions/upload-artifact", "github/codeql-action/upload-sarif", "step-security/harden-runner":
+		default:
+			out = append(out, fmt.Sprintf("step %d is not on the Scorecard API list; the API refuses the job's results", i+1))
+		}
+	}
+	if !scorecard {
+		return nil
+	}
+	return out
+}
+
+// reasons lists why a workflow with trigger m would not report on every merge group.
+func (m mergeTrigger) reasons() []string {
+	switch {
+	case !m.present:
+		return []string{"no merge_group trigger; the merge queue waits for the check"}
+	case m.filtered:
+		return []string{"merge_group filter set; a required check must report on every merge group"}
+	}
+	return nil
+}
+
+// pullRequestReasons lists why p's workflow would not report on a pull request into one of the protected branches.
+func (p producer) pullRequestReasons(branches map[string]string) []string {
 	if !p.pr.present {
 		return []string{"no pull_request trigger"}
 	}
