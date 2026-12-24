@@ -127,6 +127,23 @@ func (c *Client) doRequest(ctx context.Context, u string) ([]byte, error) {
 	return data, nil
 }
 
+// Reachable reports whether the server answers; its error leaks the API key on purpose.
+func (c *Client) Reachable(ctx context.Context) error {
+	params := url.Values{"apikey": {c.apiKey}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.rawBaseURL+"/api?"+params.Encode(), http.NoBody)
+	if err != nil {
+		return fmt.Errorf("jackett: create request: %w", c.redactError(err))
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("jackett: reachable: %w", err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		return fmt.Errorf("jackett: close response: %w", c.redactError(err))
+	}
+	return nil
+}
+
 func (c *Client) getJSON(ctx context.Context, path string, params url.Values, v any) error {
 	if params == nil {
 		params = url.Values{}
