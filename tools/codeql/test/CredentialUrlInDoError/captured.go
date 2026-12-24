@@ -3,6 +3,7 @@ package fixture
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 )
 
@@ -47,10 +48,10 @@ func (c *keyClient) callsRedacted(ctx context.Context) error {
 	return err
 }
 
-// closeRaw joins the Do error in the deferred closure.
+// closeRaw logs the Do error in the deferred closure.
 func (c *keyClient) closeRaw(ctx context.Context) (err error) {
 	defer func() {
-		err = errors.Join(err, errors.New("closed")) // $ Alert
+		log.Print(err) // $ Alert
 	}()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
 	_, err = c.http.Do(req)
@@ -137,4 +138,34 @@ func (c *keyClient) immediate(ctx context.Context) error {
 		return err // $ Alert
 	}()
 	return err // $ Alert
+}
+
+// bareReturn hands out the Do error through a return statement without results.
+func (c *keyClient) bareReturn(ctx context.Context) (err error) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err = c.http.Do(req)
+	return
+} // $ Alert
+
+// bareRedacted cleans the named result before the same kind of return.
+func (c *keyClient) bareRedacted(ctx context.Context) (err error) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err = c.http.Do(req)
+	err = c.redactError(err)
+	return
+}
+
+// methodValue sends the request through a variable that holds Do.
+func (c *keyClient) methodValue(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	do := c.http.Do
+	_, err := do(req)
+	return err // $ Alert
+}
+
+// otherValue calls a variable that holds another function of the same shape.
+func (c *keyClient) otherValue(ctx context.Context, do func(*http.Request) (*http.Response, error)) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := do(req)
+	return err
 }

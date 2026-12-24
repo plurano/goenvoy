@@ -18,8 +18,16 @@ newtype TState =
   TError()
 
 /** Holds if `call` sends `request` and repeats its URL in the error, which is result 1. */
-predicate sendsRequest(DataFlow::MethodCallNode call, DataFlow::Node request) {
-  call.getTarget().hasQualifiedName("net/http", "Client", "Do") and request = call.getArgument(0)
+predicate sendsRequest(DataFlow::CallNode call, DataFlow::Node request) {
+  request = call.getArgument(0) and
+  exists(Method do | do.hasQualifiedName("net/http", "Client", "Do") |
+    call.getTarget() = do
+    or
+    // Why: `do := client.Do` makes the later call one of a variable
+    exists(DataFlow::MethodReadNode read |
+      read.getMethod() = do and DataFlow::localFlow(read, call.getCalleeNode())
+    )
+  )
 }
 
 /** Holds if a return statement hands out `node`. */
@@ -49,12 +57,9 @@ module CredentialConfig implements DataFlow::StateConfigSig {
   predicate isSink(DataFlow::Node node, FlowState state) {
     state = TError() and
     (
-      // Why: an error built in the return statement is reported at its argument
-      isReturned(node) and not buildsError(node)
+      isReturned(node)
       or
       exists(DataFlow::CallNode call | node = call.getASyntacticArgument() |
-        buildsError(call)
-        or
         call.getTarget().getPackage().getPath() = ["log", "log/slog"]
         or
         // Why: a function value, such as a logger hook
@@ -110,10 +115,6 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     succState = TError() and
     (
       TaintTracking::localTaintStep(pred, succ)
-      or
-      exists(DataFlow::CallNode call |
-        buildsError(call) and pred = call.getASyntacticArgument() and succ = call.getResult()
-      )
       or
       exists(DataFlow::MethodCallNode call |
         call.getCalleeName() = "Error" and pred = call.getReceiver() and succ = call.getResult()
