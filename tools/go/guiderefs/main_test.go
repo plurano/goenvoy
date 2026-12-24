@@ -76,6 +76,37 @@ func TestRunPageText(t *testing.T) {
 	})
 }
 
+// TestRunMarkedPageText checks page names beside typographic marks, HTML tags, escapes, and character references.
+func TestRunMarkedPageText(t *testing.T) {
+	t.Parallel()
+	runCases(t, []runCase{
+		{name: "struck", tracked: withDoc(`~~docs/upstream/foo.md~~`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "code_tag", tracked: withDoc(`<code>docs/upstream/foo.md</code>`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "table_cell", tracked: withDoc(`<td>docs/upstream/foo.md</td>`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "line_break_tag", tracked: withDoc(`docs/upstream/foo.md<br>next`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "curly_quotes", tracked: withDoc(`“docs/upstream/foo.md”`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "dash", tracked: withDoc(`docs/upstream/foo.md—the page`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "possessive", tracked: withDoc(`docs/upstream/foo.md’s table`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "ellipsis", tracked: withDoc(`docs/upstream/foo.md…`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "braces", tracked: withDoc(`{docs/upstream/foo.md}`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "placeholder_in_tag", tracked: withDoc(`<b>docs/upstream/<category>-<service>.md</b>`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "escaped_dot", tracked: withDoc(`docs/upstream/foo\.md`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "folder_in_quotes", tracked: withDoc(`“docs/upstream/”`), wantOut: []string{", 0 reference(s) checked"}},
+		{name: "escaped_longer_name", tracked: withDoc(`docs/upstream/foo.md\_old.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/foo.md_old.md is not"}},
+		{name: "entity_longer_name", tracked: withDoc(`docs/upstream/foo.md&#95;old.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/foo.md_old.md is not"}},
+		{name: "entity_slash", tracked: withDoc(`docs&#47;upstream/nope.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope.md is not"}},
+		{name: "escaped_slash", tracked: withDoc(`docs\/upstream/nope.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope.md is not"}},
+		{name: "tag_in_name", tracked: withDoc(`docs/upstream/foo.md<br>.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/foo.md<br>.md is not"}},
+		{name: "tilde_name", tracked: withDoc(`docs/upstream/foo.md~old.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/foo.md~old.md is not"}},
+		{name: "percent_name", tracked: withDoc(`docs/upstream/foo.md%20old`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/foo.md%20old is not"}},
+		{name: "struck_wrong_name", tracked: withDoc(`~~docs/upstream/nope.md~~`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope.md is not"}},
+		{name: "tagged_wrong_name", tracked: withDoc(`<td>docs/upstream/nope.md</td>`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope.md is not"}},
+		{name: "brace_in_quotes", tracked: withDoc(`“docs/upstream/{service}”`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/{service}” is not"}},
+		{name: "upper_case_suffix", tracked: withFile("docs/B.MD", "docs/upstream/nope.md\n"), wantErr: "1 finding(s)", wantOut: []string{"docs/B.MD:1: reference to docs/upstream/nope.md is not"}},
+		{name: "long_suffix", tracked: withFile("docs/b.markdown", "docs/upstream/nope.md\n"), wantErr: "1 finding(s)", wantOut: []string{"docs/b.markdown:1: reference to docs/upstream/nope.md is not"}},
+	})
+}
+
 // TestRunLedgerForms checks quoted and escaped ledger paths, and the text after the read-only marker.
 func TestRunLedgerForms(t *testing.T) {
 	t.Parallel()
@@ -223,6 +254,13 @@ func changelogFiles() map[string]string {
 // cleanFiles returns a minimal valid tracked tree.
 func cleanFiles() map[string]string {
 	return map[string]string{"foo/go.mod": "module x\n", "docs/upstream/foo.md": "page\n", "AGENTS.readonly.md": "guide\n"}
+}
+
+// withFile returns the clean tree with one more tracked file.
+func withFile(name, body string) map[string]string {
+	files := cleanFiles()
+	files[name] = body
+	return files
 }
 
 // withMDC adds a tracked Markdown configuration file to a valid tree.

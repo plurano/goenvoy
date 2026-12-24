@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
 )
@@ -159,7 +161,8 @@ func markdownFiles(files []string) []string {
 		if path.Base(file) == "CHANGELOG.md" {
 			continue
 		}
-		if strings.HasSuffix(file, ".md") || strings.HasSuffix(file, ".mdc") {
+		switch strings.ToLower(path.Ext(file)) {
+		case ".md", ".mdc", ".markdown":
 			selected = append(selected, file)
 		}
 	}
@@ -210,19 +213,16 @@ func unescape(text string) string {
 }
 
 // pageName matches the upstream folder and the page name after it, at the start of a line or after a character that cannot belong to a folder name.
-// The second group holds text that no page name allows and that does not end a name either, such as "{service}.md".
+// The second group holds the text that follows without a space or a closing mark, such as "{service}.md" or "</td".
 var pageName = regexp.MustCompile(`(?i)(?:^|[^\dA-Za-z-])(docs/upstream/(?:<[\w-]+>|[\w./*-])*)([^\s)\]>"'\x60,;:!?#|\\&]*)`)
 
 // checkReferences checks every upstream page named in body, and returns the number of names. The bare folder names no page.
 func checkReferences(file, body string, pages map[string]bool, findings *[]finding) int {
 	count := 0
 	for lineNo, line := range strings.Split(body, "\n") {
-		for _, match := range pageName.FindAllStringSubmatch(line, -1) {
-			// Why: a sentence end or an emphasis mark can follow the name.
-			ref := strings.TrimRight(match[1], ".*_")
-			if match[2] != "" {
-				ref = match[1] + match[2]
-			}
+		// Why: a reader sees an escape or a character reference as the character it stands for.
+		for _, match := range pageName.FindAllStringSubmatch(html.UnescapeString(unescape(line)), -1) {
+			ref := referenceName(match[1], match[2])
 			if ref == upstreamDir {
 				continue
 			}
@@ -233,6 +233,20 @@ func checkReferences(file, body string, pages map[string]bool, findings *[]findi
 		}
 	}
 	return count
+}
+
+// referenceName returns the page name in name, with the text after it when that text continues the name.
+func referenceName(name, after string) string {
+	// Why: an HTML tag can stand directly behind a page name; the pattern reads it as a placeholder.
+	if at := strings.Index(name, ".md<"); at >= 0 {
+		name, after = name[:at+len(".md")], name[at+len(".md"):]+after
+	}
+	first, _ := utf8.DecodeRuneInString(after)
+	if unicode.IsLetter(first) || unicode.IsDigit(first) || strings.ContainsRune("{$%+=@", first) || strings.Contains(strings.ToLower(after), ".md") {
+		return name + after
+	}
+	// Why: a sentence end or an emphasis mark can follow the name.
+	return strings.TrimRight(name, ".*_")
 }
 
 // validReference accepts tracked flat pages and the two documented reference forms.
