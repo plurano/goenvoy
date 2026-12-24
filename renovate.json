@@ -51,20 +51,6 @@
     },
     {
       "customType": "regex",
-      "description": "Update the lychee version of the Markdown link check; the regenerate workflow recomputes its archive sha256, and a stale one fails the job closed.",
-      "managerFilePatterns": [
-        "/^tools/tool-versions\\.env$/"
-      ],
-      "matchStrings": [
-        "LYCHEE_VERSION=(?<currentValue>[^\\s]+)"
-      ],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "lycheeverse/lychee",
-      "extractVersionTemplate": "^lychee-v(?<version>.*)$",
-      "versioningTemplate": "semver"
-    },
-    {
-      "customType": "regex",
       "description": "Upstream OpenAPI spec pins on a release: repository, release tag and commit of each entry, in this order (upstream/README.md).",
       "managerFilePatterns": [
         "/^upstream/specs\\.yaml$/"

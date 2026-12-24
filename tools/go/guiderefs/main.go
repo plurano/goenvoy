@@ -1,7 +1,7 @@
 // Command guiderefs checks upstream page names and read-only state-ledger guidance.
 //
 // It reads Markdown as plain text and compares every docs/upstream/ name with the tracked pages, wherever the name stands.
-// tools/doc-links.sh checks where links and HTML attributes lead.
+// tools/doc-links.mjs checks where links and HTML attributes lead.
 //
 // The state-ledger check looks only for the marker "Read-only session ->" with text after it. A reviewer
 // must still check that the text tells a read-only session to return its record instead of writing it.

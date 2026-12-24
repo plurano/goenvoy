@@ -143,9 +143,9 @@ guide-refs-check: ## Markdown names tracked upstream pages, and agent guides mar
 	cd tools/go && go run ./guiderefs -root ../..
 
 .PHONY: doc-links-check
-doc-links-check: ## Relative links in tracked Markdown lead to tracked files: planted cases, then every tracked file (needs lychee at LYCHEE_VERSION from tools/tool-versions.env)
-	bash tools/doc-links_test.sh
-	bash tools/doc-links.sh
+doc-links-check: ## Relative links in tracked Markdown lead to tracked files: planted cases, then every tracked file (needs Node.js and npm)
+	node --test --test-reporter=dot tools/doc-links.test.mjs
+	node tools/doc-links.mjs
 
 gowork-probe: ## Print the effective Go workspace
 	@go env GOWORK

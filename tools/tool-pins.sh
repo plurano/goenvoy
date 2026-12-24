@@ -77,8 +77,8 @@ resolve_pin() {
   local asset_file="$DOWNLOAD_DIR/$pin.asset" checksum_file="$DOWNLOAD_DIR/$pin.checksums"
   local expected actual
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$pin: invalid version $version"
-  download_file "$pin" "$base$version/$asset" "$asset_file"
-  download_file "$pin" "$base$version/$checksum_name" "$checksum_file"
+  download_file "$pin" "$base/v$version/$asset" "$asset_file"
+  download_file "$pin" "$base/v$version/$checksum_name" "$checksum_file"
   expected="$(checksum_for "$pin" "$asset" "$checksum_file")"
   actual="$(sha256sum "$asset_file")"
   actual="${actual%% *}"
@@ -86,7 +86,7 @@ resolve_pin() {
   printf '%s\n' "$expected"
 }
 
-# Why: replace only the checksum values and rename the same-directory temporary atomically.
+# Why: replace only the two checksum values and rename the same-directory temporary atomically.
 write_pins() {
   local tmp
   tmp="$(mktemp "$PIN_DIR/.tool-versions.env.XXXXXX")" || die 'cannot create temporary pin file'
@@ -94,7 +94,6 @@ write_pins() {
   sed -E \
     -e "s|^(GITLEAKS_LINUX_X64_SHA256=)[^[:space:]]+$|\1$GITLEAKS_SUM|" \
     -e "s|^(OSV_SCANNER_LINUX_X64_SHA256=)[^[:space:]]+$|\1$OSV_SUM|" \
-    -e "s|^(LYCHEE_LINUX_X64_SHA256=)[^[:space:]]+$|\1$LYCHEE_SUM|" \
     "$PIN_FILE" > "$tmp" || die 'cannot render pin file'
   chmod --reference="$PIN_FILE" "$tmp" || die 'cannot preserve pin file mode'
   if cmp -s "$PIN_FILE" "$tmp"; then
@@ -110,16 +109,11 @@ GITLEAKS_VERSION="$(read_pin GITLEAKS_VERSION)"
 read_pin GITLEAKS_LINUX_X64_SHA256 > /dev/null
 OSV_SCANNER_VERSION="$(read_pin OSV_SCANNER_VERSION)"
 read_pin OSV_SCANNER_LINUX_X64_SHA256 > /dev/null
-LYCHEE_VERSION="$(read_pin LYCHEE_VERSION)"
-read_pin LYCHEE_LINUX_X64_SHA256 > /dev/null
 GITLEAKS_SUM="$(resolve_pin GITLEAKS_LINUX_X64_SHA256 "$GITLEAKS_VERSION" \
-  'https://github.com/gitleaks/gitleaks/releases/download/v' \
+  'https://github.com/gitleaks/gitleaks/releases/download' \
   "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
   "gitleaks_${GITLEAKS_VERSION}_checksums.txt")"
 OSV_SUM="$(resolve_pin OSV_SCANNER_LINUX_X64_SHA256 "$OSV_SCANNER_VERSION" \
-  'https://github.com/google/osv-scanner/releases/download/v' \
+  'https://github.com/google/osv-scanner/releases/download' \
   'osv-scanner_linux_amd64' 'osv-scanner_SHA256SUMS')"
-LYCHEE_SUM="$(resolve_pin LYCHEE_LINUX_X64_SHA256 "$LYCHEE_VERSION" \
-  'https://github.com/lycheeverse/lychee/releases/download/lychee-v' \
-  'lychee-x86_64-unknown-linux-gnu.tar.gz' 'lychee-x86_64-unknown-linux-gnu.tar.gz.sha256')"
 write_pins
