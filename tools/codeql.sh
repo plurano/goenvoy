@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CodeQL check for request URLs and credentials that reach an error (queries in tools/codeql/src).
+# CodeQL check for a credential in a request URL that reaches an error (query in tools/codeql/src).
 #   usage: tools/codeql.sh test         compare the fixtures with their `$ Alert` marks
 #          tools/codeql.sh learn        the same, and rewrite the .expected files
 #          tools/codeql.sh scan SARIF   scan the tracked non-test Go files of every module; a result fails the run
@@ -60,7 +60,7 @@ if [ "$mode" = scan ]; then
   timeout 600 "$codeql" database analyze "$work/db" src "${limits[@]}" \
     --format=sarif-latest --sarif-category=codeql --output="$sarif" >&2
   bash "$root/tools/semgrep-filter.sh" "$sarif"
-  echo "codeql: no request URL or credential reaches an error"
+  echo "codeql: no finding"
   exit 0
 fi
 

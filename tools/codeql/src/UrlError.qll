@@ -1,4 +1,4 @@
-/** Shared parts of the queries for request URLs that reach an error. */
+/** Predicates for request URLs that reach an error. */
 
 import go
 import semmle.go.dataflow.GlobalValueNumbering

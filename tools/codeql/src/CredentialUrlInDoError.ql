@@ -17,14 +17,6 @@ newtype TState =
   TRequest() or
   TError()
 
-/** Holds if `node` is an unchanged parameter: its caller holds the finding. */
-predicate fromParameter(DataFlow::Node node) {
-  DataFlow::localFlow(any(DataFlow::ParameterNode p), node) and
-  not exists(DataFlow::Node other | DataFlow::localFlow(other, node) |
-    not other instanceof DataFlow::ParameterNode and not DataFlow::localFlowStep(_, other)
-  )
-}
-
 /** Holds if `call` sends `request` and repeats its URL in the error, which is result 1. */
 predicate sendsRequest(DataFlow::MethodCallNode call, DataFlow::Node request) {
   call.getTarget().hasQualifiedName("net/http", "Client", "Do") and request = call.getArgument(0)
@@ -56,10 +48,10 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     state = TError() and
     (
       // Why: an error built in the return statement is reported at its argument
-      isReturned(node) and not fromParameter(node) and not buildsError(node)
+      isReturned(node) and not buildsError(node)
       or
       exists(DataFlow::CallNode call | node = call.getASyntacticArgument() |
-        buildsError(call) and not fromParameter(node)
+        buildsError(call)
         or
         call.getTarget().getPackage().getPath() = ["log", "log/slog"]
         or
