@@ -46,12 +46,11 @@ func (c *keyClient) requestCaptured(ctx context.Context, retry func(func() error
 	})
 }
 
-// urlCaptured builds the request in the closure from a URL outside it.
-func (c *keyClient) urlCaptured(ctx context.Context, retry func(func() error) error) error {
-	target := c.base + "?key=" + c.apiKey
-	return retry(func() error {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
-		_, err := c.http.Do(req)
-		return err // $ Alert
-	})
+// priorReplaced returns the Do error in place of its parameter.
+func (c *keyClient) priorReplaced(ctx context.Context, prior error) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	if prior == nil {
+		_, prior = c.http.Do(req)
+	}
+	return prior // $ Alert
 }

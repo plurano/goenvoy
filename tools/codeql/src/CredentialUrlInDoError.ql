@@ -1,7 +1,6 @@
 /**
  * @name Credential in a transport error
- * @description The error of http.Client.Do repeats the request URL, so a credential in that URL
- *              reaches the returned or logged error.
+ * @description The error of http.Client.Do repeats the request URL and any credential in it.
  * @kind problem
  * @problem.severity error
  * @precision high
@@ -20,7 +19,10 @@ newtype TState =
 
 /** Holds if `node` is an unchanged parameter: its caller holds the finding. */
 predicate fromParameter(DataFlow::Node node) {
-  DataFlow::localFlow(any(DataFlow::ParameterNode p), node)
+  DataFlow::localFlow(any(DataFlow::ParameterNode p), node) and
+  not exists(DataFlow::Node other | DataFlow::localFlow(other, node) |
+    not other instanceof DataFlow::ParameterNode and not DataFlow::localFlowStep(_, other)
+  )
 }
 
 /** Holds if `call` sends `request` and repeats its URL in the error, which is result 1. */
