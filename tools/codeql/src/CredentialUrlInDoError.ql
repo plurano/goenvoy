@@ -26,11 +26,13 @@ predicate sendsRequest(DataFlow::MethodCallNode call, DataFlow::Node request) {
 predicate isReturned(DataFlow::Node node) {
   exists(ReturnStmt ret | node.asExpr() = ret.getAnExpr())
   or
-  // Why: `return client.Do(req)` and a bare `return` name no single result expression
-  exists(ReturnStmt ret, FuncDef f |
-    ret.getEnclosingFunction() = f and
-    node.(DataFlow::ResultNode).getRoot() = f and
-    ret.getNumExpr() < f.getType().getNumResult()
+  // Why: `return client.Do(req)` names no single result
+  exists(ReturnStmt ret |
+    node = DataFlow::exprNode(ret.getExpr()).(DataFlow::CallNode).getResult(_)
+  )
+  or
+  exists(ReturnStmt ret | ret.getNumExpr() = 0 |
+    node.(DataFlow::ResultNode).getRoot() = ret.getEnclosingFunction()
   )
 }
 
@@ -89,7 +91,8 @@ module CredentialConfig implements DataFlow::StateConfigSig {
   predicate isAdditionalFlowStep(
     DataFlow::Node pred, FlowState predState, DataFlow::Node succ, FlowState succState
   ) {
-    predState = succState and nonNilStep(pred, succ)
+    predState = succState and
+    (nonNilStep(pred, succ) or tailStep(pred, succ))
     or
     predState = TText() and succState = TText() and textStep(pred, succ)
     or
