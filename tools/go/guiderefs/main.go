@@ -212,22 +212,38 @@ func unescape(text string) string {
 	return escaped.ReplaceAllString(text, "$1")
 }
 
-// pageName matches the upstream folder and the page name after it, at the start of a line or after a character that cannot belong to a folder name.
-// The second group holds the text that follows without a space or a closing mark, such as "{service}.md" or "</td".
-var pageName = regexp.MustCompile(`(?i)(?:^|[^\dA-Za-z-])(docs/upstream/(?:<[\w-]+>|[\w./*-])*)([^\s)\]>"'\x60,;:!?#|\\&]*)`)
+// folderName matches the upstream folder at the start of a text or after a character that cannot belong to a folder name.
+var folderName = regexp.MustCompile(`(?i)(?:^|[^\dA-Za-z-])(docs/upstream/)`)
+
+// fileName matches a Markdown file name, the full page placeholder or the glob at the start of a text, up to the first ".md".
+var fileName = regexp.MustCompile(`^(?:<category>-<service>|\*|[\w.-]+?)\.md`)
+
+// gluedText matches the text behind the folder that a finding shows, up to a space or a closing mark.
+var gluedText = regexp.MustCompile("^(?:<[\\w-]+>|[^\\s)\\]>\"'`,;:!?#|\\\\&])*")
+
+// nameMarks matches sentence and emphasis marks, which can also stand inside a file name.
+var nameMarks = regexp.MustCompile(`^[._*~-]+`)
+
+// openTag matches a word in angle brackets: an HTML tag, or a placeholder when the second group holds more of a name behind it.
+var openTag = regexp.MustCompile(`^<([\w-]+)>(\.\w|/|-[\w<])?`)
 
 // checkReferences checks every upstream page named in body, and returns the number of names. The bare folder names no page.
 func checkReferences(file, body string, pages map[string]bool, findings *[]finding) int {
 	count := 0
 	for lineNo, line := range strings.Split(body, "\n") {
 		// Why: a reader sees an escape or a character reference as the character it stands for.
-		for _, match := range pageName.FindAllStringSubmatch(html.UnescapeString(unescape(line)), -1) {
-			ref := referenceName(match[1], match[2])
-			if ref == upstreamDir {
+		rest := html.UnescapeString(unescape(line))
+		for at := folderName.FindStringSubmatchIndex(rest); at != nil; at = folderName.FindStringSubmatchIndex(rest) {
+			folder := rest[at[2]:at[3]]
+			rest = rest[at[3]:]
+			name := pageReference(rest)
+			// Why: the search goes on directly behind the name, so a second name glued to the first one is read too.
+			rest = rest[len(name):]
+			if name == "" && folder == upstreamDir {
 				continue
 			}
 			count++
-			if !validReference(ref, pages) {
+			if ref := folder + name; !validReference(ref, pages) {
 				*findings = append(*findings, finding{file: file, line: lineNo + 1, what: fmt.Sprintf("reference to %.200s is not a tracked upstream page or exact placeholder", ref), fix: "use a tracked flat page, docs/upstream/<category>-<service>.md, or docs/upstream/*.md"})
 			}
 		}
@@ -235,18 +251,34 @@ func checkReferences(file, body string, pages map[string]bool, findings *[]findi
 	return count
 }
 
-// referenceName returns the page name in name, with the text after it when that text continues the name.
-func referenceName(name, after string) string {
-	// Why: an HTML tag can stand directly behind a page name; the pattern reads it as a placeholder.
-	if at := strings.Index(name, ".md<"); at >= 0 {
-		name, after = name[:at+len(".md")], name[at+len(".md"):]+after
+// pageReference returns the name at the start of text, which follows the folder: a file name that ends there, "" for the bare folder,
+// or else all glued text, which is no valid name.
+func pageReference(text string) string {
+	if name := fileName.FindString(text); name != "" && nameEnds(text[len(name):]) {
+		return name
 	}
-	first, _ := utf8.DecodeRuneInString(after)
-	if unicode.IsLetter(first) || unicode.IsDigit(first) || strings.ContainsRune("{$%+=@", first) || strings.Contains(strings.ToLower(after), ".md") {
-		return name + after
+	tag := openTag.FindStringSubmatch(text)
+	placeholder := tag != nil && !strings.EqualFold(tag[1], "br")
+	glob := strings.HasPrefix(text, "*") && !nameEnds(strings.TrimLeft(text, "*"))
+	brackets := strings.HasPrefix(text, "[") || strings.HasPrefix(text, "(")
+	if !placeholder && !glob && !brackets && nameEnds(text) {
+		return ""
 	}
-	// Why: a sentence end or an emphasis mark can follow the name.
-	return strings.TrimRight(name, ".*_")
+	return gluedText.FindString(text)
+}
+
+// nameEnds reports whether a file name directly before text is complete, so that text does not continue the name.
+func nameEnds(text string) bool {
+	marks := nameMarks.FindString(text)
+	if strings.HasPrefix(marks, "*") || strings.HasPrefix(marks, "~~") {
+		return true
+	}
+	text = text[len(marks):]
+	if tag := openTag.FindStringSubmatch(text); tag != nil {
+		return tag[2] == ""
+	}
+	next, _ := utf8.DecodeRuneInString(text)
+	return !unicode.IsLetter(next) && !unicode.IsDigit(next) && !strings.ContainsRune("/{$%+=@", next)
 }
 
 // validReference accepts tracked flat pages and the two documented reference forms.
@@ -283,18 +315,11 @@ func hasHandoff(line string) bool {
 	return found && strings.IndexFunc(after, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) == 0
 }
 
-// hasDirectLedgerPath reports whether any path on a line names a Markdown file directly under .workingdir.
+// hasDirectLedgerPath reports whether a line names a Markdown file directly under .workingdir.
 func hasDirectLedgerPath(line string) bool {
 	const folder = ".workingdir/"
-	paths := strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune("` \t),;\"'<>]|", r) })
-	for _, text := range paths {
-		// Why: only the last folder name in a path can stand directly before the file name.
-		at := strings.LastIndex(text, folder)
-		if at < 0 {
-			continue
-		}
-		name := strings.TrimRight(text[at+len(folder):], ".:)")
-		if len(name) > len(".md") && strings.HasSuffix(name, ".md") && !strings.Contains(name, "/") {
+	for _, text := range strings.Split(line, folder)[1:] {
+		if name := fileName.FindString(text); name != "" && nameEnds(text[len(name):]) {
 			return true
 		}
 	}

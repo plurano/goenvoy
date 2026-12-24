@@ -157,6 +157,7 @@ const GOOD = {
   mail_address_in_text: ["docs/a.md", "Write to a@example.test or <b@example.test>."],
   from_root: ["docs/a.md", "[x](/docs/upstream/arr-good.md)"],
   footnote: ["a.md", "a[^1]\n\n[^1]: [x](docs/)"],
+  image_in_address: ["docs/a.md", "![x](data:image/png;base64,AA==)"],
   own_anchor: ["docs/a.md", "[x](#page) [y](?plain=1)"],
   web_address: ["docs/a.md", "[x](https://example.test/upstream/arr-nope.md)"],
   web_address_with_user: ["docs/a.md", "[x](https://a@example.test/x)"],
@@ -226,7 +227,9 @@ test("a file that keeps the parser busy ends in an error", () => {
 });
 
 test("the command reports findings with status 1 and errors with status 2", () => {
-  const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
+  // Why: a Git hook exports GIT_DIR; the command must still read the given repository.
+  const env = { ...process.env, GIT_DIR: path.join(plant({ "b.md": "[x](docs/)\n" }), ".git") };
+  const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", env });
   const bad = run(plant({ "a.md": "[x](nope.md)\n" }));
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /"a\.md": "nope\.md" leads to no tracked file or folder/u);

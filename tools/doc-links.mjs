@@ -3,7 +3,7 @@
 // micromark renders CommonMark with GitHub tables and footnotes; parse5 reads the tags of the result, so raw HTML counts too.
 // Both parsers come from the lock file of the Markdown gate, tools/markdownlint/package-lock.json.
 // Read: href, src, srcset and poster of every tag. Not checked: anchors, web addresses, a link definition or footnote that no
-// text uses, and where a tracked symlink leads.
+// text uses, and where a tracked symlink leads. script, style and textarea count as text, because GitHub shows these tags as text.
 // usage: node tools/doc-links.mjs [repository]
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -18,6 +18,7 @@ const SELF = fileURLToPath(import.meta.url);
 const LOCK_DIR = path.join(path.dirname(SELF), "markdownlint");
 const INSTALL_TIMEOUT_MS = 300_000;
 const SCAN_TIMEOUT_MS = 120_000;
+const GIT_TIMEOUT_MS = 30_000;
 const MAX_GIT_BYTES = 64 * 1024 * 1024;
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_PRINTED = 100;
@@ -25,7 +26,7 @@ const SYMLINK = "120000";
 const SUBMODULE = "160000";
 const TARGET_ATTRIBUTES = new Set(["href", "src", "poster", "xlink:href"]);
 // Why: an allow list, so a mistyped scheme or a file: address fails instead of passing as a web address.
-const OUTSIDE_SCHEMES = new Set(["http:", "https:", "mailto:"]);
+const OUTSIDE_SCHEMES = new Set(["http:", "https:", "mailto:", "data:"]);
 // Why: a random folder shows a link that leaves the repository, even one that comes back by name.
 const ORIGIN = "https://repository.invalid";
 const TOP = `/${randomUUID()}/`;
@@ -42,6 +43,13 @@ export const EXCEPTIONS = Object.freeze([
     until: "2027-04-23",
   },
 ]);
+
+/** Run Git in a folder and return its output. */
+function git(folder, ...args) {
+  // Why: a Git hook exports GIT_DIR and GIT_INDEX_FILE, which would point Git at another tree than the given folder.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  return execFileSync("git", ["-C", folder, ...args], { env, encoding: "utf8", maxBuffer: MAX_GIT_BYTES, timeout: GIT_TIMEOUT_MS });
+}
 
 /** Install the locked parsers into an empty folder. */
 export function installParsers(folder) {
@@ -146,7 +154,7 @@ export function problem(file, target, tracked) {
 
 /** List the tracked files and folders, and the Markdown files to read. */
 export function trackedPaths(root) {
-  const output = execFileSync("git", ["-C", root, "ls-files", "-z", "--stage"], { maxBuffer: MAX_GIT_BYTES }).toString();
+  const output = git(root, "ls-files", "-z", "--stage");
   const files = new Set();
   const folders = new Set([""]);
   const markdown = [];
@@ -240,7 +248,7 @@ function main(args) {
     throw new Error("usage: node tools/doc-links.mjs [repository]");
   }
   const start = args[0] ?? path.dirname(SELF);
-  const root = execFileSync("git", ["-C", start, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).replace(/\n$/u, "");
+  const root = git(start, "rev-parse", "--show-toplevel").replace(/\n$/u, "");
   const folder = mkdtempSync(path.join(tmpdir(), "doc-links-"));
   try {
     installParsers(folder);

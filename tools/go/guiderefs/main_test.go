@@ -107,10 +107,59 @@ func TestRunMarkedPageText(t *testing.T) {
 	})
 }
 
+// TestRunGluedPageText covers names, tags and marks with no space between them.
+func TestRunGluedPageText(t *testing.T) {
+	t.Parallel()
+	runCases(t, []runCase{
+		{name: "wrong_after_break_tag", tracked: withDoc(`docs/upstream/foo.md<br>docs/upstream/nope`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope is not"}},
+		{name: "good_after_break_tag", tracked: withDoc(`docs/upstream/foo.md<br>docs/upstream/<category>-<service>.md`), wantOut: []string{", 2 reference(s) checked"}},
+		{name: "wrong_after_cell_tag", tracked: withDoc(`docs/upstream/foo.md<td>docs/upstream/nope`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope is not"}},
+		{name: "good_after_cell_tag", tracked: withDoc(`docs/upstream/foo.md<td>docs/upstream/<category>-<service>.md`), wantOut: []string{", 2 reference(s) checked"}},
+		{name: "wrong_after_end_tag", tracked: withDoc(`docs/upstream/foo.md</td><td>docs/upstream/nope`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope is not"}},
+		{name: "good_after_end_tag", tracked: withDoc(`docs/upstream/foo.md</td><td>docs/upstream/<category>-<service>.md`), wantOut: []string{", 2 reference(s) checked"}},
+		{name: "wrong_after_dash", tracked: withDoc(`docs/upstream/foo.md—docs/upstream/nope`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope is not"}},
+		{name: "good_after_dash", tracked: withDoc(`docs/upstream/foo.md—docs/upstream/<category>-<service>.md`), wantOut: []string{", 2 reference(s) checked"}},
+		{name: "wrong_after_ellipsis", tracked: withDoc(`docs/upstream/foo.md…docs/upstream/nope`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope is not"}},
+		{name: "good_after_ellipsis", tracked: withDoc(`docs/upstream/foo.md…docs/upstream/<category>-<service>.md`), wantOut: []string{", 2 reference(s) checked"}},
+		{name: "wrong_after_slash_in_quotes", tracked: withDoc(`docs/upstream/foo.md”/“docs/upstream/nope`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope is not"}},
+		{name: "good_after_slash_in_quotes", tracked: withDoc(`docs/upstream/foo.md”/“docs/upstream/<category>-<service>.md`), wantOut: []string{", 2 reference(s) checked"}},
+		{name: "wrong_after_comma", tracked: withDoc(`docs/upstream/foo.md,docs/upstream/nope`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope is not"}},
+		{name: "good_after_comma", tracked: withDoc(`docs/upstream/foo.md,docs/upstream/<category>-<service>.md`), wantOut: []string{", 2 reference(s) checked"}},
+		{name: "wrong_after_comma_and_address", tracked: withDoc(`docs/upstream/foo.md,https://example.test/docs/upstream/nope`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope is not"}},
+		{name: "good_after_comma_and_address", tracked: withDoc(`docs/upstream/foo.md,https://example.test/docs/upstream/<category>-<service>.md`), wantOut: []string{", 2 reference(s) checked"}},
+		{name: "wrong_after_tag_and_steps", tracked: withDoc(`docs/upstream/foo.md<br>../docs/upstream/nope`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope is not"}},
+		{name: "good_after_tag_and_steps", tracked: withDoc(`docs/upstream/foo.md<br>../docs/upstream/<category>-<service>.md`), wantOut: []string{", 2 reference(s) checked"}},
+		{name: "wrong_after_strong_and_slash", tracked: withDoc(`docs/upstream/foo.md**/**docs/upstream/nope`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope is not"}},
+		{name: "good_after_strong_and_slash", tracked: withDoc(`docs/upstream/foo.md**/**docs/upstream/<category>-<service>.md`), wantOut: []string{", 2 reference(s) checked"}},
+		{name: "wrong_after_arrow", tracked: withDoc(`docs/upstream/foo.md→docs/upstream/nope`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope is not"}},
+		{name: "good_after_arrow", tracked: withDoc(`docs/upstream/foo.md→docs/upstream/<category>-<service>.md`), wantOut: []string{", 2 reference(s) checked"}},
+		{name: "other_file_after_tag", tracked: withDoc(`docs/upstream/foo.md<br>README.md`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "other_file_after_dash", tracked: withDoc(`docs/upstream/foo.md—see README.md`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "page_as_folder", tracked: withDoc(`docs/upstream/foo.md/docs/upstream/foo.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/foo.md/docs/upstream/foo.md is not"}},
+		{name: "placeholder_without_suffix", tracked: withDoc(`docs/upstream/<service>`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/<service> is not"}},
+		{name: "placeholder_after_page", tracked: withDoc(`docs/upstream/foo.md-<service>.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/foo.md-<service>.md is not"}},
+		{name: "glob_of_other_files", tracked: withDoc(`docs/upstream/*.txt`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/*.txt is not"}},
+		{name: "glob_with_name", tracked: withDoc(`docs/upstream/*foo`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/*foo is not"}},
+		{name: "folder_before_tag", tracked: withDoc(`docs/upstream/<br>next, <td>docs/upstream/</td> and **docs/upstream/**`), wantOut: []string{", 0 reference(s) checked"}},
+		{name: "square_brackets", tracked: withDoc(`docs/upstream/[service].md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/[service is not"}},
+		{name: "round_brackets", tracked: withDoc(`docs/upstream/(service).md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/(service is not"}},
+		{name: "placeholder_glued_to_page", tracked: withDoc(`docs/upstream/foo.md<category>-<service>.md`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/foo.md<category>-<service>.md is not"}},
+		{name: "text_after_struck", tracked: withDoc(`~~docs/upstream/foo.md~~next`), wantOut: []string{", 1 reference(s) checked"}},
+		{name: "folder_letter_case", tracked: withDoc(`Pages live in docs/Upstream/ here`), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/Upstream/ is not"}},
+	})
+}
+
 // TestRunLedgerForms checks quoted and escaped ledger paths, and the text after the read-only marker.
 func TestRunLedgerForms(t *testing.T) {
 	t.Parallel()
 	runCases(t, []runCase{
+		{name: "readonly_strong", tracked: readonlyFiles("- append to **.workingdir/STATE.md** same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
+		{name: "readonly_emphasis", tracked: readonlyFiles("- append to _.workingdir/STATE.md_ same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
+		{name: "readonly_exclamation", tracked: readonlyFiles("- append to .workingdir/STATE.md! same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
+		{name: "readonly_dash", tracked: readonlyFiles("- append to .workingdir/STATE.md—append same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
+		{name: "readonly_curly", tracked: readonlyFiles("- append to “.workingdir/STATE.md” same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
+		{name: "readonly_second", tracked: readonlyFiles("- append to .workingdir/evidence/a.md—.workingdir/STATE.md same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
+		{name: "readonly_other_suffix", tracked: readonlyFiles("- read .workingdir/STATE.md.bak first.\n"), wantOut: []string{", 0 reference(s) checked"}},
 		{name: "readonly_linked_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session -> [report it](#reporting).\n"), wantOut: []string{", 0 reference(s) checked"}},
 		{name: "readonly_empty_link_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session -> [](report.md).\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
 		{name: "readonly_empty_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session ->\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
