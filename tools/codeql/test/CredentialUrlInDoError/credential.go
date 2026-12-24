@@ -2,6 +2,8 @@ package fixture
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -22,9 +24,10 @@ type keyClient struct {
 // redactError stands for a module redactor.
 func (c *keyClient) redactError(error) error { return errors.New("withheld") }
 
-// querySet exercises a credential set under a parameter name no list guesses.
+// querySet exercises the hash of a credential, set under a parameter name no list guesses.
 func (c *keyClient) querySet(ctx context.Context, params url.Values) error {
-	params.Set("y", c.apiKey)
+	sum := md5.Sum([]byte(c.apiKey))
+	params.Set("y", hex.EncodeToString(sum[:]))
 	u := c.base + "/x?" + params.Encode()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	resp, err := c.http.Do(req)

@@ -39,6 +39,12 @@ predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
     pred = call.getArgument(1) and
     succ.(DataFlow::PostUpdateNode).getPreUpdateNode() = call.getReceiver()
   )
+  or
+  // Why: a server accepts the hash or encoding of a credential in its place
+  exists(DataFlow::CallNode call, string name | name = call.getTarget().getQualifiedName() |
+    name.regexpMatch("(crypto|encoding)/.*\\.(Sum.*|EncodeToString)") and
+    pred = call.getArgument(0) and succ = call.getResult()
+  )
 }
 
 /**
