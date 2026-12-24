@@ -28,11 +28,8 @@ jobs:
       security-events: write
       id-token: write
     steps:
-      # Why: scorecard-action refuses a merge group ref (options.Validate: only the default branch), so the scan stays on the pull request and on main.
-      - name: State where a merge group was scanned
-        if: github.event_name == 'merge_group'
-        run: 'echo "Merge group: Scorecard ran on the pull request and runs again on main."'
-      - if: github.event_name != 'merge_group'
+      # Why: scorecard-action refuses a merge group ref, and the Scorecard API refuses results from a job with a run step, so this step name is the statement.
+      - name: Check out (a merge group stops here, its scan was decided on the pull request)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false

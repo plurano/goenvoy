@@ -97,7 +97,7 @@ func mergeGroupCases() []checkCase {
 		{name: "merge_group_missing_scalar", files: on(" pull_request"), wantErr: "1 finding(s)", want: missing},
 		{name: "merge_group_only", files: on(" merge_group"), wantErr: "1 finding(s)", want: "no pull_request trigger"},
 		{
-			name: "merge_group_as_filter_value", files: on("\n  pull_request:\n  push: merge_group\n"),
+			name: "merge_group_as_filter_value", files: on("\n  push: merge_group\n  pull_request:\n"),
 			wantErr: "1 finding(s)", want: missing,
 		},
 		{
@@ -108,6 +108,27 @@ func mergeGroupCases() []checkCase {
 			name: "merge_group_filter_alias", files: on("\n  push: &f\n    branches: [main]\n  pull_request:\n  merge_group: *f\n"),
 			wantErr: "1 finding(s)", want: "merge_group filter set",
 		},
+	}
+}
+
+// scorecardCases are Scorecard jobs: one step outside the Scorecard API list costs the job its published results.
+func scorecardCases() []checkCase {
+	steps := func(list string) map[string]string {
+		wf := "on: [pull_request, merge_group]\njobs:\n  s:\n    name: CI success\n    steps: [" + list + "]\n"
+		return map[string]string{rulesetPath: protected(), ciPath: wf}
+	}
+	const (
+		scan    = "{uses: ossf/scorecard-action@v2}"
+		refused = "is not on the Scorecard API list"
+	)
+	allowed := "{uses: actions/checkout@v7}, {uses: actions/create-github-app-token@v3}, {uses: step-security/harden-runner@v2}, " +
+		scan + ", {uses: actions/upload-artifact@v7}, {uses: github/codeql-action/upload-sarif@v4}"
+	return []checkCase{
+		{name: "scorecard_allowed_steps", files: steps(allowed), want: "1 required check(s)"},
+		{name: "scorecard_run_before", files: steps("{if: false, run: 'true'}, " + scan), wantErr: "1 finding(s)", want: "step 1 " + refused},
+		{name: "scorecard_run_after", files: steps(scan + ", {run: 'true'}"), wantErr: "1 finding(s)", want: "step 2 " + refused},
+		{name: "scorecard_other_action", files: steps(scan + ", {uses: actions/cache@v5}"), wantErr: "1 finding(s)", want: "step 2 " + refused},
+		{name: "no_scorecard_run_step", files: steps("{uses: actions/checkout@v7}, {run: 'true'}"), want: "1 required check(s)"},
 	}
 }
 
@@ -271,7 +292,7 @@ func errorCases() []checkCase {
 func TestCheck(t *testing.T) {
 	t.Parallel()
 	var cases []checkCase
-	for _, group := range [][]checkCase{triggerCases(), mergeGroupCases(), findingCases(), typesCases(), producerCases(), scopeCases(), errorCases()} {
+	for _, group := range [][]checkCase{triggerCases(), mergeGroupCases(), scorecardCases(), findingCases(), typesCases(), producerCases(), scopeCases(), errorCases()} {
 		cases = append(cases, group...)
 	}
 	names := map[string]bool{}
