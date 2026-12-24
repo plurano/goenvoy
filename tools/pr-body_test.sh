@@ -306,6 +306,14 @@ sed 's|arr/lidarr|.github/workflows|; /^- \[x\] `.github\/workflows`$/a\
 - [x] `.github/actions/install-release-tools`' "$WORK/renovate-notes.md" > "$WORK/renovate-multiple.md"
 printf '%s\n' .github/workflows/ci.yml .github/actions/install-release-tools/action.yml > "$CHANGED"
 expect_pass 'Renovate multiple ticked directories in scope' bash "$CHECK" --changed-files "$CHANGED" "$WORK/renovate-multiple.md"
+# Why: Renovate writes notes once per package version, so a group that spans directories ticks only some of them (PR 511).
+printf '%s\n' arr/lidarr/go.mod metadata/tracking/trakt/go.mod > "$CHANGED"
+expect_status 'Renovate group without its own tick rejected' 1 'metadata/tracking/trakt/go.mod lies outside the ticked modules' bash "$CHECK" --changed-files "$CHANGED" "$WORK/renovate-notes.md"
+for group in 'github actions' 'goenvoy modules' 'go directive'; do
+  group_notes=$(jq -r --arg group "$group" '[.packageRules[] | select(.groupName == $group) | .prBodyNotes // [] | .[]] | join("\n\n")' "$REPO_ROOT/renovate.json")
+  renovate_notes_body "$WORK/renovate-group.md" "$renovate_notes"$'\n\n'"$group_notes"
+  expect_pass "Renovate group '$group' covers every directory" bash "$CHECK" --changed-files "$CHANGED" "$WORK/renovate-group.md"
+done
 # Why: prove the configured notes fail closed when the go.work checklist item is removed.
 renovate_notes_without_go_work=$(jq -r '.prBodyNotes |= map(sub("\n- \\[ \\] `go.work` updated if new module added"; "")) | .prBodyNotes | join("\n\n")' "$REPO_ROOT/renovate.json" | sed 's|{{#if packageFileDir}}{{packageFileDir}}{{else}}(repository root){{/if}}|arr/lidarr|g')
 renovate_notes_body "$WORK/renovate-notes-no-go-work.md" "$renovate_notes_without_go_work"
