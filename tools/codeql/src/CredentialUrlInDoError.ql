@@ -47,7 +47,7 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     state = TText() and
     node.(DataFlow::FieldReadNode)
         .getFieldName()
-        .regexpMatch("(?i)\\w*(api_?key|password|passwd|secret|token)")
+        .regexpMatch("(?i)(?!\\w*(page|cursor|continuation|sync)_?token)\\w*(api_?key|password|passwd|secret|token)")
   }
 
   predicate isSink(DataFlow::Node node, FlowState state) {
@@ -62,7 +62,9 @@ module CredentialConfig implements DataFlow::StateConfigSig {
         call.getTarget().getPackage().getPath() = ["log", "log/slog"]
         or
         // Why: a function value, such as a logger hook
-        call.getCall().getCalleeExpr().(Ident).refersTo(any(Variable v))
+        exists(Expr callee | callee = call.getCall().getCalleeExpr() |
+          [callee, callee.(SelectorExpr).getSelector()].(Ident).refersTo(any(Variable v))
+        )
       )
     )
   }
@@ -124,6 +126,15 @@ module CredentialConfig implements DataFlow::StateConfigSig {
       or
       exists(DataFlow::CallNode call |
         buildsError(call) and pred = call.getASyntacticArgument() and succ = call.getResult()
+      )
+      or
+      // Why: the literal that holds the error is returned in its place
+      exists(StructLit literal |
+        pred.asExpr() = literal.getAnElement().stripParens() or
+        pred.asExpr() = literal.getAnElement().(KeyValueExpr).getValue()
+      |
+        succ.asExpr() = literal or
+        succ.(DataFlow::AddressOperationNode).getOperand().asExpr() = literal
       )
       or
       exists(DataFlow::MethodCallNode call |
