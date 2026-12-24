@@ -40,3 +40,101 @@ func (c *keyClient) requestReplaced(ctx context.Context) error {
 	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
 	return send()
 }
+
+// callsRedacted returns the clean error of closeRedacted.
+func (c *keyClient) callsRedacted(ctx context.Context) error {
+	err := c.closeRedacted(ctx)
+	return err
+}
+
+// closeRaw joins the Do error in the deferred closure.
+func (c *keyClient) closeRaw(ctx context.Context) (err error) {
+	defer func() {
+		err = errors.Join(err, errors.New("closed")) // $ Alert
+	}()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err = c.http.Do(req)
+	return err // $ Alert
+}
+
+// requestCaptured sends a request from outside the closure.
+func (c *keyClient) requestCaptured(ctx context.Context, retry func(func() error) error) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	return retry(func() error {
+		_, err := c.http.Do(req)
+		return err // $ Alert
+	})
+}
+
+// requestHeld runs the closure while the captured request is held.
+func (c *keyClient) requestHeld(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	send := func() error {
+		_, err := c.http.Do(req)
+		return err // $ Alert
+	}
+	if err := send(); err != nil {
+		return c.redactError(err)
+	}
+	return nil
+}
+
+// nested sends the request from a closure inside a closure.
+func (c *keyClient) nested(ctx context.Context, retry func(func() error) error) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	return retry(func() error {
+		return retry(func() error {
+			_, err := c.http.Do(req)
+			return err // $ Alert
+		})
+	})
+}
+
+// viaParam sends a request that is a captured parameter.
+func (c *keyClient) viaParam(req *http.Request, retry func(func() error) error) error {
+	return retry(func() error {
+		_, err := c.http.Do(req)
+		return err // $ Alert
+	})
+}
+
+// startsParam hands a request with a credential to viaParam.
+func (c *keyClient) startsParam(ctx context.Context, retry func(func() error) error) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	return c.viaParam(req, retry)
+}
+
+// calledAndPassed passes the closure on before it replaces the request.
+func (c *keyClient) calledAndPassed(ctx context.Context, retry func(func() error) error) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	send := func() error {
+		_, err := c.http.Do(req)
+		return err // $ Alert
+	}
+	if err := retry(send); err != nil {
+		return nil
+	}
+	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	return send() // $ Alert
+}
+
+// writtenLater sets the request after it creates the closure.
+func (c *keyClient) writtenLater(ctx context.Context) error {
+	var req *http.Request
+	send := func() error {
+		_, err := c.http.Do(req)
+		return err // $ Alert
+	}
+	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	return send() // $ Alert
+}
+
+// immediate calls the closure where it stands.
+func (c *keyClient) immediate(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	err := func() error {
+		_, err := c.http.Do(req)
+		return err // $ Alert
+	}()
+	return err // $ Alert
+}

@@ -72,7 +72,7 @@ module CredentialConfig implements DataFlow::StateConfigSig {
   predicate isBarrier(DataFlow::Node node) {
     holdsNoText(node)
     or
-    // Why: the library ignores the order of writes to a captured variable, so none is followed yet
+    // Why: `captureStep` replaces the unordered flow through a captured variable
     node = DataFlow::ssaNode(any(SsaUncertainWrite u))
     or
     isRedactor(node.(DataFlow::CallNode).getTarget())
@@ -97,6 +97,8 @@ module CredentialConfig implements DataFlow::StateConfigSig {
   predicate isAdditionalFlowStep(
     DataFlow::Node pred, FlowState predState, DataFlow::Node succ, FlowState succState
   ) {
+    predState = succState and captureStep(pred, succ)
+    or
     predState = succState and nonNilStep(pred, succ)
     or
     predState = TText() and succState = TText() and textStep(pred, succ)

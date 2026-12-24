@@ -110,3 +110,71 @@ predicate nonNilStep(DataFlow::Node pred, DataFlow::Node succ) {
     reachesTest(pred, test) and nextNonNil(test, succ) and not isNilTest(succ)
   )
 }
+
+/** Holds if the captured variable `v`, written at `write`, still holds that value at `node`. */
+private predicate stillHolds(IR::Instruction write, SsaSourceVariable v, ControlFlow::Node node) {
+  v.isCaptured() and write.writes(v, _) and node = write
+  or
+  exists(ControlFlow::Node previous |
+    stillHolds(write, v, previous) and
+    node = previous.getASuccessor() and
+    not node.(IR::Instruction).writes(v, _) and
+    not exists(EqualityTestExpr test | testsNil(test, v, _) and startsBranch(node, test, true))
+  )
+}
+
+/** Holds if `call` runs the closure `f` where it stands. */
+private predicate runsAt(FuncLit f, CallExpr call) {
+  DataFlow::localFlow(DataFlow::exprNode(f), DataFlow::exprNode(call.getCalleeExpr())) and
+  not call = any(DeferStmt s).getCall() and
+  not call = any(GoStmt s).getCall()
+}
+
+/** Holds if `f` may also run elsewhere, such as in a function that receives it. */
+private predicate escapes(FuncLit f) {
+  not runsAt(f, _)
+  or
+  exists(Ident use | DataFlow::localFlow(DataFlow::exprNode(f), DataFlow::exprNode(use)) |
+    use = any(SsaSourceVariable v | v.isCaptured()).getAReference() or
+    not exists(CallExpr call | runsAt(f, call) and use = call.getCalleeExpr())
+  )
+}
+
+/** Holds if the value that `pred` writes to a captured variable can be read at `succ`. */
+predicate captureStep(DataFlow::Node pred, DataFlow::Node succ) {
+  exists(
+    SsaExplicitWrite write, SsaUncertainWrite read, SsaSourceVariable v, BasicBlock block, int i
+  |
+    v = write.getSourceVariable() and
+    read.definesAt(v, block, i) and
+    // Why: the definition, because a captured parameter has no right-hand side
+    pred = DataFlow::ssaNode(write) and
+    (
+      DataFlow::localFlowStep(DataFlow::ssaNode(read), succ) or
+      nonNilStep(DataFlow::ssaNode(read), succ)
+    )
+  |
+    stillHolds(write.getDefinition(), v, block.getNode(i))
+    or
+    write.getBasicBlock().getScope() != block.getScope() and
+    (
+      write.getBasicBlock().getScope() != v.getDeclaringFunction()
+      or
+      // Why: `f` is the closure next to the write, and the read can be in a closure inside it
+      exists(FuncLit f |
+        f = block.getScope().getEnclosingFunction*() and
+        f.getEnclosingFunction() = v.getDeclaringFunction()
+      |
+        exists(CallExpr call | runsAt(f, call) |
+          stillHolds(write.getDefinition(), v, IR::evalExprInstruction(call))
+        )
+        or
+        escapes(f) and
+        exists(ControlFlow::Node closure | closure = IR::evalExprInstruction(f) |
+          stillHolds(write.getDefinition(), v, closure) or
+          closure.getASuccessor+() = write.getDefinition()
+        )
+      )
+    )
+  )
+}
