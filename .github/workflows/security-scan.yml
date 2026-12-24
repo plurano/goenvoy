@@ -69,8 +69,7 @@ jobs:
           sarif_file: semgrep.sarif
           category: semgrep
 
-      # CodeQL follows types and data flow, so it finds what the Semgrep rules cannot: a credential in a
-      # request URL that reaches an error through helpers, closures and later assignments.
+      # CodeQL follows a credential in a request URL through helpers and closures to a returned error.
       # Why: a separate job would add a required status context that the live ruleset does not carry.
       - uses: ./.github/actions/setup-tools-go
       - id: codeql
