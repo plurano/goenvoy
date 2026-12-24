@@ -169,7 +169,7 @@ func markdownFiles(files []string) []string {
 	return selected
 }
 
-// readFile returns a file with LF line endings. It rejects symlinks, missing files, and files over the configured size bound.
+// readFile returns a file with LF line endings and without NUL. It rejects symlinks, missing files, and files over the configured size bound.
 func readFile(root *os.Root, file string) (body string, err error) {
 	info, err := root.Lstat(file)
 	if err != nil {
@@ -194,8 +194,8 @@ func readFile(root *os.Root, file string) (body string, err error) {
 	if len(data) > maxFileBytes {
 		return "", fmt.Errorf("tracked file %s exceeds %d bytes", file, maxFileBytes)
 	}
-	// Why: Markdown also ends a line at CRLF and at a bare CR.
-	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(string(data)), nil
+	// Why: Markdown also ends a line at CRLF and at a bare CR, and shows NUL as the replacement character.
+	return strings.NewReplacer("\r\n", "\n", "\r", "\n", "\x00", "\uFFFD").Replace(string(data)), nil
 }
 
 // finding describes one file-and-line diagnostic.
@@ -212,8 +212,8 @@ func unescape(text string) string {
 	return escaped.ReplaceAllString(text, "$1")
 }
 
-// nameGoesOn stands behind a mark that is part of a page name. The word joiner is invisible, so no name shows it.
-const nameGoesOn = "\u2060"
+// nameGoesOn stands behind a mark that is part of a page name. readFile leaves no NUL in a file, so only checkReferences sets it.
+const nameGoesOn = "\x00"
 
 // escapedMark matches an escaped sentence or emphasis mark directly behind a page name.
 var escapedMark = regexp.MustCompile(`(\.md)\\([._*~-])`)
