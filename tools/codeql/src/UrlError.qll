@@ -23,6 +23,48 @@ predicate copiesRequest(DataFlow::MethodCallNode call, DataFlow::Node request) {
   request = call.getReceiver()
 }
 
+/** Gets `node`, the value it updates, or the pointer it dereferences. */
+private DataFlow::Node valueBehind(DataFlow::Node node) {
+  result = node or
+  result = valueBehind(node.(DataFlow::PostUpdateNode).getPreUpdateNode()) or
+  result = valueBehind(node.(DataFlow::PointerDereferenceNode).getOperand())
+}
+
+/** Holds if `text` is written to field `f` of `base`, and `after` is `base` with that text. */
+private predicate writesText(DataFlow::Node text, Field f, DataFlow::Node base, DataFlow::Node after) {
+  exists(Write write, DataFlow::Node written |
+    write.writesField(written, f, text) and
+    base = valueBehind(written) and
+    // a literal has no node after the update
+    (
+      after = written or
+      after.(DataFlow::AddressOperationNode).getOperand() = written or
+      after.(DataFlow::PostUpdateNode).getPreUpdateNode() = base
+    )
+  )
+}
+
+/** Holds if `text` is written to a part of the URL `base` that the error of Do repeats. */
+private predicate writesUrl(DataFlow::Node text, DataFlow::Node base, DataFlow::Node after) {
+  exists(Field f | writesText(text, f, base, after) |
+    f.hasQualifiedName("net/url", "URL", ["Host", "Opaque", "Path", "RawPath", "RawQuery"])
+  )
+}
+
+/** Holds if a write puts `text` into the URL of `request`. */
+predicate writesRequestUrl(DataFlow::Node text, DataFlow::Node request) {
+  exists(Field f | f.hasQualifiedName("net/http", "Request", "URL") |
+    writesText(text, f, _, request)
+    or
+    exists(DataFlow::FieldReadNode url, DataFlow::Node base |
+      url.getField() = f and
+      writesUrl(text, base, _) and
+      DataFlow::localFlow(url, base) and
+      request.(DataFlow::PostUpdateNode).getPreUpdateNode() = valueBehind(url.getBase())
+    )
+  )
+}
+
 /** Holds if a value of the type of `node` cannot repeat a text. */
 predicate holdsNoText(DataFlow::Node node) {
   exists(Type t | t = node.getType().getUnderlyingType() |
@@ -33,6 +75,8 @@ predicate holdsNoText(DataFlow::Node node) {
 /** Holds if text in `pred` is part of the text in `succ`. */
 predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
   TaintTracking::localTaintStep(pred, succ)
+  or
+  writesUrl(pred, _, succ)
   or
   exists(DataFlow::MethodCallNode call |
     call.getTarget().hasQualifiedName("net/url", "Values", ["Set", "Add"]) and

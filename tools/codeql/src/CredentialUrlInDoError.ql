@@ -99,7 +99,13 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     or
     predState = TText() and
     succState = TRequest() and
-    exists(DataFlow::CallNode call | isRequestConstructor(call, pred) and succ = call.getResult(0))
+    (
+      exists(DataFlow::CallNode call |
+        isRequestConstructor(call, pred) and succ = call.getResult(0)
+      )
+      or
+      writesRequestUrl(pred, succ)
+    )
     or
     predState = TRequest() and succState = TRequest() and copiesRequest(succ, pred)
     or
