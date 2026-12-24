@@ -37,13 +37,13 @@ func (c *keyClient) querySet(ctx context.Context, params url.Values) error {
 	return resp.Body.Close()
 }
 
-// redacted exercises an error that passes through the module redactor, and a later error that holds no URL.
+// redacted exercises an error that is wrapped before the module redactor, and a later error that holds no URL.
 func (c *keyClient) redacted(ctx context.Context, params url.Values) ([]byte, error) {
 	params.Set("apikey", c.apiKey)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?"+params.Encode(), http.NoBody)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request: %w", c.redactError(err))
+		return nil, fmt.Errorf("request: %w", c.redactError(fmt.Errorf("send: %w", errors.Join(err))))
 	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {

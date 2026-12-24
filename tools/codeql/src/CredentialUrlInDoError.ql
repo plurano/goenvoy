@@ -49,12 +49,9 @@ module CredentialConfig implements DataFlow::StateConfigSig {
   predicate isSink(DataFlow::Node node, FlowState state) {
     state = TError() and
     (
-      // Why: an error built in the return statement is reported at its argument
-      isReturned(node) and not buildsError(node)
+      isReturned(node)
       or
       exists(DataFlow::CallNode call | node = call.getASyntacticArgument() |
-        buildsError(call)
-        or
         call.getTarget().getPackage().getPath() = ["log", "log/slog"]
         or
         // Why: a function value, such as a logger hook
@@ -110,10 +107,6 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     succState = TError() and
     (
       TaintTracking::localTaintStep(pred, succ)
-      or
-      exists(DataFlow::CallNode call |
-        buildsError(call) and pred = call.getASyntacticArgument() and succ = call.getResult()
-      )
       or
       exists(DataFlow::MethodCallNode call |
         call.getCalleeName() = "Error" and pred = call.getReceiver() and succ = call.getResult()

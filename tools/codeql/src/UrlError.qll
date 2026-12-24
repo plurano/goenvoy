@@ -11,12 +11,6 @@ predicate isRequestConstructor(DataFlow::CallNode call, DataFlow::Node url) {
   call.getTarget().hasQualifiedName("net/http", "NewRequest") and url = call.getArgument(1)
 }
 
-/** Holds if `call` builds an error from its arguments. */
-predicate buildsError(DataFlow::CallNode call) {
-  call.getTarget().hasQualifiedName("fmt", "Errorf") or
-  call.getTarget().hasQualifiedName("errors", ["New", "Join"])
-}
-
 /** Holds if `call` derives a request that keeps the URL of `request`. */
 predicate copiesRequest(DataFlow::MethodCallNode call, DataFlow::Node request) {
   call.getTarget().hasQualifiedName("net/http", "Request", ["WithContext", "Clone"]) and
@@ -43,7 +37,8 @@ predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
   // Why: a server accepts the hash or encoding of a credential in its place
   exists(DataFlow::CallNode call, string name | name = call.getTarget().getQualifiedName() |
     name.regexpMatch("(crypto|encoding)/.*\\.(Sum.*|EncodeToString)") and
-    pred = call.getArgument(0) and succ = call.getResult()
+    pred = call.getArgument(0) and
+    succ = call.getResult()
   )
 }
 
