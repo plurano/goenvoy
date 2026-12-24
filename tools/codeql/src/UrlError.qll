@@ -134,7 +134,7 @@ predicate captureStep(DataFlow::Node pred, DataFlow::Node succ) {
     (
       write.getBasicBlock().getScope() != v.getDeclaringFunction()
       or
-      // the closure exists while the value is held, or existed before the write
+      // Why: the closure exists while the value is held, or existed before the write
       exists(ControlFlow::Node closure | closure = IR::evalExprInstruction(block.getScope()) |
         stillHolds(write.getDefinition(), v, closure) or
         closure.getASuccessor+() = write.getDefinition()

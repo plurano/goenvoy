@@ -32,7 +32,7 @@ predicate sendsRequest(DataFlow::MethodCallNode call, DataFlow::Node request) {
 predicate isReturned(DataFlow::Node node) {
   exists(ReturnStmt ret | node.asExpr() = ret.getAnExpr())
   or
-  // `return client.Do(req)` and a bare `return` name no single result expression
+  // Why: `return client.Do(req)` and a bare `return` name no single result expression
   exists(ReturnStmt ret, FuncDef f |
     ret.getEnclosingFunction() = f and
     node.(DataFlow::ResultNode).getRoot() = f and
@@ -53,7 +53,7 @@ module CredentialConfig implements DataFlow::StateConfigSig {
   predicate isSink(DataFlow::Node node, FlowState state) {
     state = TError() and
     (
-      // an error built in the return statement is reported at its argument
+      // Why: an error built in the return statement is reported at its argument
       isReturned(node) and not fromParameter(node) and not buildsError(node)
       or
       exists(DataFlow::CallNode call | node = call.getASyntacticArgument() |
@@ -61,7 +61,7 @@ module CredentialConfig implements DataFlow::StateConfigSig {
         or
         call.getTarget().getPackage().getPath() = ["log", "log/slog"]
         or
-        // a function value, such as a logger hook
+        // Why: a function value, such as a logger hook
         call.getCall().getCalleeExpr().(Ident).refersTo(any(Variable v))
       )
     )
@@ -72,16 +72,16 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     or
     redactor(node.(DataFlow::CallNode).getCalleeName())
     or
-    // reads follow each other in the data flow, so the parameter is the barrier, not the argument
+    // Why: reads follow each other in the data flow, so the parameter is the barrier, not the argument
     exists(FuncDef f | redactor(f.getName()) | node = DataFlow::parameterNode(f.getAParameter()))
     or
-    // `nonNilStep` leads past the test to the uses that a non-nil error reaches
+    // Why: `nonNilStep` leads past the test to the uses that a non-nil error reaches
     isNilTest(node)
     or
-    // `captureStep` replaces the unordered flow through a captured variable
+    // Why: `captureStep` replaces the unordered flow through a captured variable
     node = DataFlow::ssaNode(any(SsaUncertainWrite u))
     or
-    // the cause inside the *url.Error of Do holds no URL
+    // Why: the cause inside the *url.Error of Do holds no URL
     node.(DataFlow::FieldReadNode).getField().hasQualifiedName("net/url", "Error", ["Err", "Op"])
     or
     exists(DataFlow::CallNode unwrap, DataFlow::CallNode send |

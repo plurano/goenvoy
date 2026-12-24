@@ -3,7 +3,7 @@
 #   usage: tools/codeql.sh test         compare the fixtures with their `$ Alert` marks
 #          tools/codeql.sh learn        the same, and rewrite the .expected files
 #          tools/codeql.sh scan SARIF   scan the tracked non-test Go files of every module; a result fails the run
-# CODEQL names the CLI, by default codeql on PATH. Without a CLI the run is skipped by name;
+# CODEQL names the CLI, by default codeql on PATH. Without it or timeout(1) the run is skipped by name;
 # CODEQL_REQUIRED=1 makes that a failure.
 set -euo pipefail
 
@@ -19,16 +19,19 @@ esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 codeql="${CODEQL:-codeql}"
-if ! command -v "$codeql" >/dev/null; then
+for tool in "$codeql" timeout; do
+  command -v "$tool" >/dev/null && continue
   if [ "${CODEQL_REQUIRED:-0}" = 1 ]; then
-    echo "codeql.sh: CodeQL CLI not found: $codeql" >&2
+    echo "codeql.sh: $tool not found" >&2
     exit 1
   fi
-  echo "codeql.sh: $mode skipped, no CodeQL CLI; the CI workflow security-scan.yml runs it" >&2
+  echo "codeql.sh: $mode skipped, $tool not found; the CI workflow security-scan.yml runs it" >&2
   exit 0
-fi
+done
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
+# Why: the database names files by their real path, and TMPDIR is a symlink on macOS.
+work="$(cd "$work" && pwd -P)"
 limits=(--threads=4 --ram=8000)
 
 # Why: the test extractor needs a go.mod, and one in the tree would count as a released module.
@@ -60,13 +63,14 @@ fi
 
 timeout 300 "$codeql" pack ci --additional-packs=. test >&2
 for dir in test/*/; do
+  # Why: without a query reference CodeQL runs no test there, and still passes.
+  ls "$dir"*.qlref >/dev/null
   # Why: CodeQL also extracts a fixture that does not compile, and then misses cases.
   (cd "$dir" && export GOWORK=off && go mod init fixture 2>/dev/null && go build ./...)
 done
-learn=()
-[ "$mode" = test ] || learn=(--learn)
+[ "$mode" = test ] || limits+=(--learn)
 rc=0
-GOWORK=off timeout 600 "$codeql" test run --additional-packs=. "${limits[@]}" "${learn[@]}" test || rc=$?
+GOWORK=off timeout 600 "$codeql" test run --additional-packs=. "${limits[@]}" test || rc=$?
 if [ "$mode" = learn ]; then
   for file in test/*/*.expected; do cp -- "$file" "$root/tools/codeql/$file"; done
 fi
