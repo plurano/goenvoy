@@ -2,7 +2,7 @@ package fixture
 
 import (
 	"context"
-	"crypto/md5"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -26,7 +26,7 @@ func (c *keyClient) redactError(error) error { return errors.New("withheld") }
 
 // querySet exercises the hash of a credential, set under a parameter name no list guesses.
 func (c *keyClient) querySet(ctx context.Context, params url.Values) error {
-	sum := md5.Sum([]byte(c.apiKey))
+	sum := sha256.Sum256([]byte(c.apiKey))
 	params.Set("y", hex.EncodeToString(sum[:]))
 	u := c.base + "/x?" + params.Encode()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
