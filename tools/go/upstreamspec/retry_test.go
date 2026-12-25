@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -83,12 +84,16 @@ func TestFetchRetriesOnlyOutages(t *testing.T) {
 		{"503 up to the last attempt, then the file", []http.HandlerFunc{status(503), status(503), status(503), good}, 4, ""},
 		{"503 on every attempt", []http.HandlerFunc{status(503)}, 4, "HTTP 503 (attempts: 4)"},
 		{"500 once, then the file", []http.HandlerFunc{status(500), good}, 2, ""},
+		{"502 once, then the file", []http.HandlerFunc{status(502), good}, 2, ""},
+		{"504 once, then the file", []http.HandlerFunc{status(504), good}, 2, ""},
 		{"429 once, then the file", []http.HandlerFunc{status(429), good}, 2, ""},
 		{"a timeout once, then the file", []http.HandlerFunc{hang, good}, 2, ""},
 		{"a broken reply once, then the file", []http.HandlerFunc{truncated, good}, 2, ""},
 		{"other content", []http.HandlerFunc{content("{}"), good}, 1, "has sha256"},
-		{"503 once, then other content", []http.HandlerFunc{status(503), content("{}"), good}, 2, "has sha256"},
+		{"503 once, then other content", []http.HandlerFunc{status(503), content("{}"), good}, 2, digest([]byte(sampleSpec)) + " (attempts: 2)"},
 		{"404", []http.HandlerFunc{status(404), good}, 1, "HTTP 404"},
+		{"503 once, then 404", []http.HandlerFunc{status(503), status(404), good}, 2, "HTTP 404 (attempts: 2)"},
+		{"a file above the size bound", []http.HandlerFunc{content(strings.Repeat(" ", maxSpecBytes+1)), good}, 1, "larger than"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -190,5 +195,55 @@ func TestRealRunFitsItsDeadline(t *testing.T) {
 	}
 	if worst >= deadline {
 		t.Errorf("a run can take %s, want less than the deadline %s", worst, deadline)
+	}
+}
+
+// TestCommandsRideOutAnOutage checks that both commands run with the retries of a real run.
+func TestCommandsRideOutAnOutage(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{"check", "endpoints"} {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+			server, count := answers(t, status(503), content(fixtureSpec))
+			root := setupTestRoot(t, "func (c *Client) Fetch(ctx context.Context) error { return c.Get(ctx, \"/items\") }\n", "")
+			manifest := filepath.Join(root, "specs.yaml")
+			writeManifest(t, manifest, digest([]byte(fixtureSpec)), "testmod")
+			args := []string{command, "-manifest", manifest}
+			if command == "endpoints" {
+				args = append(args, "-root", root)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := run(ctx, args, new(bytes.Buffer), server.URL); err != nil {
+				t.Errorf("run = %v, want the second attempt to pass", err)
+			}
+			if got := count.Load(); got != 2 {
+				t.Errorf("requests = %d, want 2", got)
+			}
+		})
+	}
+}
+
+// TestEndpointsChecksPinsAfterAnUnreadOne checks that a pin that cannot be read neither hides the
+// next pin nor makes the allow entry of its own module look unused.
+func TestEndpointsChecksPinsAfterAnUnreadOne(t *testing.T) {
+	t.Parallel()
+	server, _ := answers(t, status(404), content(fixtureSpec))
+	root := setupTestRoot(t, "func (c *Client) Fetch(ctx context.Context) error { return c.Get(ctx, \"/wrong\") }\n", "")
+	lost, read := samplePin(someSHA256), samplePin(digest([]byte(fixtureSpec)))
+	lost.Name, lost.Module = "lost", "lostmod"
+	read.Name, read.Module = "read", "testmod"
+	allow := []allowEntry{{Module: "lostmod", Func: "Old"}, {Module: "testmod", Func: "Unused"}}
+	c := endpointsChecker{root: root, checker: checker{client: server.Client(), base: server.URL, out: new(bytes.Buffer)}}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := c.all(ctx, []pin{lost, read}, allow)
+	for _, want := range []string{"lost: get src/openapi.json: HTTP 404", "/wrong", "allow entry testmod Unused"} {
+		if !matches(err, want) {
+			t.Errorf("all = %v, want an error with %q", err, want)
+		}
+	}
+	if matches(err, "allow entry lostmod") {
+		t.Errorf("all = %v, want no verdict on the entry of the unread pin", err)
 	}
 }

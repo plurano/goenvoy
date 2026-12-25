@@ -74,13 +74,13 @@ func (c checker) fetch(ctx context.Context, p pin) ([]byte, error) {
 		}
 		data, err = c.download(ctx, p)
 	}
-	if isOutage(err) {
+	if err != nil && (attempts > 1 || isOutage(err)) {
 		return nil, afterAttempts(err, attempts)
 	}
 	return data, err
 }
 
-// afterAttempts adds the number of attempts to the outage that ended the last one.
+// afterAttempts adds the number of attempts to the failure that ended the last one.
 func afterAttempts(err error, n int) error {
 	return fmt.Errorf("%w (attempts: %d)", err, n)
 }
