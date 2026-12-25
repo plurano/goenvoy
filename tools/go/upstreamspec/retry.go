@@ -52,7 +52,7 @@ func isOutage(err error) bool {
 
 // outageStatus reports whether an HTTP status blames the host or its rate limit, not the address.
 func outageStatus(status int) bool {
-	return status >= http.StatusInternalServerError || status == http.StatusTooManyRequests
+	return status/100 == 5 || status == http.StatusTooManyRequests
 }
 
 // fetch downloads and verifies the pinned file. It repeats a download that an outage stopped while
