@@ -76,7 +76,7 @@ func TestFetchRetriesOnlyOutages(t *testing.T) {
 	}{
 		{"503 twice, then the file", []http.HandlerFunc{status(503), status(503), good}, 3, ""},
 		{"503 up to the last attempt, then the file", []http.HandlerFunc{status(503), status(503), status(503), good}, 4, ""},
-		{"503 on every attempt", []http.HandlerFunc{status(503)}, 4, "HTTP 503"},
+		{"503 on every attempt", []http.HandlerFunc{status(503)}, 4, "HTTP 503 (attempts: 4)"},
 		{"500 once, then the file", []http.HandlerFunc{status(500), good}, 2, ""},
 		{"429 once, then the file", []http.HandlerFunc{status(429), good}, 2, ""},
 		{"a timeout once, then the file", []http.HandlerFunc{hang, good}, 2, ""},
@@ -112,7 +112,7 @@ func TestFetchStopsWaitingWhenTheRunEnds(t *testing.T) {
 	defer cancel()
 	c := checker{client: server.Client(), base: server.URL, out: new(bytes.Buffer), pauses: []time.Duration{time.Hour}}
 	err := c.one(ctx, samplePin(someSHA256))
-	if err == nil || !strings.Contains(err.Error(), "HTTP 503") || !strings.Contains(err.Error(), "wait for the next attempt") {
+	if err == nil || !strings.Contains(err.Error(), "HTTP 503 (attempts: 1)") || !strings.Contains(err.Error(), "wait for the next attempt") {
 		t.Errorf("one = %v, want the 503 and the ended wait", err)
 	}
 	if got := count.Load(); got != 1 {

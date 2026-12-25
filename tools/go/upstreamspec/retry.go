@@ -41,19 +41,30 @@ func outageStatus(status int) bool {
 func (c checker) fetch(ctx context.Context, p pin) ([]byte, error) {
 	data, err := c.download(ctx, p)
 	for i, pause := range c.pauses {
-		if !isOutage(err) || ctx.Err() != nil {
+		if !isOutage(err) {
 			return data, err
+		}
+		if ctx.Err() != nil {
+			return nil, afterAttempts(err, i+1)
 		}
 		if _, printErr := fmt.Fprintf(c.out, "upstreamspec: %s: attempt %d of %d: %v; next in %s\n",
 			p.Name, i+1, len(c.pauses)+1, err, pause); printErr != nil {
 			return nil, fmt.Errorf("write retry note: %w", printErr)
 		}
 		if waitErr := wait(ctx, pause); waitErr != nil {
-			return nil, errors.Join(err, waitErr)
+			return nil, errors.Join(afterAttempts(err, i+1), waitErr)
 		}
 		data, err = c.download(ctx, p)
 	}
+	if isOutage(err) {
+		return nil, afterAttempts(err, len(c.pauses)+1)
+	}
 	return data, err
+}
+
+// afterAttempts adds the number of attempts to the outage that ended the last one.
+func afterAttempts(err error, n int) error {
+	return fmt.Errorf("%w (attempts: %d)", err, n)
 }
 
 // wait pauses for d, or until ctx ends.
