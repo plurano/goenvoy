@@ -47,9 +47,9 @@ private predicate writesUrl(DataFlow::Node text, DataFlow::Node base, DataFlow::
     writesText(text, f, base, after)
     or
     // Why: the error hides the password, but not the user name
-    exists(DataFlow::CallNode user |
-      name = "User" and writesText(user.getResult(), f, base, after)
-    |
+    exists(DataFlow::CallNode user, DataFlow::Node stored | DataFlow::localFlow(user, stored) |
+      name = "User" and
+      writesText(stored, f, base, after) and
       user.getTarget().hasQualifiedName("net/url", ["User", "UserPassword"]) and
       text = user.getArgument(0)
     )

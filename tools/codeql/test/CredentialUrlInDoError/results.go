@@ -92,23 +92,3 @@ func (c *keyClient) namedRetryReturned(ctx context.Context) (resp *http.Response
 	}
 	return nil, err // $ Alert
 }
-
-// succeeded returns only whether the Do call worked.
-func (c *keyClient) succeeded(ctx context.Context) bool {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	resp, err := c.http.Do(req)
-	if err == nil {
-		defer resp.Body.Close()
-	}
-	return err == nil
-}
-
-// timedOut returns only the kind of the Do error.
-func (c *keyClient) timedOut(ctx context.Context) bool {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	resp, err := c.http.Do(req)
-	if err == nil {
-		defer resp.Body.Close()
-	}
-	return errors.Is(err, context.DeadlineExceeded)
-}

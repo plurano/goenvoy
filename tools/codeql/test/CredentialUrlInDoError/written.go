@@ -87,6 +87,15 @@ func (c *keyClient) userName() error {
 	return err // $ Alert
 }
 
+// userVariable writes a user name that a variable holds.
+func (c *keyClient) userVariable(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	user := url.User(c.apiKey)
+	req.URL.User = user
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
 // addKey writes the key into the URL of req.
 func addKey(req *http.Request, key string) { req.URL.RawQuery = "key=" + key }
 
@@ -112,7 +121,8 @@ func (c *keyClient) headersOnly(ctx context.Context) error {
 // userURL holds a password that the Do error hides.
 func (c *keyClient) userURL(ctx context.Context) error {
 	u, _ := url.Parse(c.base)
-	u.User = url.UserPassword("me", c.userPassword)
+	user := url.UserPassword("me", c.userPassword)
+	u.User = user
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	_, err := c.http.Do(req)
 	return err
