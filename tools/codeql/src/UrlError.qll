@@ -121,9 +121,15 @@ predicate nonNilStep(DataFlow::Node pred, DataFlow::Node succ) {
   )
 }
 
+/** Holds if the captured variable `v` is in scope in `f`. */
+private predicate sees(FuncDef f, SsaSourceVariable v) {
+  v.isCaptured() and
+  (f = v.getDeclaringFunction() or sees(f.(FuncLit).getEnclosingFunction(), v))
+}
+
 /** Holds if control passes from `node` to `succ` without a write of `v` or a sign that it is nil. */
 private predicate keeps(ControlFlow::Node node, SsaSourceVariable v, ControlFlow::Node succ) {
-  v.isCaptured() and
+  sees(node.getRoot(), v) and
   exists(SuccessorType t | succ = node.getASuccessor(t) |
     // Why: each call can panic, and that way out would keep every write
     not t instanceof ExceptionSuccessor or
@@ -151,16 +157,21 @@ private predicate runs(CallExpr call, FuncLit f) {
   isClosure(f, call.getCalleeExpr()) or isClosure(f, call.getAnArgument())
 }
 
-/** Holds if `f` can also run after `node`, at a place that `runs` does not name. */
+/** Holds if `use` only calls a closure or copies it to a local variable, which is not a result. */
+private predicate isLocalUse(Expr use) {
+  use = any(CallExpr call).getCalleeExpr()
+  or
+  exists(IR::WriteInstruction write, SsaSourceVariable v |
+    write.writes(v, _) and
+    not v instanceof ResultVariable and
+    write.getRhs() = IR::evalExprInstruction(use)
+  )
+}
+
+/** Holds if `f` can also run after `node`, because it is handed on to code that may keep it. */
 private predicate runsLater(FuncLit f, ControlFlow::Node node) {
   node = IR::evalExprInstruction(f) and
-  (
-    not runs(_, f)
-    or
-    exists(CallExpr call | isClosure(f, call.getAnArgument()))
-    or
-    exists(Field field | isClosure(f, field.getARead().asExpr()))
-  )
+  exists(Expr use | isClosure(f, use) and not isLocalUse(use))
   or
   exists(ControlFlow::Node previous | runsLater(f, previous) and node = previous.getASuccessor())
 }
@@ -181,7 +192,7 @@ private predicate replaces(ControlFlow::Node node, SsaSourceVariable v) {
     node = IR::evalExprInstruction(call) and
     not call = any(GoStmt s).getCall() and
     unwritten(f, v, _) and
-    not unwritten(f, v, any(CfgImpl::ControlFlow::NormalExitNode exit))
+    not unwritten(f, v, any(ControlFlow::ExitNode exit))
   )
 }
 

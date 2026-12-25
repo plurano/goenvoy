@@ -50,9 +50,7 @@ func (c *keyClient) callsRedacted(ctx context.Context) error {
 
 // closeRaw logs the Do error in the deferred closure.
 func (c *keyClient) closeRaw(ctx context.Context) (err error) {
-	defer func() {
-		log.Print(err) // $ Alert
-	}()
+	defer func() { log.Print(err) }() // $ Alert
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
 	_, err = c.http.Do(req)
 	return err // $ Alert
@@ -242,9 +240,7 @@ func (c *keyClient) requestReplacedInside(ctx context.Context, retry func(func()
 // loggedInside logs the error through another closure before it cleans it.
 func (c *keyClient) loggedInside(ctx context.Context, retry func(func())) error {
 	var last error
-	show := func() {
-		log.Print(last) // $ Alert
-	}
+	show := func() { log.Print(last) } // $ Alert
 	retry(func() {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
 		_, last = c.http.Do(req)
@@ -257,9 +253,7 @@ func (c *keyClient) loggedInside(ctx context.Context, retry func(func())) error 
 // passedInside hands another closure on while the captured error is raw.
 func (c *keyClient) passedInside(ctx context.Context, retry func(func())) error {
 	var last error
-	show := func() {
-		log.Print(last) // $ Alert
-	}
+	show := func() { log.Print(last) } // $ Alert
 	retry(func() {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
 		_, last = c.http.Do(req)
@@ -299,9 +293,7 @@ func (c *keyClient) cleanedBetween(ctx context.Context, retry func(func())) erro
 // calledTwice runs the same closure before and after it cleans the error.
 func (c *keyClient) calledTwice(ctx context.Context) error {
 	_, last := c.http.Do(c.request(ctx))
-	show := func() {
-		log.Print(last) // $ Alert
-	}
+	show := func() { log.Print(last) } // $ Alert
 	show()
 	last = c.redactError(last)
 	show()
@@ -323,18 +315,14 @@ func (c *keyClient) deferOrder(ctx context.Context) {
 	var err error
 	defer func() { log.Print(err) }()
 	defer func() { err = c.redactError(err) }()
-	defer func() {
-		log.Print(err) // $ Alert
-	}()
+	defer func() { log.Print(err) }() // $ Alert
 	_, err = c.http.Do(c.request(ctx))
 }
 
 // startsCleaning cleans the error in a goroutine that has not run yet.
 func (c *keyClient) startsCleaning(ctx context.Context) {
 	var err error
-	defer func() {
-		log.Print(err) // $ Alert
-	}()
+	defer func() { log.Print(err) }() // $ Alert
 	_, err = c.http.Do(c.request(ctx))
 	go func() { err = nil }()
 }
@@ -345,9 +333,7 @@ type hooks struct{ show, send func() }
 // viaField runs closures that a struct holds.
 func (c *keyClient) viaField(ctx context.Context, h *hooks) error {
 	var last, first error
-	h.show = func() {
-		log.Print(last) // $ Alert
-	}
+	h.show = func() { log.Print(last) } // $ Alert
 	func() {
 		_, last = c.http.Do(c.request(ctx))
 		h.show()
@@ -358,13 +344,14 @@ func (c *keyClient) viaField(ctx context.Context, h *hooks) error {
 	return errors.Join(first, last) // $ Alert
 }
 
-// runsLater hands on a closure that reads the error after the request.
-func (c *keyClient) runsLater(ctx context.Context, retry func(func())) {
+// runsLater keeps a closure, which it has also called, for a run after the request.
+func (c *keyClient) runsLater(ctx context.Context) *hooks {
 	var last error
-	retry(func() {
-		log.Print(last) // $ Alert
-	})
+	show := func() { log.Print(last) } // $ Alert
+	show()
+	kept := &hooks{show: show}
 	_, last = c.http.Do(c.request(ctx))
+	return kept
 }
 
 // inSlice runs a closure through a slice, which the check does not follow.
@@ -376,10 +363,11 @@ func (c *keyClient) inSlice(ctx context.Context) error {
 	return last // $ Alert
 }
 
-// returned hands out a closure that reads the raw error.
-func (c *keyClient) returned(ctx context.Context) func() error {
-	_, last := c.http.Do(c.request(ctx))
-	return func() error {
-		return last // $ Alert
-	}
+// returned hands out a closure, which it has also called, that reads the raw error.
+func (c *keyClient) returned(ctx context.Context) (show func()) {
+	var last error
+	show = func() { log.Print(last) } // $ Alert
+	show()
+	_, last = c.http.Do(c.request(ctx))
+	return
 }

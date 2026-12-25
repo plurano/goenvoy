@@ -31,3 +31,16 @@ func (c *keyClient) panicsOut(ctx context.Context, retry func(func())) error {
 	})
 	return last
 }
+
+// panicsFirst can panic before its closure cleans the error.
+func (c *keyClient) panicsFirst(ctx context.Context) {
+	var last error
+	defer func() { log.Print(last) }() // $ Alert
+	_, last = c.http.Do(c.request(ctx))
+	func() {
+		if ctx.Err() != nil {
+			panic("canceled")
+		}
+		last = c.redactError(last)
+	}()
+}
