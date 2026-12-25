@@ -2,6 +2,7 @@
 
 import go
 import semmle.go.dataflow.GlobalValueNumbering
+private import semmle.go.controlflow.ControlFlowGraphImpl
 
 /** Holds if `call` is a `net/http` request constructor with URL argument `url`. */
 predicate isRequestConstructor(DataFlow::CallNode call, DataFlow::Node url) {
@@ -149,6 +150,34 @@ private predicate escapes(FuncLit f) {
   )
 }
 
+/** Holds if the closure `f` can run while `write`, in the function around `f`, holds in `v`. */
+private predicate runsDuring(FuncLit f, IR::Instruction write, SsaSourceVariable v) {
+  exists(CallExpr call | runsAt(f, call) | stillHolds(write, v, IR::evalExprInstruction(call)))
+  or
+  escapes(f) and
+  exists(ControlFlow::Node closure | closure = IR::evalExprInstruction(f) |
+    stillHolds(write, v, closure)
+    or
+    closure.getASuccessor+() = write and stillHolds(write, v, _)
+  )
+}
+
+/** Holds if `write`, inside a closure, holds in `v` when that closure returns. */
+private predicate leavesClosure(IR::Instruction write, SsaSourceVariable v) {
+  write.getRoot() != v.getDeclaringFunction() and
+  // Why: each call can panic, and that way out would keep every write
+  stillHolds(write, v, any(CfgImpl::ControlFlow::NormalExitNode exit))
+}
+
+/** Holds if `write`, inside a closure, holds in `v` where that closure uses another one. */
+private predicate reachesSibling(IR::Instruction write, SsaSourceVariable v) {
+  write.getRoot() != v.getDeclaringFunction() and
+  exists(SsaSourceVariable f, Expr use | f.isCaptured() and use = f.getAReference() |
+    f.getType().getUnderlyingType() instanceof SignatureType and
+    stillHolds(write, v, IR::evalExprInstruction(use))
+  )
+}
+
 /** Holds if the value that `pred` writes to a captured variable can be read at `succ`. */
 predicate captureStep(DataFlow::Node pred, DataFlow::Node succ) {
   exists(
@@ -167,22 +196,16 @@ predicate captureStep(DataFlow::Node pred, DataFlow::Node succ) {
     or
     write.getBasicBlock().getScope() != block.getScope() and
     (
-      write.getBasicBlock().getScope() != v.getDeclaringFunction()
+      leavesClosure(write.getDefinition(), v)
+      or
+      block.getScope() != v.getDeclaringFunction() and
+      reachesSibling(write.getDefinition(), v)
       or
       // Why: `f` is the closure next to the write, and the read can be in a closure inside it
       exists(FuncLit f |
         f = block.getScope().getEnclosingFunction*() and
-        f.getEnclosingFunction() = v.getDeclaringFunction()
-      |
-        exists(CallExpr call | runsAt(f, call) |
-          stillHolds(write.getDefinition(), v, IR::evalExprInstruction(call))
-        )
-        or
-        escapes(f) and
-        exists(ControlFlow::Node closure | closure = IR::evalExprInstruction(f) |
-          stillHolds(write.getDefinition(), v, closure) or
-          closure.getASuccessor+() = write.getDefinition()
-        )
+        f.getEnclosingFunction() = write.getBasicBlock().getScope() and
+        runsDuring(f, write.getDefinition(), v)
       )
     )
   )

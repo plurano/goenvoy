@@ -75,9 +75,9 @@ done
 rc=0
 timeout 600 "$codeql" test run --additional-packs=. "${limits[@]}" test || rc=$?
 [ "$mode" = test ] || for file in test/*/*.expected; do cp -- "$file" "$root/tools/codeql/$file"; done
-# Why: --learn accepts a mark without a result, and the next test would then pass.
-if grep -rn -A20 '^testFailures' --include='*.expected' --include='*.actual' test >&2; then
-  echo "codeql.sh: results and marks differ" >&2
+# Why: --learn accepts a mark without a result and a query that does not compile, and the next test would then pass.
+if grep -rnE -A20 '^(testFailures|ERROR:)' --include='*.expected' --include='*.actual' test >&2; then
+  echo "codeql.sh: the query does not compile, or results and marks differ" >&2
   exit 1
 fi
 exit "$rc"

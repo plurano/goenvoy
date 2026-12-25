@@ -169,3 +169,102 @@ func (c *keyClient) otherValue(ctx context.Context, do func(*http.Request) (*htt
 	_, err := do(req)
 	return err
 }
+
+// methodValueCaptured calls Do through a variable that the closure captures.
+func (c *keyClient) methodValueCaptured(ctx context.Context, retry func(func() error) error) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	do := c.http.Do
+	return retry(func() error {
+		_, err := do(req)
+		return err // $ Alert
+	})
+}
+
+// methodValueReplaced replaces the captured Do before the closure runs.
+func (c *keyClient) methodValueReplaced(ctx context.Context, other func(*http.Request) (*http.Response, error)) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	do := c.http.Do
+	send := func() error {
+		_, err := do(req)
+		return err
+	}
+	do = other
+	return send()
+}
+
+// writtenInside returns the Do error that the closure left in its variable.
+func (c *keyClient) writtenInside(ctx context.Context, retry func(func())) error {
+	var last error
+	retry(func() {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		_, last = c.http.Do(req)
+	})
+	return last // $ Alert
+}
+
+// redactedInside cleans the captured error before the closure ends.
+func (c *keyClient) redactedInside(ctx context.Context, retry func(func())) error {
+	var last error
+	retry(func() {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		_, last = c.http.Do(req)
+		if last != nil {
+			last = c.redactError(last)
+		}
+	})
+	return last
+}
+
+// oneBranchInside cleans the captured error on one path only.
+func (c *keyClient) oneBranchInside(ctx context.Context, retry func(func())) error {
+	var last error
+	retry(func() {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		_, last = c.http.Do(req)
+		if ctx.Err() == nil {
+			last = c.redactError(last)
+		}
+	})
+	return last // $ Alert
+}
+
+// requestReplacedInside replaces the captured request before the closure ends.
+func (c *keyClient) requestReplacedInside(ctx context.Context, retry func(func())) error {
+	var req *http.Request
+	retry(func() {
+		req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	})
+	_, err := c.http.Do(req)
+	return err
+}
+
+// loggedInside logs the error through another closure before it cleans it.
+func (c *keyClient) loggedInside(ctx context.Context, retry func(func())) error {
+	var last error
+	show := func() {
+		log.Print(last) // $ Alert
+	}
+	retry(func() {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		_, last = c.http.Do(req)
+		show()
+		last = c.redactError(last)
+	})
+	return last
+}
+
+// passedInside hands another closure on while the captured error is raw.
+func (c *keyClient) passedInside(ctx context.Context, retry func(func())) error {
+	var last error
+	show := func() {
+		log.Print(last) // $ Alert
+	}
+	retry(func() {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+		_, last = c.http.Do(req)
+		retry(show)
+		last = c.redactError(last)
+	})
+	return last
+}

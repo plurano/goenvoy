@@ -17,16 +17,21 @@ newtype TState =
   TRequest() or
   TError()
 
+/** Holds if `node` holds the method `Do` of a client, as `do` does after `do := client.Do`. */
+predicate holdsDo(DataFlow::Node node) {
+  node.(DataFlow::MethodReadNode).getMethod().hasQualifiedName("net/http", "Client", "Do")
+  or
+  exists(DataFlow::Node previous | holdsDo(previous) |
+    captureStep(previous, node) or DataFlow::localFlowStep(previous, node)
+  )
+}
+
 /** Holds if `call` sends `request` and repeats its URL in the error, which is result 1. */
 predicate sendsRequest(DataFlow::CallNode call, DataFlow::Node request) {
   request = call.getArgument(0) and
-  exists(Method do | do.hasQualifiedName("net/http", "Client", "Do") |
-    call.getTarget() = do
-    or
-    // Why: `do := client.Do` makes the later call one of a variable
-    exists(DataFlow::MethodReadNode read |
-      read.getMethod() = do and DataFlow::localFlow(read, call.getCalleeNode())
-    )
+  (
+    call.getTarget().(Method).hasQualifiedName("net/http", "Client", "Do") or
+    holdsDo(call.getCalleeNode())
   )
 }
 
