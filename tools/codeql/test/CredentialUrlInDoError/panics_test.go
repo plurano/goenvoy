@@ -58,3 +58,23 @@ func (c *keyClient) panicsFirst(ctx context.Context) {
 		last = c.redactError(last)
 	}()
 }
+
+// shownTwice runs one closure with the raw error and again with the clean one.
+func (c *keyClient) shownTwice(ctx context.Context) {
+	_, last := c.http.Do(c.request(ctx))
+	show := func() { log.Print(last) } // $ Alert
+	show()
+	func() { last = c.redactError(last) }()
+	show()
+	func() { log.Print(last) }()
+}
+
+// testedRead tests the error that a closure wrote before it hands it out.
+func (c *keyClient) testedRead(ctx context.Context) error {
+	var last error
+	func() { _, last = c.http.Do(c.request(ctx)) }()
+	if last != nil {
+		return last // $ Alert
+	}
+	return nil
+}
