@@ -158,11 +158,18 @@ private predicate isClosure(FuncLit f, Expr use) {
   )
 }
 
+/** Holds if `call` is in `f`, or in a closure that runs there. */
+private predicate isIn(CallExpr call, FuncDef f) {
+  f = call.getEnclosingFunction()
+  or
+  exists(CallExpr outer | runs(outer, call.getEnclosingFunction()) and isIn(outer, f))
+}
+
 /** Holds if `call` runs the closure `f`: it calls `f`, is passed it, or calls code that runs it. */
 private predicate runs(CallExpr call, FuncLit f) {
   isClosure(f, [call.getCalleeExpr(), call.getAnArgument()])
   or
-  exists(CallExpr inner | runs(inner, f) | inner.getParent+() = call.getTarget().getFuncDecl())
+  exists(CallExpr inner | runs(inner, f) | isIn(inner, call.getTarget().getFuncDecl()))
 }
 
 /** Holds if `use` only calls a closure or copies it to a local variable, which is not a result. */
@@ -246,11 +253,14 @@ private predicate holdsAfter(
     entered = true and runsLater(f, previous)
   )
   or
-  exists(FuncLit f, CallExpr call | runs(call, f) |
-    leaves(write, v, f, false) and node = IR::evalExprInstruction(call) and entered = false
-    or
-    leaves(write, v, f, true) and
+  exists(FuncLit f, CallExpr call, boolean panics | runs(call, f) and leaves(write, v, f, panics) |
     entered = false and
+    // Why: other code that runs the closure can recover
+    (panics = false or not isClosure(f, call.getCalleeExpr())) and
+    node = IR::evalExprInstruction(call)
+    or
+    entered = false and
+    panics = true and
     node = IR::evalExprInstruction(call).getASuccessor(any(ExceptionSuccessor e))
   )
   or

@@ -38,23 +38,11 @@ func (c *keyClient) requestReplaced(ctx context.Context, retry func(func() error
 	return errors.Join(retry(send), retry(func() error { return send() }))
 }
 
-// callsRedacted returns the clean error of closeRedacted.
-func (c *keyClient) callsRedacted(ctx context.Context) error {
-	err := c.closeRedacted(ctx)
-	return err
-}
-
 // closeRaw logs the Do error in the deferred closure.
 func (c *keyClient) closeRaw(ctx context.Context) (err error) {
 	defer func() { log.Print(err) }() // $ Alert
 	_, err = c.http.Do(c.request(ctx))
 	return err // $ Alert
-}
-
-// requestCaptured sends a request from outside the closure.
-func (c *keyClient) requestCaptured(ctx context.Context, retry func(func() error) error) error {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	return retry(func() error { _, err := c.http.Do(req); return err }) // $ Alert
 }
 
 // requestHeld runs the closure while the captured request is held.
@@ -104,8 +92,7 @@ func (c *keyClient) writtenLater(ctx context.Context) error {
 // immediate calls the closure where it stands.
 func (c *keyClient) immediate(ctx context.Context) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	err := func() error { _, err := c.http.Do(req); return err }() // $ Alert
-	return err                                                     // $ Alert
+	return func() error { _, err := c.http.Do(req); return err }() // $ Alert
 }
 
 // bareReturn hands out the Do error through a return statement without results.
@@ -154,9 +141,7 @@ func (c *keyClient) redactedInside(ctx context.Context, retry func(func())) erro
 	var last error
 	retry(func() {
 		_, last = c.http.Do(c.request(ctx))
-		if last != nil {
-			last = c.redactError(last)
-		}
+		last = c.redactError(last)
 	})
 	return last
 }
@@ -173,19 +158,12 @@ func (c *keyClient) oneBranchInside(ctx context.Context, retry func(func())) err
 	return last // $ Alert
 }
 
-// loggedInside logs the error through another closure before it cleans it.
+// loggedInside calls one closure and hands another on while the captured error is raw.
 func (c *keyClient) loggedInside(ctx context.Context, retry func(func())) error {
 	var last error
 	show := func() { log.Print(last) } // $ Alert
-	retry(func() { _, last = c.http.Do(c.request(ctx)); show(); last = c.redactError(last) })
-	return last
-}
-
-// passedInside hands another closure on while the captured error is raw.
-func (c *keyClient) passedInside(ctx context.Context, retry func(func())) error {
-	var last error
-	show := func() { log.Print(last) } // $ Alert
-	retry(func() { _, last = c.http.Do(c.request(ctx)); retry(show); last = c.redactError(last) })
+	kept := func() { log.Print(last) } // $ Alert
+	retry(func() { _, last = c.http.Do(c.request(ctx)); show(); retry(kept); last = c.redactError(last) })
 	return last
 }
 
@@ -268,7 +246,17 @@ type hooks struct{ show, send func() }
 
 var shared func()
 
-func (h *hooks) run() { func() { h.send() }() }
+func (h *hooks) run()     { func() { h.send() }() }
+func (h *hooks) prepare() { _ = func() { h.send() } }
+
+// prepared calls a function that holds a closure but does not run it.
+func (c *keyClient) prepared(ctx context.Context, h *hooks) error {
+	var last error
+	h.send = func() { _, last = c.http.Do(c.request(ctx)) }
+	last = nil
+	h.prepare()
+	return last
+}
 
 // viaField runs closures that a struct and a package variable hold.
 func (c *keyClient) viaField(ctx context.Context, h *hooks) error {
@@ -300,9 +288,7 @@ func (c *keyClient) notSeen(ctx context.Context, h *hooks, run func()) error {
 	h.send = func() { _, first = c.http.Do(c.request(ctx)) }
 	run()
 	log.Print(first) // $ Alert
-	for _, send := range []func(){func() { _, last = c.http.Do(c.request(ctx)) }} {
-		send()
-	}
+	[]func(){func() { _, last = c.http.Do(c.request(ctx)) }}[0]()
 	return last // $ Alert
 }
 

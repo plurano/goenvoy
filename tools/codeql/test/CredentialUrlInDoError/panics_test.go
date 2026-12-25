@@ -6,30 +6,33 @@ import (
 )
 
 // panics leaves the raw error behind when the closure panics, and recovers outside it.
-func (c *keyClient) panics(ctx context.Context, retry func(func())) error {
+func (c *keyClient) panics(ctx context.Context) error {
 	var last error
 	func() {
 		defer func() { log.Print(recover()) }()
-		retry(func() {
-			defer log.Print("done")
-			_, last = c.http.Do(c.request(ctx))
-			panic("no answer")
-		})
+		func() { _, last = c.http.Do(c.request(ctx)); panic("no answer") }()
 	}()
 	return last // $ Alert
 }
 
 // panicsOut panics out of the function on the only path that keeps the raw error.
-func (c *keyClient) panicsOut(ctx context.Context, retry func(func())) error {
+func (c *keyClient) panicsOut(ctx context.Context) error {
 	var last error
-	retry(func() {
+	func() {
 		_, last = c.http.Do(c.request(ctx))
 		if ctx.Err() != nil {
 			panic("canceled")
 		}
 		last = c.redactError(last)
-	})
+	}()
 	return last
+}
+
+// recovered hands a closure that panics to code that can recover.
+func (c *keyClient) recovered(ctx context.Context, retry func(func())) error {
+	var last error
+	retry(func() { _, last = c.http.Do(c.request(ctx)); panic("no answer") })
+	return last // $ Alert
 }
 
 // panicsFirst can panic before its closure cleans the error.
