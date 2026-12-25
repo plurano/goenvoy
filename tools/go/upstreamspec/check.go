@@ -16,9 +16,10 @@ const maxSpecBytes = 4 << 20
 
 // checker downloads each pinned file and compares its sha256 with the manifest.
 type checker struct {
-	client *http.Client
-	base   string
-	out    io.Writer
+	client  *http.Client
+	base    string
+	out     io.Writer
+	retries *retryBudget // shared by every pin of the run; nil means one attempt each
 }
 
 // all checks every pin and reports each that fails, so one run names every stale pin.
@@ -43,8 +44,8 @@ func (c checker) one(ctx context.Context, p pin) error {
 	return err
 }
 
-// fetch downloads the pinned file, limits its size and verifies its checksum.
-func (c checker) fetch(ctx context.Context, p pin) ([]byte, error) {
+// download asks once for the pinned file, limits its size and verifies its checksum.
+func (c checker) download(ctx context.Context, p pin) ([]byte, error) {
 	source := p.source(c.base)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, http.NoBody)
 	if err != nil {
@@ -63,7 +64,7 @@ func (c checker) fetch(ctx context.Context, p pin) ([]byte, error) {
 			// Why: url.Error repeats the request URL, which may hold a password or key.
 			err = urlErr.Err
 		}
-		return nil, fmt.Errorf("get %s: %w", p.Path, err)
+		return nil, fmt.Errorf("get %s: %w", p.Path, outageError{err})
 	}
 	data, err := body(reply)
 	if err != nil {
@@ -81,11 +82,15 @@ func (c checker) fetch(ctx context.Context, p pin) ([]byte, error) {
 // body closes the reply and returns what a 200 reply carried, at most one byte above the size bound.
 func body(reply *http.Response) ([]byte, error) {
 	if reply.StatusCode != http.StatusOK {
-		return nil, errors.Join(fmt.Errorf("HTTP %d", reply.StatusCode), reply.Body.Close())
+		err := errors.Join(fmt.Errorf("HTTP %d", reply.StatusCode), reply.Body.Close())
+		if outageStatus(reply.StatusCode) {
+			return nil, outageError{err}
+		}
+		return nil, err
 	}
 	data, err := io.ReadAll(io.LimitReader(reply.Body, maxSpecBytes+1))
 	if err = errors.Join(err, reply.Body.Close()); err != nil {
-		return nil, fmt.Errorf("read the reply: %w", err)
+		return nil, fmt.Errorf("read the reply: %w", outageError{err})
 	}
 	return data, nil
 }

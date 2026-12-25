@@ -29,18 +29,23 @@ type endpointsChecker struct {
 	root    string
 }
 
+// all checks every pin with a module and joins what it finds. A pin that cannot be read does not hide
+// the pins after it, and leaves open whether the allow entries of its module are still needed.
 func (c endpointsChecker) all(ctx context.Context, pins []pin, allowList []allowEntry) error {
 	var failed []error
 	matched := make(map[int]bool)
+	unread := make(map[string]bool)
 	for _, p := range pins {
 		errs, err := c.processPin(ctx, p, allowList, matched)
 		if err != nil {
-			return err
+			failed = append(failed, err)
+			unread[p.Module] = true
+			continue
 		}
 		failed = append(failed, errs...)
 	}
 	for i, entry := range allowList {
-		if !matched[i] {
+		if !matched[i] && !unread[entry.Module] {
 			failed = append(failed, fmt.Errorf("allow entry %s %s matches no off-spec call; remove it", entry.Module, entry.Func))
 		}
 	}
@@ -65,7 +70,7 @@ func (c endpointsChecker) processPin(ctx context.Context, p pin, allowList []all
 func (c endpointsChecker) checkPin(ctx context.Context, p pin, allowList []allowEntry, matched map[int]bool) ([]string, error) {
 	data, err := c.checker.fetch(ctx, p)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", p.Name, err)
 	}
 	specOps, err := parseSpec(data, p.Prefix, isYAML(p.Path))
 	if err != nil {
