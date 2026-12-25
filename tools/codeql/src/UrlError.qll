@@ -147,8 +147,10 @@ private predicate isClosure(FuncLit f, Expr use) {
     DataFlow::localFlow(DataFlow::exprNode(previous), DataFlow::exprNode(use))
     or
     exists(IR::WriteInstruction write | write.getRhs() = IR::evalExprInstruction(previous) |
-      exists(SsaSourceVariable v |
-        v.isCaptured() and write.writes(v, _) and use = v.getAReference()
+      exists(Variable v |
+        v.getScope() instanceof PackageScope or v.(SsaSourceVariable).isCaptured()
+      |
+        write.writes(v, _) and use = v.getAReference()
       )
       or
       exists(Field field | write.writesField(_, field, _) and use = field.getARead().asExpr())
@@ -160,9 +162,7 @@ private predicate isClosure(FuncLit f, Expr use) {
 private predicate runs(CallExpr call, FuncLit f) {
   isClosure(f, [call.getCalleeExpr(), call.getAnArgument()])
   or
-  exists(CallExpr inner | runs(inner, f) |
-    inner.getEnclosingFunction() = call.getTarget().getFuncDecl()
-  )
+  exists(CallExpr inner | runs(inner, f) | inner.getParent+() = call.getTarget().getFuncDecl())
 }
 
 /** Holds if `use` only calls a closure or copies it to a local variable, which is not a result. */

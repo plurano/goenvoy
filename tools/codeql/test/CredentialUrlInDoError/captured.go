@@ -269,11 +269,13 @@ func (c *keyClient) startsCleaning(ctx context.Context) {
 // hooks holds closures.
 type hooks struct{ show, send func() }
 
-func (h *hooks) run() { h.send() }
+var shared func()
 
-// viaField runs closures that a struct holds.
+func (h *hooks) run() { func() { h.send() }() }
+
+// viaField runs closures that a struct and a package variable hold.
 func (c *keyClient) viaField(ctx context.Context, h *hooks) error {
-	var last, first error
+	var last, first, second error
 	h.show = func() { log.Print(last) } // $ Alert
 	func() {
 		_, last = c.http.Do(c.request(ctx))
@@ -281,8 +283,11 @@ func (c *keyClient) viaField(ctx context.Context, h *hooks) error {
 		last = c.redactError(last)
 	}()
 	h.send = func() { _, first = c.http.Do(c.request(ctx)) }
-	first = nil
+	shared = func() { _, second = c.http.Do(c.request(ctx)) }
+	first, second = nil, nil
 	h.run()
+	shared()
+	log.Print(second)               // $ Alert
 	return errors.Join(first, last) // $ Alert
 }
 
