@@ -231,6 +231,14 @@ func (c *keyClient) cleanReplaced(ctx context.Context, other func()) {
 	func() { clean(); func() { log.Print(last) }() }() // $ Alert
 }
 
+// cleanSwapped cleans the error with a closure that is replaced through a pointer.
+func (c *keyClient) cleanSwapped(ctx context.Context, swap func(*func())) {
+	_, last := c.http.Do(c.request(ctx))
+	clean := func() { last = c.redactError(last) }
+	swap(&clean)
+	func() { clean(); func() { log.Print(last) }() }() // $ Alert
+}
+
 // replacedBeforeDefer replaces the request before the deferred closure runs.
 func (c *keyClient) replacedBeforeDefer(ctx context.Context) {
 	req := c.request(ctx)
@@ -266,11 +274,7 @@ func (h *hooks) run() { func() { h.send() }() }
 func (c *keyClient) viaField(ctx context.Context, h *hooks) error {
 	var last, first, second error
 	h.show = func() { log.Print(last) } // $ Alert
-	func() {
-		_, last = c.http.Do(c.request(ctx))
-		h.show()
-		last = c.redactError(last)
-	}()
+	func() { _, last = c.http.Do(c.request(ctx)); h.show(); last = c.redactError(last) }()
 	h.send = func() { _, first = c.http.Do(c.request(ctx)) }
 	shared = func() { _, second = c.http.Do(c.request(ctx)) }
 	first, second = nil, nil
@@ -318,9 +322,5 @@ func (c *keyClient) handedOnInside(ctx context.Context, keep func(func())) {
 	go func() { log.Print(first) }()               // $ Alert
 	_, first = c.http.Do(c.request(ctx))
 	show := func() func() { return func() { log.Print(last) } }() // $ Alert
-	func() {
-		_, last = c.http.Do(c.request(ctx))
-		show()
-		last = c.redactError(last)
-	}()
+	func() { _, last = c.http.Do(c.request(ctx)); show(); last = c.redactError(last) }()
 }

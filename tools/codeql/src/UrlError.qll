@@ -204,11 +204,11 @@ private predicate unwritten(FuncLit f, SsaSourceVariable v, ControlFlow::Node no
   exists(ControlFlow::Node previous | unwritten(f, v, previous) and keeps(previous, v, node))
 }
 
-/** Holds if `callee` is the closure `f`, or a variable that is set only once, to `f`. */
+/** Holds if `callee` is the closure `f`, or a variable that is set only once, to `f`, and has no pointer to it. */
 private predicate isOnly(FuncLit f, Expr callee) {
   callee = f
   or
-  exists(SsaSourceVariable v | callee = v.getAReference() |
+  exists(SsaSourceVariable v | callee = v.getAReference() and not v.mayHaveIndirectReferences() |
     unique(IR::WriteInstruction w | w.writes(v, _)).getRhs() = IR::evalExprInstruction(f)
   )
 }
