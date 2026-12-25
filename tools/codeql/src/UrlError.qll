@@ -139,16 +139,20 @@ private predicate keeps(ControlFlow::Node node, SsaSourceVariable v, ControlFlow
   not exists(EqualityTestExpr test | testsNil(test, v, _) and startsBranch(succ, test, true))
 }
 
-/** Holds if the closure `f` is the value of `use`, also through a captured variable or a field. */
+/** Holds if the closure `f` is the value of `use`, also through copies in variables and fields. */
 private predicate isClosure(FuncLit f, Expr use) {
-  DataFlow::localFlow(DataFlow::exprNode(f), DataFlow::exprNode(use))
+  use = f
   or
-  exists(IR::WriteInstruction write, DataFlow::Node value |
-    DataFlow::localFlow(DataFlow::exprNode(f), value) and write.getRhs() = value.asInstruction()
-  |
-    exists(SsaSourceVariable v | v.isCaptured() and write.writes(v, _) and use = v.getAReference())
+  exists(Expr previous | isClosure(f, previous) |
+    DataFlow::localFlow(DataFlow::exprNode(previous), DataFlow::exprNode(use))
     or
-    exists(Field field | write.writesField(_, field, _) and use = field.getARead().asExpr())
+    exists(IR::WriteInstruction write | write.getRhs() = IR::evalExprInstruction(previous) |
+      exists(SsaSourceVariable v |
+        v.isCaptured() and write.writes(v, _) and use = v.getAReference()
+      )
+      or
+      exists(Field field | write.writesField(_, field, _) and use = field.getARead().asExpr())
+    )
   )
 }
 

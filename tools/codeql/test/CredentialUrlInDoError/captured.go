@@ -62,10 +62,8 @@ func (c *keyClient) requestCaptured(ctx context.Context, retry func(func() error
 func (c *keyClient) requestHeld(ctx context.Context) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
 	send := func() error { _, err := c.http.Do(req); return err } // $ Alert
-	if err := send(); err != nil {
-		return c.redactError(err)
-	}
-	return nil
+	err := func() error { again := send; return again() }()       // $ Alert
+	return c.redactError(err)
 }
 
 // nested sends the request from a closure inside a closure.
@@ -303,7 +301,8 @@ func (c *keyClient) viaField(ctx context.Context, h *hooks) error {
 		last = c.redactError(last)
 	}()
 	h.send = func() { _, first = c.http.Do(c.request(ctx)) }
-	h.send()
+	send := h.send
+	send()
 	return errors.Join(first, last) // $ Alert
 }
 
