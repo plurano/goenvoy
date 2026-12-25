@@ -256,7 +256,7 @@ private predicate holdsAfter(
   exists(FuncLit f, CallExpr call, boolean panics | runs(call, f) and leaves(write, v, f, panics) |
     entered = false and
     // Why: other code that runs the closure can recover
-    (panics = false or not isClosure(f, call.getCalleeExpr())) and
+    (panics = false or not isOnly(f, call.getCalleeExpr())) and
     node = IR::evalExprInstruction(call)
     or
     entered = false and

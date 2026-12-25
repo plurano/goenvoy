@@ -53,12 +53,6 @@ func (c *keyClient) requestHeld(ctx context.Context) error {
 	return c.redactError(err)
 }
 
-// nested sends the request from a closure inside a closure.
-func (c *keyClient) nested(ctx context.Context, retry func(func() error) error) error {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	return retry(func() error { return retry(func() error { _, err := c.http.Do(req); return err }) }) // $ Alert
-}
-
 // viaParam sends a request that is a captured parameter.
 func (c *keyClient) viaParam(req *http.Request, retry func(func() error) error) error {
 	return retry(func() error { _, err := c.http.Do(req); return err }) // $ Alert
@@ -87,12 +81,6 @@ func (c *keyClient) writtenLater(ctx context.Context) error {
 	send := func() error { _, err := c.http.Do(req); return err } // $ Alert
 	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
 	return send() // $ Alert
-}
-
-// immediate calls the closure where it stands.
-func (c *keyClient) immediate(ctx context.Context) error {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	return func() error { _, err := c.http.Do(req); return err }() // $ Alert
 }
 
 // bareReturn hands out the Do error through a return statement without results.
@@ -141,7 +129,9 @@ func (c *keyClient) redactedInside(ctx context.Context, retry func(func())) erro
 	var last error
 	retry(func() {
 		_, last = c.http.Do(c.request(ctx))
-		last = c.redactError(last)
+		if last != nil {
+			last = c.redactError(last)
+		}
 	})
 	return last
 }

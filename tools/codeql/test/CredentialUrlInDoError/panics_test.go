@@ -35,6 +35,17 @@ func (c *keyClient) recovered(ctx context.Context, retry func(func())) error {
 	return last // $ Alert
 }
 
+// recoveredField runs one closure of a field through another that recovers.
+func (c *keyClient) recoveredField(ctx context.Context) error {
+	type step struct{ run func(any) }
+	var last error
+	send := step{func(any) { _, last = c.http.Do(c.request(ctx)); panic("no answer") }}
+	guard := step{func(run any) { defer func() { log.Print(recover()) }(); run.(func(any))(nil) }}
+	last = nil
+	guard.run(send.run)
+	return last // $ Alert
+}
+
 // panicsFirst can panic before its closure cleans the error.
 func (c *keyClient) panicsFirst(ctx context.Context) {
 	var last error
