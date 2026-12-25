@@ -156,9 +156,13 @@ private predicate isClosure(FuncLit f, Expr use) {
   )
 }
 
-/** Holds if `call` runs the closure `f`: it calls `f` or hands it to the function that it calls. */
+/** Holds if `call` runs the closure `f`: it calls `f`, is passed it, or calls code that runs it. */
 private predicate runs(CallExpr call, FuncLit f) {
-  isClosure(f, call.getCalleeExpr()) or isClosure(f, call.getAnArgument())
+  isClosure(f, [call.getCalleeExpr(), call.getAnArgument()])
+  or
+  exists(CallExpr inner | runs(inner, f) |
+    inner.getEnclosingFunction() = call.getTarget().getFuncDecl()
+  )
 }
 
 /** Holds if `use` only calls a closure or copies it to a local variable, which is not a result. */
@@ -241,9 +245,12 @@ private predicate holdsAfter(
     node = IR::evalExprInstruction(call).getASuccessor(any(ExceptionSuccessor e))
   )
   or
-  // Why: nothing names the call, so the write counts from where the closure is made
-  exists(FuncLit f | leaves(write, v, f, _) and not runs(_, f) |
-    node = IR::evalExprInstruction(f) and entered = false
+  // Why: code that is not seen can run a stored closure at any time from here on
+  exists(FuncLit f, Expr use | leaves(write, v, f, _) and isClosure(f, use) |
+    not isLocalUse(use) and
+    not use = any(CallExpr call).getAnArgument() and
+    node = IR::evalExprInstruction(use) and
+    entered = false
   )
 }
 
