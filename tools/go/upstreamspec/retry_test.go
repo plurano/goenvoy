@@ -42,6 +42,11 @@ func truncated(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("{"))
 }
 
+// shortRetries allows three retries with short pauses.
+func shortRetries() *retryBudget {
+	return &retryBudget{pauses: []time.Duration{time.Millisecond, 2 * time.Millisecond, 3 * time.Millisecond}}
+}
+
 // fetchOnce checks the sample pin against base with three short pauses and returns the retry notes.
 func fetchOnce(t *testing.T, base string) (string, error) {
 	t.Helper()
@@ -50,7 +55,7 @@ func fetchOnce(t *testing.T, base string) (string, error) {
 	var out bytes.Buffer
 	c := checker{
 		client: &http.Client{Timeout: 2 * time.Second}, base: base, out: &out,
-		pauses: []time.Duration{time.Millisecond, 2 * time.Millisecond, 3 * time.Millisecond},
+		retries: shortRetries(),
 	}
 	err := c.one(ctx, samplePin(digest([]byte(sampleSpec))))
 	return out.String(), err
@@ -110,7 +115,7 @@ func TestFetchStopsWaitingWhenTheRunEnds(t *testing.T) {
 	server, count := answers(t, status(503))
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	c := checker{client: server.Client(), base: server.URL, out: new(bytes.Buffer), pauses: []time.Duration{time.Hour}}
+	c := checker{client: server.Client(), base: server.URL, out: new(bytes.Buffer), retries: &retryBudget{pauses: []time.Duration{time.Hour}}}
 	err := c.one(ctx, samplePin(someSHA256))
 	if err == nil || !strings.Contains(err.Error(), "HTTP 503 (attempts: 1)") || !strings.Contains(err.Error(), "wait for the next attempt") {
 		t.Errorf("one = %v, want the 503 and the ended wait", err)
@@ -120,23 +125,70 @@ func TestFetchStopsWaitingWhenTheRunEnds(t *testing.T) {
 	}
 }
 
-// TestRealRunRidesOutAnOutage checks the values of a real run: pauses that grow, and one pin that
-// can use all its attempts within the deadline when the host answers.
-func TestRealRunRidesOutAnOutage(t *testing.T) {
+// TestOutageLeavesEveryPinAnAttempt checks that a host that stays down cannot use up the run on the
+// first pin: each pin asks at least once and names the status it got.
+func TestOutageLeavesEveryPinAnAttempt(t *testing.T) {
 	t.Parallel()
-	pauses := newChecker(new(bytes.Buffer), rawBase).pauses
-	if len(pauses) < 2 {
-		t.Fatalf("pauses = %v, want at least two", pauses)
+	server, count := answers(t, status(503))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	first, second, third := samplePin(someSHA256), samplePin(someSHA256), samplePin(someSHA256)
+	first.Name, second.Name, third.Name = "first", "second", "third"
+	c := checker{client: server.Client(), base: server.URL, out: new(bytes.Buffer), retries: shortRetries()}
+	err := c.all(ctx, []pin{first, second, third})
+	want := "first: get src/openapi.json: HTTP 503 (attempts: 4)\n" +
+		"second: get src/openapi.json: HTTP 503 (attempts: 1)\n" +
+		"third: get src/openapi.json: HTTP 503 (attempts: 1)"
+	if err == nil || err.Error() != want {
+		t.Errorf("all = %v, want %s", err, want)
 	}
-	var total, last time.Duration
+	if got := count.Load(); got != 6 {
+		t.Errorf("requests = %d, want 6", got)
+	}
+}
+
+// TestFetchAfterTheRunEnded checks that a pin nobody asked for does not claim an attempt.
+func TestFetchAfterTheRunEnded(t *testing.T) {
+	t.Parallel()
+	server, count := answers(t, status(503))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c := checker{client: server.Client(), base: server.URL, out: new(bytes.Buffer), retries: shortRetries()}
+	err := c.one(ctx, samplePin(someSHA256))
+	if err == nil || !strings.HasPrefix(err.Error(), "not checked") || strings.Contains(err.Error(), "attempts") {
+		t.Errorf("one = %v, want not checked and no attempt count", err)
+	}
+	if got := count.Load(); got != 0 {
+		t.Errorf("requests = %d, want 0", got)
+	}
+}
+
+// TestRealRunFitsItsDeadline checks the values of a real run: five growing pauses, and a deadline
+// that holds even if every attempt on every pin of the manifest times out.
+func TestRealRunFitsItsDeadline(t *testing.T) {
+	t.Parallel()
+	pins, err := readManifest("../../../upstream/specs.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newChecker(new(bytes.Buffer), rawBase)
+	pauses := c.retries.pauses
+	if len(pauses) != 5 {
+		t.Errorf("pauses = %v, want five", pauses)
+	}
+	if c.client.Timeout <= 0 {
+		t.Fatal("the client of a real run has no timeout")
+	}
+	worst := time.Duration(len(pins)+len(pauses)) * c.client.Timeout
+	var last time.Duration
 	for _, pause := range pauses {
 		if pause <= last {
 			t.Errorf("pauses = %v, want each longer than the one before", pauses)
 		}
 		last = pause
-		total += pause
+		worst += pause
 	}
-	if total >= deadline {
-		t.Errorf("pauses add up to %s, want less than the deadline %s", total, deadline)
+	if worst >= deadline {
+		t.Errorf("a run can take %s, want less than the deadline %s", worst, deadline)
 	}
 }

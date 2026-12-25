@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"time"
 )
 
 // maxSpecBytes bounds one download; the pinned specs are about 300 kB each.
@@ -17,10 +16,10 @@ const maxSpecBytes = 4 << 20
 
 // checker downloads each pinned file and compares its sha256 with the manifest.
 type checker struct {
-	client *http.Client
-	base   string
-	out    io.Writer
-	pauses []time.Duration // waits between the attempts of one download; none means one attempt
+	client  *http.Client
+	base    string
+	out     io.Writer
+	retries *retryBudget // shared by every pin of the run; nil means one attempt each
 }
 
 // all checks every pin and reports each that fails, so one run names every stale pin.

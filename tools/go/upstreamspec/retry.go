@@ -9,11 +9,30 @@ import (
 )
 
 // attemptTimeout bounds one download, so a host that hangs leaves time for the next attempt.
-const attemptTimeout = 20 * time.Second
+const attemptTimeout = 10 * time.Second
 
-// outagePauses are the waits between the attempts of one download: six attempts within about a minute.
+// outagePauses are the waits before the retries of one run, about a minute together.
 func outagePauses() []time.Duration {
 	return []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second}
+}
+
+// retryBudget holds the pauses that all pins of one run share. A host that stays down uses them up
+// once, and every later pin still gets one attempt before the deadline.
+type retryBudget struct{ pauses []time.Duration }
+
+// left returns the number of retries the run still has. A nil budget has none.
+func (b *retryBudget) left() int {
+	if b == nil {
+		return 0
+	}
+	return len(b.pauses)
+}
+
+// next takes the next pause; the caller checks left first.
+func (b *retryBudget) next() time.Duration {
+	pause := b.pauses[0]
+	b.pauses = b.pauses[1:]
+	return pause
 }
 
 // outageError marks a failure of the host or the network, which says nothing about the pinned file.
@@ -36,28 +55,27 @@ func outageStatus(status int) bool {
 	return status >= http.StatusInternalServerError || status == http.StatusTooManyRequests
 }
 
-// fetch downloads and verifies the pinned file. It repeats a download that an outage stopped, once
-// after each of c.pauses; every other failure, another sha256 included, ends it at once.
+// fetch downloads and verifies the pinned file. It repeats a download that an outage stopped while
+// the run has retries left; every other failure, another sha256 included, ends it at once.
 func (c checker) fetch(ctx context.Context, p pin) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("not checked, the run has ended: %w", err)
+	}
 	data, err := c.download(ctx, p)
-	for i, pause := range c.pauses {
-		if !isOutage(err) {
-			return data, err
-		}
-		if ctx.Err() != nil {
-			return nil, afterAttempts(err, i+1)
-		}
-		if _, printErr := fmt.Fprintf(c.out, "upstreamspec: %s: attempt %d of %d: %v; next in %s\n",
-			p.Name, i+1, len(c.pauses)+1, err, pause); printErr != nil {
+	attempts := 1
+	for ; isOutage(err) && c.retries.left() > 0 && ctx.Err() == nil; attempts++ {
+		pause := c.retries.next()
+		if _, printErr := fmt.Fprintf(c.out, "upstreamspec: %s: attempt %d: %v; next in %s\n",
+			p.Name, attempts, err, pause); printErr != nil {
 			return nil, fmt.Errorf("write retry note: %w", printErr)
 		}
 		if waitErr := wait(ctx, pause); waitErr != nil {
-			return nil, errors.Join(afterAttempts(err, i+1), waitErr)
+			return nil, errors.Join(afterAttempts(err, attempts), waitErr)
 		}
 		data, err = c.download(ctx, p)
 	}
 	if isOutage(err) {
-		return nil, afterAttempts(err, len(c.pauses)+1)
+		return nil, afterAttempts(err, attempts)
 	}
 	return data, err
 }
