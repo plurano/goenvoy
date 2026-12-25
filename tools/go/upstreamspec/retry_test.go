@@ -1,0 +1,142 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// answers serves one handler per request, the last one for every request after it, and counts requests.
+func answers(t *testing.T, handlers ...http.HandlerFunc) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	count := new(atomic.Int32)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := int(count.Add(1))
+		handlers[min(n, len(handlers))-1](w, r)
+	}))
+	t.Cleanup(server.Close)
+	return server, count
+}
+
+// status answers with code and no body.
+func status(code int) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
+}
+
+// content answers 200 with text.
+func content(text string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(text)) }
+}
+
+// hang answers nothing until the client gives up.
+func hang(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+
+// truncated announces more bytes than it sends, so the client sees the connection break.
+func truncated(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Length", "1000")
+	_, _ = w.Write([]byte("{"))
+}
+
+// fetchOnce checks the sample pin against base with three short pauses and returns the retry notes.
+func fetchOnce(t *testing.T, base string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+	c := checker{
+		client: &http.Client{Timeout: 2 * time.Second}, base: base, out: &out,
+		pauses: []time.Duration{time.Millisecond, 2 * time.Millisecond, 3 * time.Millisecond},
+	}
+	err := c.one(ctx, samplePin(digest([]byte(sampleSpec))))
+	return out.String(), err
+}
+
+// matches reports whether err holds want, or is nil when want is empty.
+func matches(err error, want string) bool {
+	if want == "" {
+		return err == nil
+	}
+	return err != nil && strings.Contains(err.Error(), want)
+}
+
+// TestFetchRetriesOnlyOutages plants each kind of answer and checks the verdict and the number of requests.
+func TestFetchRetriesOnlyOutages(t *testing.T) {
+	t.Parallel()
+	good := content(sampleSpec)
+	tests := []struct {
+		name     string
+		answers  []http.HandlerFunc
+		requests int32
+		want     string // part of the error; empty for none
+	}{
+		{"503 twice, then the file", []http.HandlerFunc{status(503), status(503), good}, 3, ""},
+		{"503 up to the last attempt, then the file", []http.HandlerFunc{status(503), status(503), status(503), good}, 4, ""},
+		{"503 on every attempt", []http.HandlerFunc{status(503)}, 4, "HTTP 503"},
+		{"500 once, then the file", []http.HandlerFunc{status(500), good}, 2, ""},
+		{"429 once, then the file", []http.HandlerFunc{status(429), good}, 2, ""},
+		{"a timeout once, then the file", []http.HandlerFunc{hang, good}, 2, ""},
+		{"a broken reply once, then the file", []http.HandlerFunc{truncated, good}, 2, ""},
+		{"other content", []http.HandlerFunc{content("{}"), good}, 1, "has sha256"},
+		{"503 once, then other content", []http.HandlerFunc{status(503), content("{}"), good}, 2, "has sha256"},
+		{"404", []http.HandlerFunc{status(404), good}, 1, "HTTP 404"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			server, count := answers(t, test.answers...)
+			notes, err := fetchOnce(t, server.URL)
+			if !matches(err, test.want) {
+				t.Errorf("one = %v, want an error with %q (empty for none)", err, test.want)
+			}
+			if got := count.Load(); got != test.requests {
+				t.Errorf("requests = %d, want %d", got, test.requests)
+			}
+			if got := strings.Count(notes, "attempt "); got != int(test.requests)-1 {
+				t.Errorf("retry notes = %d, want %d: %q", got, test.requests-1, notes)
+			}
+		})
+	}
+}
+
+// TestFetchStopsWaitingWhenTheRunEnds checks that a pause does not outlive the run and that the
+// error still names the outage.
+func TestFetchStopsWaitingWhenTheRunEnds(t *testing.T) {
+	t.Parallel()
+	server, count := answers(t, status(503))
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	c := checker{client: server.Client(), base: server.URL, out: new(bytes.Buffer), pauses: []time.Duration{time.Hour}}
+	err := c.one(ctx, samplePin(someSHA256))
+	if err == nil || !strings.Contains(err.Error(), "HTTP 503") || !strings.Contains(err.Error(), "wait for the next attempt") {
+		t.Errorf("one = %v, want the 503 and the ended wait", err)
+	}
+	if got := count.Load(); got != 1 {
+		t.Errorf("requests = %d, want 1", got)
+	}
+}
+
+// TestRealRunRidesOutAnOutage checks the values of a real run: pauses that grow, and one pin that
+// can use all its attempts within the deadline when the host answers.
+func TestRealRunRidesOutAnOutage(t *testing.T) {
+	t.Parallel()
+	pauses := newChecker(new(bytes.Buffer), rawBase).pauses
+	if len(pauses) < 2 {
+		t.Fatalf("pauses = %v, want at least two", pauses)
+	}
+	var total, last time.Duration
+	for _, pause := range pauses {
+		if pause <= last {
+			t.Errorf("pauses = %v, want each longer than the one before", pauses)
+		}
+		last = pause
+		total += pause
+	}
+	if total >= deadline {
+		t.Errorf("pauses add up to %s, want less than the deadline %s", total, deadline)
+	}
+}

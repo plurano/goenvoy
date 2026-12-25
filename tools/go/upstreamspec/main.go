@@ -2,7 +2,8 @@
 //
 // Each entry pins one spec file at one commit of an upstream release, with the sha256 of that
 // file. `upstreamspec check` refuses a manifest that is not well formed, downloads every pinned
-// file and refuses one whose sha256 differs, naming the sha256 it found. Nothing is written to
+// file and refuses one whose sha256 differs, naming the sha256 it found. A download that a 5xx or 429
+// answer, a timeout or a broken connection stopped is repeated a few times with growing pauses. Nothing is written to
 // disk: the Sonarr, Radarr, Lidarr and Readarr-fork specs are GPL-3.0 and this repository is MIT
 // (upstream/README.md).
 package main
@@ -22,8 +23,8 @@ import (
 const (
 	// rawBase serves a file of a GitHub repository at a commit: <base>/<owner>/<name>/<commit>/<path>.
 	rawBase = "https://raw.githubusercontent.com"
-	// deadline bounds one run: seven downloads of about 300 kB each.
-	deadline = 2 * time.Minute
+	// deadline bounds one run: seven downloads of about 300 kB each, with room for the retries of an outage.
+	deadline = 3 * time.Minute
 )
 
 // errUsage is returned for a command line the tool does not understand.
@@ -53,6 +54,7 @@ func run(ctx context.Context, args []string, out io.Writer, base string) error {
 	}
 }
 
+// runCheck verifies the sha256 of every pin in the manifest.
 func runCheck(ctx context.Context, args []string, out io.Writer, base string) error {
 	flags := flag.NewFlagSet("check", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -67,9 +69,10 @@ func runCheck(ctx context.Context, args []string, out io.Writer, base string) er
 	if err != nil {
 		return err
 	}
-	return checker{client: &http.Client{Timeout: deadline, Transport: sharedTransport}, base: base, out: out}.all(ctx, pins)
+	return newChecker(out, base).all(ctx, pins)
 }
 
+// runEndpoints compares the operations each client calls with its pinned spec.
 func runEndpoints(ctx context.Context, args []string, out io.Writer, base string) error {
 	flags := flag.NewFlagSet("endpoints", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -90,8 +93,18 @@ func runEndpoints(ctx context.Context, args []string, out io.Writer, base string
 		return err
 	}
 	chk := endpointsChecker{
-		checker: checker{client: &http.Client{Timeout: deadline, Transport: sharedTransport}, base: base, out: out},
+		checker: newChecker(out, base),
 		root:    *root,
 	}
 	return chk.all(ctx, pins, allowList)
+}
+
+// newChecker returns the checker of a real run, which rides out a short outage of the host.
+func newChecker(out io.Writer, base string) checker {
+	return checker{
+		client: &http.Client{Timeout: attemptTimeout, Transport: sharedTransport},
+		base:   base,
+		out:    out,
+		pauses: outagePauses(),
+	}
 }

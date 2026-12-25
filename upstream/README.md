@@ -24,6 +24,10 @@ commit or path that does not serve the file, an oversized reply, a Renovate conf
 does not read every pin), and then checks every pin against the live file. The CI job
 `Upstream spec pins` runs the same target on every pull request.
 
+A download that a 5xx or 429 answer, a timeout or a broken connection stopped is repeated up to
+five times, with pauses that grow from 2 to 32 seconds, so a short outage of the host does not
+fail the check. Another sha256 or a 404 fails it on the first answer.
+
 ## Endpoint check
 
 `make upstream-specs` verifies that client request paths and HTTP verbs in modules with a
