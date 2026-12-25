@@ -17,9 +17,22 @@ newtype TState =
   TRequest() or
   TError()
 
+/** Holds if `node` holds the method `Do` of a client, as `do` does after `do := client.Do`. */
+predicate holdsDo(DataFlow::Node node) {
+  node.(DataFlow::MethodReadNode).getMethod().hasQualifiedName("net/http", "Client", "Do")
+  or
+  exists(DataFlow::Node previous | holdsDo(previous) |
+    captureStep(previous, node) or DataFlow::localFlowStep(previous, node)
+  )
+}
+
 /** Holds if `call` sends `request` and repeats its URL in the error, which is result 1. */
-predicate sendsRequest(DataFlow::MethodCallNode call, DataFlow::Node request) {
-  call.getTarget().hasQualifiedName("net/http", "Client", "Do") and request = call.getArgument(0)
+predicate sendsRequest(DataFlow::CallNode call, DataFlow::Node request) {
+  request = call.getArgument(0) and
+  (
+    call.getTarget().(Method).hasQualifiedName("net/http", "Client", "Do") or
+    holdsDo(call.getCalleeNode())
+  )
 }
 
 /** Holds if a return statement hands out `node`. */
@@ -63,7 +76,7 @@ module CredentialConfig implements DataFlow::StateConfigSig {
   predicate isBarrier(DataFlow::Node node) {
     holdsNoText(node)
     or
-    // Why: the library ignores the order of writes to a captured variable, so none is followed yet
+    // Why: `captureStep` replaces the unordered flow through a captured variable
     node = DataFlow::ssaNode(any(SsaUncertainWrite u))
     or
     isRedactor(node.(DataFlow::CallNode).getTarget())
@@ -89,7 +102,7 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     DataFlow::Node pred, FlowState predState, DataFlow::Node succ, FlowState succState
   ) {
     predState = succState and
-    (nonNilStep(pred, succ) or tailStep(pred, succ))
+    (captureStep(pred, succ) or nonNilStep(pred, succ) or tailStep(pred, succ))
     or
     predState = TText() and succState = TText() and textStep(pred, succ)
     or

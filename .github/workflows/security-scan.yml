@@ -71,7 +71,7 @@ jobs:
           sarif_file: semgrep.sarif
           category: semgrep
 
-      # CodeQL follows a credential in a request URL through helpers to a returned error.
+      # CodeQL follows a credential in a request URL through helpers and closures to a returned error.
       # Why: a separate job would add a required status context that the live ruleset does not carry.
       - uses: ./.github/actions/setup-tools-go
         if: ${{ !cancelled() }} # Why: a failed Semgrep step must not hide the CodeQL result.
