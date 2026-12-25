@@ -32,14 +32,11 @@ func (c *keyClient) priorReplaced(ctx context.Context, prior error) error {
 }
 
 // requestReplaced replaces the captured request before the closure runs.
-func (c *keyClient) requestReplaced(ctx context.Context) error {
+func (c *keyClient) requestReplaced(ctx context.Context, retry func(func() error) error) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	send := func() error {
-		_, err := c.http.Do(req)
-		return err
-	}
+	send := func() error { _, err := c.http.Do(req); return err }
 	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
-	return send()
+	return errors.Join(retry(send), retry(func() error { return send() }))
 }
 
 // callsRedacted returns the clean error of closeRedacted.
@@ -51,27 +48,20 @@ func (c *keyClient) callsRedacted(ctx context.Context) error {
 // closeRaw logs the Do error in the deferred closure.
 func (c *keyClient) closeRaw(ctx context.Context) (err error) {
 	defer func() { log.Print(err) }() // $ Alert
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	_, err = c.http.Do(req)
+	_, err = c.http.Do(c.request(ctx))
 	return err // $ Alert
 }
 
 // requestCaptured sends a request from outside the closure.
 func (c *keyClient) requestCaptured(ctx context.Context, retry func(func() error) error) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	return retry(func() error {
-		_, err := c.http.Do(req)
-		return err // $ Alert
-	})
+	return retry(func() error { _, err := c.http.Do(req); return err }) // $ Alert
 }
 
 // requestHeld runs the closure while the captured request is held.
 func (c *keyClient) requestHeld(ctx context.Context) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	send := func() error {
-		_, err := c.http.Do(req)
-		return err // $ Alert
-	}
+	send := func() error { _, err := c.http.Do(req); return err } // $ Alert
 	if err := send(); err != nil {
 		return c.redactError(err)
 	}
@@ -82,19 +72,13 @@ func (c *keyClient) requestHeld(ctx context.Context) error {
 func (c *keyClient) nested(ctx context.Context, retry func(func() error) error) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
 	return retry(func() error {
-		return retry(func() error {
-			_, err := c.http.Do(req)
-			return err // $ Alert
-		})
+		return retry(func() error { _, err := c.http.Do(req); return err }) // $ Alert
 	})
 }
 
 // viaParam sends a request that is a captured parameter.
 func (c *keyClient) viaParam(req *http.Request, retry func(func() error) error) error {
-	return retry(func() error {
-		_, err := c.http.Do(req)
-		return err // $ Alert
-	})
+	return retry(func() error { _, err := c.http.Do(req); return err }) // $ Alert
 }
 
 // startsParam hands a request with a credential to viaParam.
@@ -106,10 +90,7 @@ func (c *keyClient) startsParam(ctx context.Context, retry func(func() error) er
 // calledAndPassed passes the closure on before it replaces the request.
 func (c *keyClient) calledAndPassed(ctx context.Context, retry func(func() error) error) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	send := func() error {
-		_, err := c.http.Do(req)
-		return err // $ Alert
-	}
+	send := func() error { _, err := c.http.Do(req); return err } // $ Alert
 	if err := retry(send); err != nil {
 		return nil
 	}
@@ -120,10 +101,7 @@ func (c *keyClient) calledAndPassed(ctx context.Context, retry func(func() error
 // writtenLater sets the request after it creates the closure.
 func (c *keyClient) writtenLater(ctx context.Context) error {
 	var req *http.Request
-	send := func() error {
-		_, err := c.http.Do(req)
-		return err // $ Alert
-	}
+	send := func() error { _, err := c.http.Do(req); return err } // $ Alert
 	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
 	return send() // $ Alert
 }
@@ -140,15 +118,13 @@ func (c *keyClient) immediate(ctx context.Context) error {
 
 // bareReturn hands out the Do error through a return statement without results.
 func (c *keyClient) bareReturn(ctx context.Context) (err error) {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	_, err = c.http.Do(req)
+	_, err = c.http.Do(c.request(ctx))
 	return
 } // $ Alert
 
 // bareRedacted cleans the named result before the same kind of return.
 func (c *keyClient) bareRedacted(ctx context.Context) (err error) {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	_, err = c.http.Do(req)
+	_, err = c.http.Do(c.request(ctx))
 	err = c.redactError(err)
 	return
 }
@@ -172,20 +148,14 @@ func (c *keyClient) otherValue(ctx context.Context, do func(*http.Request) (*htt
 func (c *keyClient) methodValueCaptured(ctx context.Context, retry func(func() error) error) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
 	do := c.http.Do
-	return retry(func() error {
-		_, err := do(req)
-		return err // $ Alert
-	})
+	return retry(func() error { _, err := do(req); return err }) // $ Alert
 }
 
 // methodValueReplaced replaces the captured Do before the closure runs.
 func (c *keyClient) methodValueReplaced(ctx context.Context, other func(*http.Request) (*http.Response, error)) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
 	do := c.http.Do
-	send := func() error {
-		_, err := do(req)
-		return err
-	}
+	send := func() error { _, err := do(req); return err }
 	do = other
 	return send()
 }
@@ -193,10 +163,7 @@ func (c *keyClient) methodValueReplaced(ctx context.Context, other func(*http.Re
 // writtenInside returns the Do error that the closure left in its variable.
 func (c *keyClient) writtenInside(ctx context.Context, retry func(func())) error {
 	var last error
-	retry(func() {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-		_, last = c.http.Do(req)
-	})
+	retry(func() { _, last = c.http.Do(c.request(ctx)) })
 	return last // $ Alert
 }
 
@@ -204,8 +171,7 @@ func (c *keyClient) writtenInside(ctx context.Context, retry func(func())) error
 func (c *keyClient) redactedInside(ctx context.Context, retry func(func())) error {
 	var last error
 	retry(func() {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-		_, last = c.http.Do(req)
+		_, last = c.http.Do(c.request(ctx))
 		if last != nil {
 			last = c.redactError(last)
 		}
@@ -217,8 +183,7 @@ func (c *keyClient) redactedInside(ctx context.Context, retry func(func())) erro
 func (c *keyClient) oneBranchInside(ctx context.Context, retry func(func())) error {
 	var last error
 	retry(func() {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-		_, last = c.http.Do(req)
+		_, last = c.http.Do(c.request(ctx))
 		if ctx.Err() == nil {
 			last = c.redactError(last)
 		}
@@ -242,8 +207,7 @@ func (c *keyClient) loggedInside(ctx context.Context, retry func(func())) error 
 	var last error
 	show := func() { log.Print(last) } // $ Alert
 	retry(func() {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-		_, last = c.http.Do(req)
+		_, last = c.http.Do(c.request(ctx))
 		show()
 		last = c.redactError(last)
 	})
@@ -255,8 +219,7 @@ func (c *keyClient) passedInside(ctx context.Context, retry func(func())) error 
 	var last error
 	show := func() { log.Print(last) } // $ Alert
 	retry(func() {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-		_, last = c.http.Do(req)
+		_, last = c.http.Do(c.request(ctx))
 		retry(show)
 		last = c.redactError(last)
 	})
@@ -370,4 +333,18 @@ func (c *keyClient) returned(ctx context.Context) (show func()) {
 	show()
 	_, last = c.http.Do(c.request(ctx))
 	return
+}
+
+// handedOnInside hands closures on from other closures and starts a goroutine, all before the request.
+func (c *keyClient) handedOnInside(ctx context.Context, keep func(func())) {
+	var first, last error
+	func() { keep(func() { log.Print(first) }) }() // $ Alert
+	go func() { log.Print(first) }()               // $ Alert
+	_, first = c.http.Do(c.request(ctx))
+	show := func() func() { return func() { log.Print(last) } }() // $ Alert
+	func() {
+		_, last = c.http.Do(c.request(ctx))
+		show()
+		last = c.redactError(last)
+	}()
 }

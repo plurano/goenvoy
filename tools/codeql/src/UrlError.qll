@@ -159,7 +159,7 @@ private predicate runs(CallExpr call, FuncLit f) {
 
 /** Holds if `use` only calls a closure or copies it to a local variable, which is not a result. */
 private predicate isLocalUse(Expr use) {
-  use = any(CallExpr call).getCalleeExpr()
+  exists(CallExpr call | use = call.getCalleeExpr() and not call = any(GoStmt s).getCall())
   or
   exists(IR::WriteInstruction write, SsaSourceVariable v |
     write.writes(v, _) and
@@ -168,12 +168,23 @@ private predicate isLocalUse(Expr use) {
   )
 }
 
-/** Holds if `f` can also run after `node`, because it is handed on to code that may keep it. */
+/** Holds if the closure `f` was handed on before `node`, to code that can keep it and run it later. */
 private predicate runsLater(FuncLit f, ControlFlow::Node node) {
-  node = IR::evalExprInstruction(f) and
-  exists(Expr use | isClosure(f, use) and not isLocalUse(use))
+  exists(Expr use |
+    isClosure(f, use) and not isLocalUse(use) and node = IR::evalExprInstruction(use)
+  )
   or
-  exists(ControlFlow::Node previous | runsLater(f, previous) and node = previous.getASuccessor())
+  exists(ControlFlow::Node previous | runsLater(f, previous) |
+    node = previous.getASuccessor()
+    or
+    exists(CallExpr call | runs(call, node.(ControlFlow::EntryNode).getRoot()) |
+      previous.getASuccessor() = IR::evalExprInstruction(call)
+    )
+    or
+    exists(CallExpr call | runs(call, previous.(ControlFlow::ExitNode).getRoot()) |
+      node = IR::evalExprInstruction(call)
+    )
+  )
 }
 
 /** Holds if the closure `f`, which writes `v`, can get to `node` without a write or nil test of it. */
