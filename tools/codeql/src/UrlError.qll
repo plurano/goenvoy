@@ -2,6 +2,7 @@
 
 import go
 import semmle.go.dataflow.GlobalValueNumbering
+private import codeql.controlflow.SuccessorType
 private import semmle.go.controlflow.ControlFlowGraphImpl
 
 /** Holds if `call` is a `net/http` request constructor with URL argument `url`. */
@@ -120,62 +121,119 @@ predicate nonNilStep(DataFlow::Node pred, DataFlow::Node succ) {
   )
 }
 
-/** Holds if the captured variable `v`, written at `write`, still holds that value at `node`. */
-private predicate stillHolds(IR::Instruction write, SsaSourceVariable v, ControlFlow::Node node) {
-  v.isCaptured() and write.writes(v, _) and node = write
+/** Holds if control passes from `node` to `succ` without a write of `v` or a sign that it is nil. */
+private predicate keeps(ControlFlow::Node node, SsaSourceVariable v, ControlFlow::Node succ) {
+  v.isCaptured() and
+  exists(SuccessorType t | succ = node.getASuccessor(t) |
+    // Why: each call can panic, and that way out would keep every write
+    not t instanceof ExceptionSuccessor or
+    not node = IR::evalExprInstruction(any(CallExpr call | not mustPanic(call)))
+  ) and
+  not succ.(IR::Instruction).writes(v, _) and
+  not exists(EqualityTestExpr test | testsNil(test, v, _) and startsBranch(succ, test, true))
+}
+
+/** Holds if `call` always panics, or is deferred and so can pass on an earlier panic. */
+private predicate mustPanic(CallExpr call) {
+  call.getTarget().mustPanic() or call = any(DeferStmt s).getCall()
+}
+
+/** Holds if the closure `f` is the value of `use`, also through a captured variable or a field. */
+private predicate isClosure(FuncLit f, Expr use) {
+  DataFlow::localFlow(DataFlow::exprNode(f), DataFlow::exprNode(use))
+  or
+  exists(IR::WriteInstruction write, DataFlow::Node value |
+    DataFlow::localFlow(DataFlow::exprNode(f), value) and write.getRhs() = value.asInstruction()
+  |
+    exists(SsaSourceVariable v | v.isCaptured() and write.writes(v, _) and use = v.getAReference())
+    or
+    exists(Field field | write.writesField(_, field, _) and use = field.getARead().asExpr())
+  )
+}
+
+/** Holds if `call` runs the closure `f`: it calls `f` or hands it to the function that it calls. */
+private predicate runs(CallExpr call, FuncLit f) {
+  isClosure(f, call.getCalleeExpr()) or isClosure(f, call.getAnArgument())
+}
+
+/** Holds if `f` can also run after `node`, at a place that `runs` does not name. */
+private predicate runsLater(FuncLit f, ControlFlow::Node node) {
+  node = IR::evalExprInstruction(f) and
+  (
+    not runs(_, f)
+    or
+    exists(CallExpr call | isClosure(f, call.getAnArgument()))
+    or
+    exists(Field field | isClosure(f, field.getARead().asExpr()))
+  )
+  or
+  exists(ControlFlow::Node previous | runsLater(f, previous) and node = previous.getASuccessor())
+}
+
+/** Holds if the closure `f`, which writes `v`, can get to `node` without a write or nil test of it. */
+private predicate unwritten(FuncLit f, SsaSourceVariable v, ControlFlow::Node node) {
+  node.(ControlFlow::EntryNode).getRoot() = f and
+  v.getDeclaringFunction() != f and
+  any(IR::Instruction write | write.writes(v, _)).getRoot() = f
+  or
+  exists(ControlFlow::Node previous | unwritten(f, v, previous) and keeps(previous, v, node))
+}
+
+/** Holds if `node` calls a closure in place, or as deferred, that always replaces the value of `v`. */
+private predicate replaces(ControlFlow::Node node, SsaSourceVariable v) {
+  exists(FuncLit f, CallExpr call |
+    call.getCalleeExpr() = f and
+    node = IR::evalExprInstruction(call) and
+    not call = any(GoStmt s).getCall() and
+    unwritten(f, v, _) and
+    not unwritten(f, v, any(CfgImpl::ControlFlow::NormalExitNode exit))
+  )
+}
+
+/**
+ * Holds if the captured variable `v` holds the value of `write` right after `node`. If `entered` is
+ * true, `node` is in a closure that began to run with that value, so its end leads nowhere new.
+ */
+private predicate holdsAfter(
+  IR::Instruction write, SsaSourceVariable v, ControlFlow::Node node, boolean entered
+) {
+  v.isCaptured() and write.writes(v, _) and node = write and entered = false
   or
   exists(ControlFlow::Node previous |
-    stillHolds(write, v, previous) and
-    node = previous.getASuccessor() and
-    not node.(IR::Instruction).writes(v, _) and
-    not exists(EqualityTestExpr test | testsNil(test, v, _) and startsBranch(node, test, true))
+    holdsAfter(write, v, previous, entered) and keeps(previous, v, node) and not replaces(node, v)
   )
-}
-
-/** Holds if `call` runs the closure `f` where it stands. */
-private predicate runsAt(FuncLit f, CallExpr call) {
-  DataFlow::localFlow(DataFlow::exprNode(f), DataFlow::exprNode(call.getCalleeExpr())) and
-  not call = any(DeferStmt s).getCall() and
-  not call = any(GoStmt s).getCall()
-}
-
-/** Holds if `f` may also run elsewhere, such as in a function that receives it. */
-private predicate escapes(FuncLit f) {
-  not runsAt(f, _)
   or
-  exists(Ident use | DataFlow::localFlow(DataFlow::exprNode(f), DataFlow::exprNode(use)) |
-    use = any(SsaSourceVariable v | v.isCaptured()).getAReference()
+  exists(ControlFlow::Node previous, FuncLit f |
+    holdsAfter(write, v, previous, _) and node.(ControlFlow::EntryNode).getRoot() = f
+  |
+    entered = true and
+    exists(CallExpr call | runs(call, f) | keeps(previous, v, IR::evalExprInstruction(call)))
     or
-    not exists(CallExpr call | runsAt(f, call) and use = call.getCalleeExpr())
+    entered = true and runsLater(f, previous)
   )
-}
-
-/** Holds if the closure `f` can run while `write`, in the function around `f`, holds in `v`. */
-private predicate runsDuring(FuncLit f, IR::Instruction write, SsaSourceVariable v) {
-  exists(CallExpr call | runsAt(f, call) | stillHolds(write, v, IR::evalExprInstruction(call)))
   or
-  escapes(f) and
-  exists(ControlFlow::Node closure | closure = IR::evalExprInstruction(f) |
-    stillHolds(write, v, closure)
+  exists(FuncLit f, CallExpr call | runs(call, f) |
+    leaves(write, v, f, false) and node = IR::evalExprInstruction(call) and entered = false
     or
-    closure.getASuccessor+() = write and stillHolds(write, v, _)
+    leaves(write, v, f, true) and
+    entered = false and
+    node = IR::evalExprInstruction(call).getASuccessor(any(ExceptionSuccessor e))
+  )
+  or
+  // Why: nothing names the call, so the write counts from where the closure is made
+  exists(FuncLit f | leaves(write, v, f, _) and not runs(_, f) |
+    node = IR::evalExprInstruction(f) and entered = false
   )
 }
 
-/** Holds if `write`, inside a closure, holds in `v` when that closure returns. */
-private predicate leavesClosure(IR::Instruction write, SsaSourceVariable v) {
-  write.getRoot() != v.getDeclaringFunction() and
-  // Why: each call can panic, and that way out would keep every write
-  stillHolds(write, v, any(CfgImpl::ControlFlow::NormalExitNode exit))
-}
-
-/** Holds if `write`, inside a closure, holds in `v` where that closure uses another one. */
-private predicate reachesSibling(IR::Instruction write, SsaSourceVariable v) {
-  write.getRoot() != v.getDeclaringFunction() and
-  exists(SsaSourceVariable f, Expr use | f.isCaptured() and use = f.getAReference() |
-    f.getType().getUnderlyingType() instanceof SignatureType and
-    stillHolds(write, v, IR::evalExprInstruction(use))
-  )
+/** Holds if `v` holds the value of `write`, made while `f` runs, when `f` ends, or panics. */
+private predicate leaves(IR::Instruction write, SsaSourceVariable v, FuncLit f, boolean panics) {
+  exists(ControlFlow::Node exit | holdsAfter(write, v, exit, false) and exit.getRoot() = f |
+    exit instanceof CfgImpl::ControlFlow::NormalExitNode and panics = false
+    or
+    exit instanceof CfgImpl::ControlFlow::ExceptionalExitNode and panics = true
+  ) and
+  v.getDeclaringFunction() != f
 }
 
 /** Holds if the value that `pred` writes to a captured variable can be read at `succ`. */
@@ -185,28 +243,11 @@ predicate captureStep(DataFlow::Node pred, DataFlow::Node succ) {
   |
     v = write.getSourceVariable() and
     read.definesAt(v, block, i) and
+    holdsAfter(write.getDefinition(), v, block.getNode(i), _) and
     // Why: the definition, because a captured parameter has no right-hand side
-    pred = DataFlow::ssaNode(write) and
-    (
-      DataFlow::localFlowStep(DataFlow::ssaNode(read), succ) or
-      nonNilStep(DataFlow::ssaNode(read), succ)
-    )
+    pred = DataFlow::ssaNode(write)
   |
-    stillHolds(write.getDefinition(), v, block.getNode(i))
-    or
-    write.getBasicBlock().getScope() != block.getScope() and
-    (
-      leavesClosure(write.getDefinition(), v)
-      or
-      block.getScope() != v.getDeclaringFunction() and
-      reachesSibling(write.getDefinition(), v)
-      or
-      // Why: `f` is the closure next to the write, and the read can be in a closure inside it
-      exists(FuncLit f |
-        f = block.getScope().getEnclosingFunction*() and
-        f.getEnclosingFunction() = write.getBasicBlock().getScope() and
-        runsDuring(f, write.getDefinition(), v)
-      )
-    )
+    DataFlow::localFlowStep(DataFlow::ssaNode(read), succ) or
+    nonNilStep(DataFlow::ssaNode(read), succ)
   )
 }

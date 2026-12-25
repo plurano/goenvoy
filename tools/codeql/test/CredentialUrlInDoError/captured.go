@@ -268,3 +268,118 @@ func (c *keyClient) passedInside(ctx context.Context, retry func(func())) error 
 	})
 	return last
 }
+
+// request builds a request with the credential.
+func (c *keyClient) request(ctx context.Context) *http.Request {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	return req
+}
+
+// cleanedOutside cleans the error after the closure, and other calls follow.
+func (c *keyClient) cleanedOutside(ctx context.Context, retry func(func())) error {
+	var last error
+	log.Print(last)
+	retry(func() { _, last = c.http.Do(c.request(ctx)) })
+	last = c.redactError(last)
+	retry(func() { log.Print(last) })
+	return last
+}
+
+// cleanedBetween cleans the error in the closure that ran the sending one.
+func (c *keyClient) cleanedBetween(ctx context.Context, retry func(func())) error {
+	var last error
+	send := func() { _, last = c.http.Do(c.request(ctx)) }
+	retry(func() {
+		send()
+		last = c.redactError(last)
+	})
+	return last
+}
+
+// calledTwice runs the same closure before and after it cleans the error.
+func (c *keyClient) calledTwice(ctx context.Context) error {
+	_, last := c.http.Do(c.request(ctx))
+	show := func() {
+		log.Print(last) // $ Alert
+	}
+	show()
+	last = c.redactError(last)
+	show()
+	return last
+}
+
+// replacedBeforeDefer replaces the request before the deferred closure runs.
+func (c *keyClient) replacedBeforeDefer(ctx context.Context) {
+	req := c.request(ctx)
+	defer func() {
+		_, err := c.http.Do(req)
+		log.Print(err)
+	}()
+	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+}
+
+// deferOrder cleans the error between two deferred logs; the last one deferred runs first.
+func (c *keyClient) deferOrder(ctx context.Context) {
+	var err error
+	defer func() { log.Print(err) }()
+	defer func() { err = c.redactError(err) }()
+	defer func() {
+		log.Print(err) // $ Alert
+	}()
+	_, err = c.http.Do(c.request(ctx))
+}
+
+// startsCleaning cleans the error in a goroutine that has not run yet.
+func (c *keyClient) startsCleaning(ctx context.Context) {
+	var err error
+	defer func() {
+		log.Print(err) // $ Alert
+	}()
+	_, err = c.http.Do(c.request(ctx))
+	go func() { err = nil }()
+}
+
+// hooks holds closures.
+type hooks struct{ show, send func() }
+
+// viaField runs closures that a struct holds.
+func (c *keyClient) viaField(ctx context.Context, h *hooks) error {
+	var last, first error
+	h.show = func() {
+		log.Print(last) // $ Alert
+	}
+	func() {
+		_, last = c.http.Do(c.request(ctx))
+		h.show()
+		last = c.redactError(last)
+	}()
+	h.send = func() { _, first = c.http.Do(c.request(ctx)) }
+	h.send()
+	return errors.Join(first, last) // $ Alert
+}
+
+// runsLater hands on a closure that reads the error after the request.
+func (c *keyClient) runsLater(ctx context.Context, retry func(func())) {
+	var last error
+	retry(func() {
+		log.Print(last) // $ Alert
+	})
+	_, last = c.http.Do(c.request(ctx))
+}
+
+// inSlice runs a closure through a slice, which the check does not follow.
+func (c *keyClient) inSlice(ctx context.Context) error {
+	var last error
+	for _, send := range []func(){func() { _, last = c.http.Do(c.request(ctx)) }} {
+		send()
+	}
+	return last // $ Alert
+}
+
+// returned hands out a closure that reads the raw error.
+func (c *keyClient) returned(ctx context.Context) func() error {
+	_, last := c.http.Do(c.request(ctx))
+	return func() error {
+		return last // $ Alert
+	}
+}

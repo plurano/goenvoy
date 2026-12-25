@@ -69,9 +69,11 @@ for dir in test/*/; do
   # Why: without a query reference CodeQL runs no test there, and still passes.
   ls "$dir"*.qlref >/dev/null
   # Why: CodeQL also extracts a fixture that does not compile, and then misses cases.
-  (cd "$dir" && go mod init fixture 2>/dev/null && go build ./...)
+  (cd "$dir" && go mod init fixture 2>/dev/null && go vet ./...)
 done
 [ "$mode" = test ] || limits+=(--learn)
+# Why: fixtures that panic are test files, and the extractor skips those by default.
+export CODEQL_EXTRACTOR_GO_OPTION_EXTRACT_TESTS=true
 rc=0
 timeout 600 "$codeql" test run --additional-packs=. "${limits[@]}" test || rc=$?
 [ "$mode" = test ] || for file in test/*/*.expected; do cp -- "$file" "$root/tools/codeql/$file"; done
