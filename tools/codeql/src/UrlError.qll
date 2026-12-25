@@ -204,10 +204,19 @@ private predicate unwritten(FuncLit f, SsaSourceVariable v, ControlFlow::Node no
   exists(ControlFlow::Node previous | unwritten(f, v, previous) and keeps(previous, v, node))
 }
 
-/** Holds if `node` calls a closure in place, or as deferred, that always replaces the value of `v`. */
+/** Holds if `callee` is the closure `f`, or a variable that is set only once, to `f`. */
+private predicate isOnly(FuncLit f, Expr callee) {
+  callee = f
+  or
+  exists(SsaSourceVariable v | callee = v.getAReference() |
+    unique(IR::WriteInstruction w | w.writes(v, _)).getRhs() = IR::evalExprInstruction(f)
+  )
+}
+
+/** Holds if `node` calls a closure, also as deferred, that always replaces the value of `v`. */
 private predicate replaces(ControlFlow::Node node, SsaSourceVariable v) {
   exists(FuncLit f, CallExpr call |
-    call.getCalleeExpr() = f and
+    isOnly(f, call.getCalleeExpr()) and
     node = IR::evalExprInstruction(call) and
     not call = any(GoStmt s).getCall() and
     unwritten(f, v, _) and

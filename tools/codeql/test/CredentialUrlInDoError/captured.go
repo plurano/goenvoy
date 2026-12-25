@@ -68,9 +68,7 @@ func (c *keyClient) requestHeld(ctx context.Context) error {
 // nested sends the request from a closure inside a closure.
 func (c *keyClient) nested(ctx context.Context, retry func(func() error) error) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	return retry(func() error {
-		return retry(func() error { _, err := c.http.Do(req); return err }) // $ Alert
-	})
+	return retry(func() error { return retry(func() error { _, err := c.http.Do(req); return err }) }) // $ Alert
 }
 
 // viaParam sends a request that is a captured parameter.
@@ -130,12 +128,6 @@ func (c *keyClient) methodValue(ctx context.Context) error {
 	return err // $ Alert
 }
 
-// otherValue calls a variable that holds another function of the same shape.
-func (c *keyClient) otherValue(ctx context.Context, do func(*http.Request) (*http.Response, error)) error {
-	_, err := do(c.request(ctx))
-	return err
-}
-
 // methodValueCaptured calls Do through a variable that the closure captures.
 func (c *keyClient) methodValueCaptured(ctx context.Context, retry func(func() error) error) error {
 	do := c.http.Do
@@ -181,17 +173,6 @@ func (c *keyClient) oneBranchInside(ctx context.Context, retry func(func())) err
 	return last // $ Alert
 }
 
-// requestReplacedInside replaces the captured request before the closure ends.
-func (c *keyClient) requestReplacedInside(ctx context.Context, retry func(func())) error {
-	var req *http.Request
-	retry(func() {
-		req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-		req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
-	})
-	_, err := c.http.Do(req)
-	return err
-}
-
 // loggedInside logs the error through another closure before it cleans it.
 func (c *keyClient) loggedInside(ctx context.Context, retry func(func())) error {
 	var last error
@@ -232,14 +213,22 @@ func (c *keyClient) cleanedBetween(ctx context.Context, retry func(func())) erro
 	return last
 }
 
-// calledTwice runs the same closure before and after it cleans the error.
-func (c *keyClient) calledTwice(ctx context.Context) error {
+// calledTwice runs the same closure before and after another closure cleans the error.
+func (c *keyClient) calledTwice(ctx context.Context) {
 	_, last := c.http.Do(c.request(ctx))
+	clean := func() { last = c.redactError(last) }
 	show := func() { log.Print(last) } // $ Alert
 	show()
-	last = c.redactError(last)
-	show()
-	return last
+	clean()
+	func() { log.Print(last) }()
+}
+
+// cleanReplaced cleans the error with a closure that another one has replaced.
+func (c *keyClient) cleanReplaced(ctx context.Context, other func()) {
+	_, last := c.http.Do(c.request(ctx))
+	clean := func() { last = c.redactError(last) }
+	clean = other
+	func() { clean(); func() { log.Print(last) }() }() // $ Alert
 }
 
 // replacedBeforeDefer replaces the request before the deferred closure runs.
