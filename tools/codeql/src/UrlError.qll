@@ -127,15 +127,10 @@ private predicate keeps(ControlFlow::Node node, SsaSourceVariable v, ControlFlow
   exists(SuccessorType t | succ = node.getASuccessor(t) |
     // Why: each call can panic, and that way out would keep every write
     not t instanceof ExceptionSuccessor or
-    not node = IR::evalExprInstruction(any(CallExpr call | not mustPanic(call)))
+    not node = IR::evalExprInstruction(any(CallExpr call | not call.getTarget().mustPanic()))
   ) and
   not succ.(IR::Instruction).writes(v, _) and
   not exists(EqualityTestExpr test | testsNil(test, v, _) and startsBranch(succ, test, true))
-}
-
-/** Holds if `call` always panics, or is deferred and so can pass on an earlier panic. */
-private predicate mustPanic(CallExpr call) {
-  call.getTarget().mustPanic() or call = any(DeferStmt s).getCall()
 }
 
 /** Holds if the closure `f` is the value of `use`, also through a captured variable or a field. */
