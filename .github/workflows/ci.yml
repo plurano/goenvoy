@@ -21,7 +21,7 @@ on:
 
 # Praetor engine that local hooks and Make targets run; .config/lefthook/engine.sh reads this pin.
 env:
-  PRAETOR_REF: ca34570158393c93e87a8c5d1bd57dab26d8174a
+  PRAETOR_REF: 56e27a16f3a90078a2b59233081bc4d29209e0df
 
 permissions:
   contents: read
