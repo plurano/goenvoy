@@ -22,7 +22,7 @@ CLOSE_START = b"// bodyCloseError "
 TRANSPORT_START = b"// withheldError replaces"
 TRANSPORT_LAST = re.compile(rb"func boundedTransport\(")
 # Why: Semgrep rule fixtures stand in for the sanitizer and never ship.
-FIXTURES = Path("tools/semgrep")
+FIXTURES = (Path("tools/semgrep"), Path("tools/codeql/test"))
 NETWORK_TEST = b"func TestNetworkErrorKeepsKeyOut("
 EXCEPTIONS = {
     Path("downloadclient/sabnzbd/redact.go"): "Separate legacy redaction implementation.",
@@ -176,7 +176,7 @@ def check_transport(tracked):
     close_errors = {}
     copies = {}
     for path in tracked:
-        if path.name.endswith("_test.go") or path.parent == FIXTURES:
+        if path.name.endswith("_test.go") or any(root in path.parents for root in FIXTURES):
             continue
         lines = read_source(path)
         if any(TRANSPORT.search(line) for _, line in lines):
