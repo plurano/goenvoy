@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -212,43 +213,380 @@ func TestRunReportBound(t *testing.T) {
 	}
 }
 
+// maxDurationRatio bounds the long-to-short duration ratio for a 16x longer line.
+// Why: proportional work grows by about 16x while linear parts keep measured quadratic growth below the ideal 256x, so 64x separates larger quadratic costs without claiming to catch every one.
+const maxDurationRatio = 64
+
+// ledgerDir names the private-state folder checked in AGENTS.readonly.md.
+const ledgerDir = ".workingdir/"
+
+// maxMeasureAttempts bounds paired timing retries so transient host load spikes do not fail proportional work.
+const maxMeasureAttempts = 3
+
+// minShortDuration sets the minimum short-input sample duration so coarse timers resolve it.
+const minShortDuration = 10 * time.Millisecond
+
+// maxWorkRepeats bounds how many times one timed sample repeats fast work to reach minShortDuration.
+const maxWorkRepeats = 512
+
+// proportionalSample records the durations, repeat count, attempt count, and verdict of a proportionality check.
+type proportionalSample struct {
+	short    time.Duration
+	long     time.Duration
+	repeats  int
+	attempts int
+	ok       bool
+}
+
+// longLineTree holds a prepared fixture directory, its confined root, and its tracked file list.
+type longLineTree struct {
+	dir   string
+	root  *os.Root
+	files []string
+}
+
 // TestLedgerPathLongLine checks that one very long line of folder names costs time in proportion to its length.
 func TestLedgerPathLongLine(t *testing.T) {
 	t.Parallel()
-	const size = 4 << 20
-	line := strings.Repeat(".workingdir/", size/len(".workingdir/"))
-	began := time.Now()
-	if hasDirectLedgerPath(line) || !hasDirectLedgerPath(line+"STATE.md") {
+	const (
+		unit      = ledgerDir
+		shortSize = 1 << 18
+		longSize  = 1 << 22
+	)
+	shortLine := strings.Repeat(unit, shortSize/len(unit))
+	longLine := strings.Repeat(unit, longSize/len(unit))
+	if hasDirectLedgerPath(longLine) || !hasDirectLedgerPath(longLine+"STATE.md") {
 		t.Error("want a ledger path only with a file name after the folders")
 	}
-	if took := time.Since(began); took > 10*time.Second {
-		t.Errorf("one %d byte line took %v, want under 10s", size, took)
-	}
+	assertProportional(
+		t, shortSize, longSize,
+		func() { _ = hasDirectLedgerPath(shortLine) },
+		func() { _ = hasDirectLedgerPath(longLine) },
+	)
 }
 
 // TestRunLongLines checks that one very long line costs time in proportion to its length.
 func TestRunLongLines(t *testing.T) {
 	t.Parallel()
-	const size = 1 << 20
-	tests := []struct{ name, unit, wantErr, wantOut string }{
-		{"one_word_of_folders", "docs/upstream/", "1 finding(s)", "README.md:1: reference to docs/upstream/docs/upstream/"},
-		{"one_word_of_pages", "docs/upstream/foo.md;", "", ", 49932 reference(s) checked"},
-		{"folders_before_marks", "docs/upstream/!", "", ", 0 reference(s) checked"},
-		{"one_word_of_marks", "`*", "", ", 0 reference(s) checked"},
-		{"many_pages", "docs/upstream/foo.md ", "", ", 49932 reference(s) checked"},
-		{"many_links", "[a](docs/upstream/foo.md)", "", ", 41943 reference(s) checked"},
+	const (
+		shortSize = 1 << 16
+		longSize  = 1 << 20
+	)
+	tests := []struct{ name, file, unit, wantErr, wantOut string }{
+		{"one_word_of_folders", "README.md", "docs/upstream/", "1 finding(s)", "README.md:1: reference to docs/upstream/docs/upstream/"},
+		{"one_word_of_pages", "README.md", "docs/upstream/foo.md;", "", ", 49932 reference(s) checked"},
+		{"folders_before_marks", "README.md", "docs/upstream/!", "", ", 0 reference(s) checked"},
+		{"one_word_of_marks", "README.md", "`*", "", ", 0 reference(s) checked"},
+		{"many_pages", "README.md", "docs/upstream/foo.md ", "", ", 49932 reference(s) checked"},
+		{"many_links", "README.md", "[a](docs/upstream/foo.md)", "", ", 41943 reference(s) checked"},
+		{"readonly_ledger_without_handoff", "AGENTS.readonly.md", ledgerDir + "STATE.md ", "1 finding(s)", "AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			dir := repo(t, withDoc(strings.Repeat(tc.unit, size/len(tc.unit))), nil)
-			began := time.Now()
-			assertRun(t, []string{"-root", dir}, tc.wantErr, []string{tc.wantOut})
-			if took := time.Since(began); took > 10*time.Second {
-				t.Errorf("one %d byte line took %v, want under 10s", size, took)
+			short := openLongLineTree(t, tc.file, tc.unit, shortSize)
+			long := openLongLineTree(t, tc.file, tc.unit, longSize)
+			assertRun(t, []string{"-root", long.dir}, tc.wantErr, []string{tc.wantOut})
+			var shortErr, longErr error
+			assertProportional(
+				t, shortSize, longSize,
+				func() { shortErr = check(short.root, short.files, io.Discard) },
+				func() { longErr = check(long.root, long.files, io.Discard) },
+			)
+			assertCheckError(t, "short", tc.wantErr, shortErr)
+			assertCheckError(t, "long", tc.wantErr, longErr)
+		})
+	}
+}
+
+// openLongLineTree builds one fixture repository with unit repeated up to size bytes in file and opens its root.
+func openLongLineTree(t *testing.T, file, unit string, size int) longLineTree {
+	t.Helper()
+	line := strings.Repeat(unit, size/len(unit))
+	dir := repo(t, longLineFiles(file, line), nil)
+	files, err := trackedFiles(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("trackedFiles(%s): %v", dir, err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatalf("open root %s: %v", dir, err)
+	}
+	t.Cleanup(func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Errorf("close root %s: %v", dir, closeErr)
+		}
+	})
+	return longLineTree{dir: dir, root: root, files: files}
+}
+
+// longLineFiles places line in file within a minimal valid tracked tree.
+func longLineFiles(file, line string) map[string]string {
+	body := line + "\n"
+	switch file {
+	case "AGENTS.readonly.md":
+		return readonlyFiles(body)
+	case "README.md":
+		return withDoc(line)
+	default:
+		return withFile(file, body)
+	}
+}
+
+// assertCheckError checks that err matches wantErr once a timed check loop has finished.
+func assertCheckError(t *testing.T, label, wantErr string, err error) {
+	t.Helper()
+	if wantErr == "" {
+		if err != nil {
+			t.Fatalf("%s check: unexpected error: %v", label, err)
+		}
+		return
+	}
+	if err == nil || !strings.Contains(err.Error(), wantErr) {
+		t.Fatalf("%s check: got error %v, want one containing %q", label, err, wantErr)
+	}
+}
+
+// TestIsProportional checks the pure duration-ratio decision across valid, boundary, quadratic, zero, and negative inputs.
+func TestIsProportional(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		short time.Duration
+		long  time.Duration
+		want  bool
+	}{
+		{"sixteen_times_passes", 10 * time.Millisecond, 160 * time.Millisecond, true},
+		{"sublinear_passes", 10 * time.Millisecond, 5 * time.Millisecond, true},
+		{"short_positive_long_zero_passes", 10 * time.Millisecond, 0, true},
+		{"boundary_64x_passes", 10 * time.Millisecond, 640 * time.Millisecond, true},
+		{"just_above_64x_fails", 10 * time.Millisecond, 640*time.Millisecond + time.Nanosecond, false},
+		{"quadratic_256x_fails", 10 * time.Millisecond, 2560 * time.Millisecond, false},
+		{"both_zero_passes", 0, 0, true},
+		{"short_zero_long_positive_fails", 0, time.Nanosecond, false},
+		{"negative_short_fails", -time.Millisecond, 0, false},
+		{"negative_long_fails", 10 * time.Millisecond, -time.Millisecond, false},
+		{"both_negative_fails", -time.Millisecond, -time.Millisecond, false},
+		{"large_durations_no_overflow", time.Duration(1 << 62), time.Duration(1 << 62), true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := isProportional(tc.short, tc.long); got != tc.want {
+				t.Errorf("isProportional(%v, %v) = %v, want %v", tc.short, tc.long, got, tc.want)
 			}
 		})
 	}
+}
+
+// TestMeasureProportional checks constant-cost work, retry after a first-attempt load spike, and zero-cost termination.
+func TestMeasureProportional(t *testing.T) {
+	t.Parallel()
+	const (
+		unit      = "x"
+		shortSize = 400
+		longSize  = 16 * shortSize
+	)
+	steadyShort := 27 * shortSize * time.Microsecond
+	steadyLong := 27 * longSize * time.Microsecond
+	tests := []struct {
+		name            string
+		byteCost        time.Duration
+		firstLongFactor time.Duration
+		want            proportionalSample
+	}{
+		{"constant_cost_per_byte", time.Microsecond, 1, proportionalSample{short: steadyShort, long: steadyLong, repeats: 27, attempts: 1, ok: true}},
+		{"first_long_load_spike", time.Microsecond, 100, proportionalSample{short: steadyShort, long: steadyLong, repeats: 27, attempts: 2, ok: true}},
+		{"zero_cost", 0, 1, proportionalSample{repeats: maxWorkRepeats, attempts: 1, ok: true}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var clock fakeClock
+			got := measureProportional(unit, shortSize, longSize, clock.now, simulatedWork(&clock, longSize, tc.byteCost, tc.firstLongFactor))
+			if got != tc.want {
+				t.Errorf("measureProportional() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestMeasureProportionalQuadratic checks that measureProportional rejects a real quadratic folder rescan.
+func TestMeasureProportionalQuadratic(t *testing.T) {
+	t.Parallel()
+	if got := quadraticFolderSearch(strings.Repeat(upstreamDir, 3)); got != 6 {
+		t.Fatalf("quadraticFolderSearch = %d, want 6", got)
+	}
+	const (
+		shortSize = 40 * len(upstreamDir)
+		longSize  = 16 * shortSize
+	)
+	var clock fakeClock
+	sample := measureProportional(upstreamDir, shortSize, longSize, clock.now, func(line string) {
+		clock.advance(time.Duration(quadraticFolderSearch(line)) * time.Microsecond)
+	})
+	t.Logf(
+		"quadratic short (%d bytes) = %v, long (%d bytes) = %v (limit %dx, repeats %d, attempts %d)",
+		shortSize, sample.short, longSize, sample.long, maxDurationRatio, sample.repeats, sample.attempts,
+	)
+	if sample.ok {
+		t.Fatalf(
+			"quadratic search passed: short (%d bytes) = %v, long (%d bytes) = %v, limit = %dx",
+			shortSize, sample.short, longSize, sample.long, maxDurationRatio,
+		)
+	}
+	if sample.attempts != maxMeasureAttempts {
+		t.Errorf("attempts = %d, want %d", sample.attempts, maxMeasureAttempts)
+	}
+}
+
+// fakeClock advances only when a test adds simulated elapsed time.
+type fakeClock struct {
+	at time.Time
+}
+
+// now returns the current simulated time.
+func (c *fakeClock) now() time.Time {
+	return c.at
+}
+
+// advance moves the simulated time forward by d.
+func (c *fakeClock) advance(d time.Duration) {
+	c.at = c.at.Add(d)
+}
+
+// simulatedWork returns a work callback with a constant byte cost and a multiplier on attempt 1's long sample.
+func simulatedWork(clock *fakeClock, longSize int, byteCost, firstLongFactor time.Duration) func(string) {
+	phase := 0
+	return func(line string) {
+		if len(line) == longSize && phase == 0 {
+			phase = 1
+		}
+		if len(line) != longSize && phase == 1 {
+			phase = 2
+		}
+		cost := time.Duration(len(line)) * byteCost
+		if phase == 1 {
+			cost *= firstLongFactor
+		}
+		clock.advance(cost)
+	}
+}
+
+// assertProportional fails t when paired work grows past maxDurationRatio between shortSize and longSize across all attempts.
+func assertProportional(t *testing.T, shortSize, longSize int, shortWork, longWork func()) {
+	t.Helper()
+	sample := measureProportionalWork(time.Now, shortWork, longWork)
+	if !sample.ok {
+		t.Errorf(
+			"long (%d bytes) took %v vs short (%d bytes) %v: exceeds limit %dx across %d attempts",
+			longSize, sample.long, shortSize, sample.short, maxDurationRatio, sample.attempts,
+		)
+		return
+	}
+	t.Logf(
+		"short (%d bytes) = %v, long (%d bytes) = %v (limit %dx, repeats %d, attempt %d)",
+		shortSize, sample.short, longSize, sample.long, maxDurationRatio, sample.repeats, sample.attempts,
+	)
+}
+
+// measureProportional builds short and long inputs outside the clock and times paired runs up to maxMeasureAttempts times.
+func measureProportional(unit string, shortSize, longSize int, now func() time.Time, work func(string)) proportionalSample {
+	shortLine := strings.Repeat(unit, shortSize/len(unit))
+	longLine := strings.Repeat(unit, longSize/len(unit))
+	return measureProportionalWork(now, func() { work(shortLine) }, func() { work(longLine) })
+}
+
+// measureProportionalWork times paired shortWork and longWork runs up to maxMeasureAttempts times.
+func measureProportionalWork(now func() time.Time, shortWork, longWork func()) proportionalSample {
+	repeats := 1
+	var sample proportionalSample
+	for attempt := range maxMeasureAttempts {
+		short, long, used := measurePair(repeats, now, shortWork, longWork)
+		repeats = used
+		sample = proportionalSample{
+			short:    short,
+			long:     long,
+			repeats:  used,
+			attempts: attempt + 1,
+			ok:       isProportional(short, long),
+		}
+		if sample.ok {
+			return sample
+		}
+	}
+	return sample
+}
+
+// measurePair runs shortWork and longWork back to back with the same repeat count, raising repeats until short reaches minShortDuration or maxWorkRepeats.
+func measurePair(repeats int, now func() time.Time, shortWork, longWork func()) (short, long time.Duration, used int) {
+	used = repeats
+	for range maxWorkRepeats {
+		short = timeRepeats(used, now, shortWork)
+		if short >= minShortDuration || used >= maxWorkRepeats {
+			break
+		}
+		used = nextRepeatCount(used, short)
+	}
+	long = timeRepeats(used, now, longWork)
+	return short, long, used
+}
+
+// timeRepeats runs work count times and returns the elapsed duration from now.
+func timeRepeats(count int, now func() time.Time, work func()) time.Duration {
+	began := now()
+	for range count {
+		work()
+	}
+	return now().Sub(began)
+}
+
+// nextRepeatCount scales current repeats toward minShortDuration without exceeding maxWorkRepeats.
+func nextRepeatCount(current int, elapsed time.Duration) int {
+	if elapsed < time.Millisecond {
+		return min(current*4, maxWorkRepeats)
+	}
+	// Why: 5% headroom reaches minShortDuration in one step from a millisecond sample without overshooting.
+	target := minShortDuration + minShortDuration/20
+	scaled := (int64(current)*int64(target) + int64(elapsed) - 1) / int64(elapsed)
+	return int(min(scaled, int64(maxWorkRepeats)))
+}
+
+// isProportional reports whether long stays within maxDurationRatio times short.
+func isProportional(short, long time.Duration) bool {
+	if short < 0 || long < 0 {
+		return false
+	}
+	if short == 0 {
+		return long == 0
+	}
+	quotient := long / short
+	return quotient < maxDurationRatio || (quotient == maxDurationRatio && long%short == 0)
+}
+
+// quadraticFolderSearch rescans line from the start at every upstreamDir occurrence.
+func quadraticFolderSearch(line string) int {
+	total := 0
+	limit := len(line)/len(upstreamDir) + 1
+	pos := 0
+	for range limit {
+		rel := strings.Index(line[pos:], upstreamDir)
+		if rel < 0 {
+			break
+		}
+		pos += rel + len(upstreamDir)
+		prefix := line[:pos]
+		at := 0
+		for range limit {
+			hit := strings.Index(prefix[at:], upstreamDir)
+			if hit < 0 {
+				break
+			}
+			total++
+			at += hit + len(upstreamDir)
+		}
+	}
+	return total
 }
 
 // runCases runs each case against its own fixture repository.

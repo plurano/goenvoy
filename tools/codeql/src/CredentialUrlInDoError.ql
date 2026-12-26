@@ -54,9 +54,10 @@ module CredentialConfig implements DataFlow::StateConfigSig {
 
   predicate isSource(DataFlow::Node node, FlowState state) {
     state = TText() and
+    // Why: case marks word starts in camelCase, so (?i:...) covers only the credential part
     node.(DataFlow::FieldReadNode)
         .getFieldName()
-        .regexpMatch("(?i)(?!\\w*(page|cursor|continuation|sync)_?token$)\\w*(api_?key|password|passwd|secret|token)")
+        .regexpMatch("(?!((\\w*_)?|\\w*[a-z0-9](?=[A-Z]))([Pp]age|[Cc]ursor|[Cc]ontinuation|[Ss]ync)_?[Tt]oken$)\\w*(?i:api_?key|password|passwd|secret|token)")
   }
 
   predicate isSink(DataFlow::Node node, FlowState state) {
