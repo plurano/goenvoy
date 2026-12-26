@@ -21,6 +21,10 @@ OSV_SUM="${OSV_SUM%% *}"
 TRIVY_SUM="$(sha256sum "$TRIVY_ASSET")"
 TRIVY_SUM="${TRIVY_SUM%% *}"
 
+STALE_GITLEAKS='0000000000000000000000000000000000000000000000000000000000000000'
+STALE_OSV='1111111111111111111111111111111111111111111111111111111111111111'
+STALE_TRIVY='2222222222222222222222222222222222222222222222222222222222222222'
+
 # Why: serve deterministic release assets and checksum lists without network access.
 write_curl_stub() {
   cat > "$WORK/curl" <<'STUB'
@@ -92,6 +96,17 @@ TRIVY_LINUX_X64_SHA256=222222222222222222222222222222222222222222222222222222222
 PINS
 }
 
+# Why: create a pin fixture with specific checksums while keeping unrelated lines intact.
+make_pin_file_with() {
+  local path="$1" gitleaks_sha="$2" osv_sha="$3" trivy_sha="$4"
+  make_pin_file "$path"
+  sed -i \
+    -e "s/^GITLEAKS_LINUX_X64_SHA256=.*/GITLEAKS_LINUX_X64_SHA256=$gitleaks_sha/" \
+    -e "s/^OSV_SCANNER_LINUX_X64_SHA256=.*/OSV_SCANNER_LINUX_X64_SHA256=$osv_sha/" \
+    -e "s/^TRIVY_LINUX_X64_SHA256=.*/TRIVY_LINUX_X64_SHA256=$trivy_sha/" \
+    "$path"
+}
+
 # Why: run the updater with only the fixture curl binary and fake release data.
 run_updater() {
   CURL_BIN="$WORK/curl" \
@@ -101,55 +116,159 @@ run_updater() {
     bash "$HERE/tool-pins.sh" "$WORK/tool-versions.env"
 }
 
-# Why: assert every refusal leaves the input pin file byte-identical.
+# Why: assert every refusal exits 1, emits no second misleading message, and leaves the pin file byte-identical.
 refuse_unchanged() {
-  local name="$1" needle="$2" before="$WORK/before"
+  local name="$1" needle="$2" forbidden="${3:-}" before="$WORK/before"
+  local stderr="" status=0
   cp "$WORK/tool-versions.env" "$before"
-  expect_refusal "$name" "$needle" run_updater
+  run_updater > "$WORK/stdout" 2> "$WORK/stderr" || status=$?
+  stderr="$(cat -- "$WORK/stderr")"
+  if [ "$status" -ne 1 ]; then
+    printf 'FAIL %s: got status %s, want 1\n%s\n' "$name" "$status" "$stderr" >&2
+    exit 1
+  fi
+  if [ -s "$WORK/stdout" ]; then
+    printf 'FAIL %s: stdout was not empty\n' "$name" >&2
+    exit 1
+  fi
+  case "$stderr" in
+    *"$needle"*) ;;
+    *)
+      printf 'FAIL %s: stderr lacked "%s"\n%s\n' "$name" "$needle" "$stderr" >&2
+      exit 1
+      ;;
+  esac
+  if [ -n "$forbidden" ] && [[ "$stderr" == *"$forbidden"* ]]; then
+    printf 'FAIL %s: stderr contained unexpected "%s"\n%s\n' "$name" "$forbidden" "$stderr" >&2
+    exit 1
+  fi
   cmp -s "$before" "$WORK/tool-versions.env" || {
     printf 'FAIL %s: pin file changed after refusal\n' "$name" >&2
     exit 1
   }
+  printf 'ok   %s: refused (%s)\n' "$name" "$needle"
+}
+
+# Why: assert a partial tool failure updates the other tools, warns on stderr, and exits 0.
+expect_partial_update() {
+  local name="$1" error_needle="$2" failed_pin="$3"
+  local want_gitleaks="$4" want_osv="$5" want_trivy="$6"
+  local warning="warning: $failed_pin kept its old checksum"
+  local stderr="" status=0
+  run_updater > "$WORK/stdout" 2> "$WORK/stderr" || status=$?
+  stderr="$(cat -- "$WORK/stderr")"
+  if [ "$status" -ne 0 ]; then
+    printf 'FAIL %s: got status %s, want 0\n%s\n' "$name" "$status" "$stderr" >&2
+    exit 1
+  fi
+  if [ -s "$WORK/stdout" ]; then
+    printf 'FAIL %s: stdout was not empty\n' "$name" >&2
+    exit 1
+  fi
+  case "$stderr" in
+    *"$error_needle"*) ;;
+    *)
+      printf 'FAIL %s: stderr lacked error "%s"\n%s\n' "$name" "$error_needle" "$stderr" >&2
+      exit 1
+      ;;
+  esac
+  case "$stderr" in
+    *"$warning"*) ;;
+    *)
+      printf 'FAIL %s: stderr lacked "%s"\n%s\n' "$name" "$warning" "$stderr" >&2
+      exit 1
+      ;;
+  esac
+  if [ "$(grep -c '^error: ' "$WORK/stderr")" -ne 1 ]; then
+    printf 'FAIL %s: want exactly one error line\n%s\n' "$name" "$stderr" >&2
+    exit 1
+  fi
+  make_pin_file_with "$WORK/expected-partial" "$want_gitleaks" "$want_osv" "$want_trivy"
+  cmp -s "$WORK/expected-partial" "$WORK/tool-versions.env" || {
+    printf 'FAIL %s: resulting pin file did not match expected partial update\n' "$name" >&2
+    exit 1
+  }
+  printf 'ok   %s: partial update (%s)\n' "$name" "$warning"
 }
 
 write_curl_stub
 make_pin_file "$WORK/tool-versions.env"
-cp "$WORK/tool-versions.env" "$WORK/expected"
-sed -i "s/^GITLEAKS_LINUX_X64_SHA256=.*/GITLEAKS_LINUX_X64_SHA256=$GITLEAKS_SUM/" "$WORK/expected"
-sed -i "s/^OSV_SCANNER_LINUX_X64_SHA256=.*/OSV_SCANNER_LINUX_X64_SHA256=$OSV_SUM/" "$WORK/expected"
-sed -i "s/^TRIVY_LINUX_X64_SHA256=.*/TRIVY_LINUX_X64_SHA256=$TRIVY_SUM/" "$WORK/expected"
+make_pin_file_with "$WORK/expected" "$GITLEAKS_SUM" "$OSV_SUM" "$TRIVY_SUM"
+chmod 0640 "$WORK/tool-versions.env"
 expect_pass stale_all run_updater
 cmp -s "$WORK/tool-versions.env" "$WORK/expected"
+expect_output keeps_file_mode 640 stat -c %a "$WORK/tool-versions.env"
 cp "$WORK/tool-versions.env" "$WORK/current"
 expect_pass current run_updater
 cmp -s "$WORK/tool-versions.env" "$WORK/current"
 
 make_pin_file "$WORK/tool-versions.env"
-for planted in 'mismatch:checksum mismatch' 'absent:no exact entry' 'suffix:no exact entry' \
-  'prefix:no exact entry' 'duplicate:duplicate entries' 'invalid:non-64-hex value'; do
-  export STUB_GITLEAKS_MODE="${planted%%:*}"
-  refuse_unchanged "checksum_${planted%%:*}" "GITLEAKS_LINUX_X64_SHA256: ${planted#*:}"
-done
+export STUB_GITLEAKS_MODE=mismatch
+expect_partial_update partial_gitleaks_mismatch \
+  'GITLEAKS_LINUX_X64_SHA256: checksum mismatch' GITLEAKS_LINUX_X64_SHA256 \
+  "$STALE_GITLEAKS" "$OSV_SUM" "$TRIVY_SUM"
 unset STUB_GITLEAKS_MODE
 
 make_pin_file "$WORK/tool-versions.env"
 export STUB_FAIL_OSV=1
-refuse_unchanged download_second 'OSV_SCANNER_LINUX_X64_SHA256: failed to download'
+expect_partial_update partial_osv_download \
+  'OSV_SCANNER_LINUX_X64_SHA256: failed to download' OSV_SCANNER_LINUX_X64_SHA256 \
+  "$GITLEAKS_SUM" "$STALE_OSV" "$TRIVY_SUM"
 unset STUB_FAIL_OSV
 
 make_pin_file "$WORK/tool-versions.env"
 export STUB_FAIL_TRIVY=1
-refuse_unchanged download_trivy 'TRIVY_LINUX_X64_SHA256: failed to download'
+expect_partial_update partial_trivy_download \
+  'TRIVY_LINUX_X64_SHA256: failed to download' TRIVY_LINUX_X64_SHA256 \
+  "$GITLEAKS_SUM" "$OSV_SUM" "$STALE_TRIVY"
 unset STUB_FAIL_TRIVY
 
 make_pin_file "$WORK/tool-versions.env"
 export STUB_TRIVY_MODE=mismatch
-refuse_unchanged trivy_checksum_mismatch 'TRIVY_LINUX_X64_SHA256: checksum mismatch'
+expect_partial_update partial_trivy_mismatch \
+  'TRIVY_LINUX_X64_SHA256: checksum mismatch' TRIVY_LINUX_X64_SHA256 \
+  "$GITLEAKS_SUM" "$OSV_SUM" "$STALE_TRIVY"
+unset STUB_TRIVY_MODE
+
+for planted in 'mismatch:checksum mismatch:' 'absent:no exact entry:checksum mismatch' \
+  'suffix:no exact entry:checksum mismatch' 'prefix:no exact entry:checksum mismatch' \
+  'duplicate:duplicate entries:checksum mismatch' 'invalid:non-64-hex value:checksum mismatch'; do
+  IFS=':' read -r mode needle forbidden <<< "$planted"
+  make_pin_file_with "$WORK/tool-versions.env" "$STALE_GITLEAKS" "$OSV_SUM" "$TRIVY_SUM"
+  export STUB_GITLEAKS_MODE="$mode"
+  refuse_unchanged "checksum_$mode" "GITLEAKS_LINUX_X64_SHA256: $needle" "$forbidden"
+done
+unset STUB_GITLEAKS_MODE
+
+make_pin_file_with "$WORK/tool-versions.env" "$GITLEAKS_SUM" "$STALE_OSV" "$TRIVY_SUM"
+export STUB_FAIL_OSV=1
+refuse_unchanged download_second 'OSV_SCANNER_LINUX_X64_SHA256: failed to download' 'kept its old checksum'
+unset STUB_FAIL_OSV
+
+make_pin_file_with "$WORK/tool-versions.env" "$GITLEAKS_SUM" "$OSV_SUM" "$STALE_TRIVY"
+export STUB_FAIL_TRIVY=1
+refuse_unchanged download_trivy 'TRIVY_LINUX_X64_SHA256: failed to download' 'kept its old checksum'
+unset STUB_FAIL_TRIVY
+
+make_pin_file_with "$WORK/tool-versions.env" "$GITLEAKS_SUM" "$OSV_SUM" "$STALE_TRIVY"
+export STUB_TRIVY_MODE=mismatch
+refuse_unchanged trivy_checksum_mismatch 'TRIVY_LINUX_X64_SHA256: checksum mismatch' 'kept its old checksum'
 unset STUB_TRIVY_MODE
 
 make_pin_file "$WORK/tool-versions.env"
+export STUB_GITLEAKS_MODE=mismatch STUB_FAIL_OSV=1 STUB_FAIL_TRIVY=1
+refuse_unchanged all_three_fail 'TRIVY_LINUX_X64_SHA256: failed to download' 'kept its old checksum'
+for expected_err in 'GITLEAKS_LINUX_X64_SHA256: checksum mismatch' 'OSV_SCANNER_LINUX_X64_SHA256: failed to download'; do
+  grep -Fq "$expected_err" "$WORK/stderr" || {
+    printf 'FAIL all_three_fail: stderr lacked "%s"\n' "$expected_err" >&2
+    exit 1
+  }
+done
+unset STUB_GITLEAKS_MODE STUB_FAIL_OSV STUB_FAIL_TRIVY
+
+make_pin_file "$WORK/tool-versions.env"
 sed -i 's/^GITLEAKS_VERSION=.*/GITLEAKS_VERSION=1.2/' "$WORK/tool-versions.env"
-refuse_unchanged bad_version 'GITLEAKS_LINUX_X64_SHA256: invalid version 1.2'
+refuse_unchanged bad_version 'GITLEAKS_VERSION: invalid version 1.2'
 
 make_pin_file "$WORK/tool-versions.env"
 sed -i '/^OSV_SCANNER_VERSION=/d' "$WORK/tool-versions.env"

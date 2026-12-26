@@ -4,7 +4,7 @@
   "commands": [
     {
       "argv": ["bash", "tools/tool-pins.sh"],
-      "timeout": 300
+      "timeout": 780
     }
   ]
 }

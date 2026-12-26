@@ -32,8 +32,8 @@ while (($# > 0)); do
 done
 readonly repo_root scan_root
 
-# shellcheck source=/dev/null
-. "$repo_root/tools/tool-versions.env"
+MKDOCS_MATERIAL_VERSION="$(bash "$repo_root/tools/tool-pin.sh" MKDOCS_MATERIAL_VERSION)"
+MKDOCS_MATERIAL_IMAGE_DIGEST="$(bash "$repo_root/tools/tool-pin.sh" MKDOCS_MATERIAL_IMAGE_DIGEST)"
 
 if [[ ! -f "$scan_root/mkdocs.yml" || ! -d "$scan_root/docs" ]]; then
 	printf 'MkDocs requires mkdocs.yml and docs/: %s\n' "$scan_root" >&2

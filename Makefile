@@ -209,6 +209,7 @@ release-scripts-check: ## Release manifest, tagging, notes, publishing and tool 
 	bash tools/module-tag_test.sh
 	bash tools/testlib_test.sh
 	bash tools/pin-literals_test.sh
+	bash tools/tool-pin_test.sh
 	bash tools/tool-pins_test.sh
 	bash tools/privileged-write_test.sh
 	bash tools/readme-module-count_test.sh

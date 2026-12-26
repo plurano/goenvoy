@@ -100,8 +100,8 @@ clean_root="$(new_fixture fake-clean negative/clean-page.md)"
 fake_log="$suite_root/docker.log"
 FAKE_DOCKER_LOG="$fake_log" DOCKER_BIN="$fake_docker" \
 	bash "$repo_root/scripts/ci/mkdocs-build.sh" --root "$clean_root" >/dev/null
-# shellcheck source=/dev/null
-. "$repo_root/tools/tool-versions.env"
+MKDOCS_MATERIAL_VERSION="$(bash "$repo_root/tools/tool-pin.sh" MKDOCS_MATERIAL_VERSION)"
+MKDOCS_MATERIAL_IMAGE_DIGEST="$(bash "$repo_root/tools/tool-pin.sh" MKDOCS_MATERIAL_IMAGE_DIGEST)"
 if [[ ! "$MKDOCS_MATERIAL_IMAGE_DIGEST" =~ ^sha256:[[:xdigit:]]{64}$ ]]; then
 	printf 'invalid MkDocs image digest\n' >&2
 	exit 1

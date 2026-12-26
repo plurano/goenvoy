@@ -10,11 +10,7 @@ fi
 
 ROOT="$(git rev-parse --show-toplevel)"
 
-OSV_SCANNER_VERSION="$(sed -n 's/^OSV_SCANNER_VERSION=//p' "$ROOT/tools/tool-versions.env")"
-if [ -z "$OSV_SCANNER_VERSION" ]; then
-  echo "osv-scan: OSV_SCANNER_VERSION missing in tools/tool-versions.env" >&2
-  exit 2
-fi
+OSV_SCANNER_VERSION="$(bash "$ROOT/tools/tool-pin.sh" OSV_SCANNER_VERSION "$ROOT/tools/tool-versions.env")" || exit 2
 
 BIN="${OSV_SCANNER:-osv-scanner}"
 if ! command -v "$BIN" >/dev/null; then

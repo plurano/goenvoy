@@ -112,8 +112,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # shellcheck source=/dev/null
-          . tools/tool-versions.env
+          TRIVY_VERSION="$(bash tools/tool-pin.sh TRIVY_VERSION)"
+          TRIVY_LINUX_X64_SHA256="$(bash tools/tool-pin.sh TRIVY_LINUX_X64_SHA256)"
           curl -q --proto '=https' --proto-redir '=https' -fsSL \
             --max-time 120 -o "$RUNNER_TEMP/trivy.tar.gz" \
             "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
@@ -154,8 +154,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # shellcheck source=/dev/null
-          . tools/tool-versions.env
+          OSV_SCANNER_VERSION="$(bash tools/tool-pin.sh OSV_SCANNER_VERSION)"
+          OSV_SCANNER_LINUX_X64_SHA256="$(bash tools/tool-pin.sh OSV_SCANNER_LINUX_X64_SHA256)"
           bin="$RUNNER_TEMP/osv-scanner"
           url="https://github.com/google/osv-scanner/releases/download"
           curl -q --proto '=https' --proto-redir '=https' -fsSL \

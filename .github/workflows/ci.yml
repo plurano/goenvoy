@@ -125,6 +125,8 @@ jobs:
         run: bash tools/golangci-modules_test.sh
       - name: Pinned versions and digests live only in the pin file
         run: bash tools/pin-literals_test.sh
+      - name: Tool pin reader refuses its planted cases
+        run: bash tools/tool-pin_test.sh
       - name: Tool release checksums regenerate from pinned versions
         run: bash tools/tool-pins_test.sh
       - uses: ./.github/actions/setup-tools-go
@@ -249,8 +251,8 @@ jobs:
       - name: Install gitleaks
         run: |
           set -euo pipefail
-          # shellcheck source=/dev/null
-          . tools/tool-versions.env
+          GITLEAKS_VERSION="$(bash tools/tool-pin.sh GITLEAKS_VERSION)"
+          GITLEAKS_LINUX_X64_SHA256="$(bash tools/tool-pin.sh GITLEAKS_LINUX_X64_SHA256)"
           curl -fsSL --max-time 120 -o "$RUNNER_TEMP/gitleaks.tar.gz" \
             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           echo "${GITLEAKS_LINUX_X64_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -

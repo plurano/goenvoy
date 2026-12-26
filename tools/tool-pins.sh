@@ -1,38 +1,33 @@
 #!/usr/bin/env bash
 # Recompute release asset checksums in tools/tool-versions.env.
 set -euo pipefail
+export LC_ALL=C
 
 if [ "$#" -gt 1 ]; then
   printf 'usage: %s [pin-file]\n' "${0##*/}" >&2
   exit 2
 fi
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIN_FILE="${1:-tools/tool-versions.env}"
-PIN_FILE="$(cd "$(dirname "$PIN_FILE")" && pwd)/$(basename "$PIN_FILE")"
 [ -f "$PIN_FILE" ] || { printf 'error: pin file not found: %s\n' "$PIN_FILE" >&2; exit 1; }
+PIN_FILE="$(cd "$(dirname "$PIN_FILE")" && pwd)/$(basename "$PIN_FILE")"
 PIN_DIR="$(dirname "$PIN_FILE")"
 DOWNLOAD_DIR="$(mktemp -d)"
 OUTPUT_TMP=""
 trap 'rm -rf -- "$DOWNLOAD_DIR"; [ -z "$OUTPUT_TMP" ] || rm -f -- "$OUTPUT_TMP"' EXIT
 CURL="${CURL_BIN:-curl}"
 
+TOOLS=(
+  'GITLEAKS_VERSION|GITLEAKS_LINUX_X64_SHA256|https://github.com/gitleaks/gitleaks/releases/download|gitleaks_{version}_linux_x64.tar.gz|gitleaks_{version}_checksums.txt'
+  'OSV_SCANNER_VERSION|OSV_SCANNER_LINUX_X64_SHA256|https://github.com/google/osv-scanner/releases/download|osv-scanner_linux_amd64|osv-scanner_SHA256SUMS'
+  'TRIVY_VERSION|TRIVY_LINUX_X64_SHA256|https://github.com/aquasecurity/trivy/releases/download|trivy_{version}_Linux-64bit.tar.gz|trivy_{version}_checksums.txt'
+)
+
 # Why: keep all diagnostics on stderr with the pin that caused the refusal.
 die() {
   printf 'error: %s\n' "$1" >&2
   exit 1
-}
-
-# Why: exact assignment matching rejects missing, duplicate, quoted and commented pin values.
-read_pin() {
-  local name="$1" matches count
-  matches="$(sed -nE "s/^${name}=([^[:space:]]+)$/\1/p" "$PIN_FILE")" || die "$name: cannot read pin file"
-  if [ -n "$matches" ]; then
-    count="$(printf '%s\n' "$matches" | sed -n '$=')"
-  else
-    count=0
-  fi
-  [ "$count" -eq 1 ] || die "$name: expected exactly one pin, found $count"
-  printf '%s\n' "$matches"
 }
 
 # Why: use the required HTTPS-only curl policy for every downloaded file.
@@ -68,7 +63,7 @@ checksum_for() {
       *) die "$pin: could not read checksum list for $asset" ;;
     esac
   }
-  printf '%s\n' "$result"
+  printf '%s\n' "$result" || exit 1
 }
 
 # Why: download, validate and hash one release asset before any pin file write.
@@ -77,25 +72,26 @@ resolve_pin() {
   local asset_file="$DOWNLOAD_DIR/$pin.asset" checksum_file="$DOWNLOAD_DIR/$pin.checksums"
   local expected actual
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$pin: invalid version $version"
-  download_file "$pin" "$base/v$version/$asset" "$asset_file"
-  download_file "$pin" "$base/v$version/$checksum_name" "$checksum_file"
-  expected="$(checksum_for "$pin" "$asset" "$checksum_file")"
-  actual="$(sha256sum "$asset_file")"
+  download_file "$pin" "$base/v$version/$asset" "$asset_file" || exit 1
+  download_file "$pin" "$base/v$version/$checksum_name" "$checksum_file" || exit 1
+  expected="$(checksum_for "$pin" "$asset" "$checksum_file")" || exit 1
+  actual="$(sha256sum "$asset_file")" || die "$pin: could not hash $asset"
   actual="${actual%% *}"
+  [[ "$actual" =~ ^[0-9a-fA-F]{64}$ ]] || die "$pin: could not hash $asset"
   [ "$actual" = "$expected" ] || die "$pin: checksum mismatch for $asset"
-  printf '%s\n' "$expected"
+  printf '%s\n' "$expected" || exit 1
 }
 
-# Why: replace only the three checksum values and rename the same-directory temporary atomically.
+# Why: replace only resolved checksum values and rename the same-directory temporary atomically.
 write_pins() {
   local tmp
+  CHANGED=0
+  if [ "${#SED_ARGS[@]}" -eq 0 ]; then
+    return 0
+  fi
   tmp="$(mktemp "$PIN_DIR/.tool-versions.env.XXXXXX")" || die 'cannot create temporary pin file'
   OUTPUT_TMP="$tmp"
-  sed -E \
-    -e "s|^(GITLEAKS_LINUX_X64_SHA256=)[^[:space:]]+$|\1$GITLEAKS_SUM|" \
-    -e "s|^(OSV_SCANNER_LINUX_X64_SHA256=)[^[:space:]]+$|\1$OSV_SUM|" \
-    -e "s|^(TRIVY_LINUX_X64_SHA256=)[^[:space:]]+$|\1$TRIVY_SUM|" \
-    "$PIN_FILE" > "$tmp" || die 'cannot render pin file'
+  sed -E "${SED_ARGS[@]}" "$PIN_FILE" > "$tmp" || die 'cannot render pin file'
   chmod --reference="$PIN_FILE" "$tmp" || die 'cannot preserve pin file mode'
   if cmp -s "$PIN_FILE" "$tmp"; then
     rm -f -- "$tmp"
@@ -104,23 +100,46 @@ write_pins() {
   fi
   mv -f -- "$tmp" "$PIN_FILE" || die 'cannot replace pin file'
   OUTPUT_TMP=""
+  CHANGED=1
 }
 
-GITLEAKS_VERSION="$(read_pin GITLEAKS_VERSION)"
-read_pin GITLEAKS_LINUX_X64_SHA256 > /dev/null
-OSV_SCANNER_VERSION="$(read_pin OSV_SCANNER_VERSION)"
-read_pin OSV_SCANNER_LINUX_X64_SHA256 > /dev/null
-TRIVY_VERSION="$(read_pin TRIVY_VERSION)"
-read_pin TRIVY_LINUX_X64_SHA256 > /dev/null
-GITLEAKS_SUM="$(resolve_pin GITLEAKS_LINUX_X64_SHA256 "$GITLEAKS_VERSION" \
-  'https://github.com/gitleaks/gitleaks/releases/download' \
-  "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-  "gitleaks_${GITLEAKS_VERSION}_checksums.txt")"
-OSV_SUM="$(resolve_pin OSV_SCANNER_LINUX_X64_SHA256 "$OSV_SCANNER_VERSION" \
-  'https://github.com/google/osv-scanner/releases/download' \
-  'osv-scanner_linux_amd64' 'osv-scanner_SHA256SUMS')"
-TRIVY_SUM="$(resolve_pin TRIVY_LINUX_X64_SHA256 "$TRIVY_VERSION" \
-  'https://github.com/aquasecurity/trivy/releases/download' \
-  "trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
-  "trivy_${TRIVY_VERSION}_checksums.txt")"
+VERSIONS=()
+SUM_PINS=()
+BASES=()
+ASSETS=()
+CHECKSUM_NAMES=()
+for entry in "${TOOLS[@]}"; do
+  IFS='|' read -r ver_pin sum_pin base asset_tpl checksum_tpl <<< "$entry"
+  version="$(bash "$HERE/tool-pin.sh" "$ver_pin" "$PIN_FILE")" || exit 1
+  bash "$HERE/tool-pin.sh" "$sum_pin" "$PIN_FILE" > /dev/null || exit 1
+  VERSIONS+=("$version")
+  SUM_PINS+=("$sum_pin")
+  BASES+=("$base")
+  ASSETS+=("${asset_tpl//\{version\}/$version}")
+  CHECKSUM_NAMES+=("${checksum_tpl//\{version\}/$version}")
+done
+
+SED_ARGS=()
+FAILED_PINS=()
+for i in "${!TOOLS[@]}"; do
+  sum_pin="${SUM_PINS[$i]}"
+  if new_sum="$(resolve_pin "$sum_pin" "${VERSIONS[$i]}" "${BASES[$i]}" "${ASSETS[$i]}" "${CHECKSUM_NAMES[$i]}")"; then
+    SED_ARGS+=(-e "s|^(${sum_pin}=)[^[:space:]]+$|\1${new_sum}|")
+  else
+    FAILED_PINS+=("$sum_pin")
+  fi
+done
+
+CHANGED=0
 write_pins
+
+if [ "${#FAILED_PINS[@]}" -gt 0 ]; then
+  # Why: the workflow drops all output on a non-zero exit, a kept stale checksum still stops its installer, and the push of the written file starts the workflow again.
+  if [ "$CHANGED" -eq 1 ]; then
+    for failed_pin in "${FAILED_PINS[@]}"; do
+      printf 'warning: %s kept its old checksum\n' "$failed_pin" >&2
+    done
+    exit 0
+  fi
+  exit 1
+fi

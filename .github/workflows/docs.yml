@@ -15,6 +15,7 @@ on:
       - tools/docs-site-check_test.sh
       - tools/testlib.sh
       - .github/actions/docker-hub-mirror/**
+      - tools/tool-pin.sh
       - tools/tool-versions.env
       - .github/workflows/docs.yml
   pull_request:
