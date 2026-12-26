@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Planted cases for tools/semgrep-filter.sh: a nosemgrep-suppressed result passes; the
-# retired mkdocs_hook.py urllib exception, another file, another rule and an unsuppressed extra fail.
+# retired mkdocs_hook.py urllib exception, another file, another rule,
+# an unsuppressed extra and a file without a run fail.
 #   usage: tools/semgrep-filter_test.sh
 set -euo pipefail
 
@@ -35,6 +36,12 @@ expect() {
 
 plant empty
 expect pass empty 2026-10-25
+
+: > "$WORK/no-bytes.sarif"
+expect fail no-bytes 2026-10-25
+
+echo '{"runs":[]}' > "$WORK/no-run.sarif"
+expect fail no-run 2026-10-25
 
 plant retired "$(result "$RULE" "$FILE")"
 expect fail retired 2026-10-27

@@ -8,6 +8,12 @@ set -euo pipefail
 sarif=$1
 today=${2:-$(date -u +%F)}
 
+# Why: a file without a run holds no result either, and would pass as a clean scan.
+if ! jq -e '(.runs | length) > 0' "$sarif" >/dev/null; then
+  echo "scan: $sarif holds no run" >&2
+  exit 1
+fi
+
 # file, full rule id, expiry (inclusive), reason. Category B: 3 days.
 exceptions='[]'
 
