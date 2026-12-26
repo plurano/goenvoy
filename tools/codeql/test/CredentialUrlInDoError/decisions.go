@@ -105,3 +105,47 @@ func (c *keyClient) timedOut(ctx context.Context) bool {
 	}
 	return errors.Is(err, context.DeadlineExceeded)
 }
+
+// switchTagFalse returns the Do error from a switch with a false tag.
+func (c *keyClient) switchTagFalse(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	switch false {
+	case err == nil:
+		return err // $ Alert
+	}
+	return nil
+}
+
+// switchTagVariable returns the Do error after a switch with a variable tag.
+func (c *keyClient) switchTagVariable(ctx context.Context, ok bool) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	switch ok {
+	case err != nil:
+		return nil
+	}
+	return err // $ Alert
+}
+
+// switchTagCall returns the Do error from a switch with a call in its tag.
+func (c *keyClient) switchTagCall(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	switch ctx.Err() != nil {
+	case err == nil:
+		return err // $ Alert
+	}
+	return nil
+}
+
+// switchTagTrue redacts in a switch with a true tag, and its last return hands out nil.
+func (c *keyClient) switchTagTrue(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	switch true {
+	case err != nil:
+		return c.redactError(err)
+	}
+	return err
+}

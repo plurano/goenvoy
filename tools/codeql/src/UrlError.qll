@@ -133,7 +133,10 @@ private predicate startsBranch(ControlFlow::Node node, EqualityTestExpr test, bo
     or
     node.isAfterFalse(test) and isNil = test.getPolarity().booleanNot()
     or
-    // Why: a case of a switch without a tag matches or does not, it is not true or false
+    // Why: a case matches when the comparison equals the tag, which is true if left out
+    not exists(ExpressionSwitchStmt s | s.getACase().getAnExpr().stripParens() = test |
+      exists(s.getExpr()) and not s.getExpr().getBoolValue() = true
+    ) and
     exists(MatchingSuccessor branch | node.isAfterValue(test, branch) |
       if branch.isMatch()
       then isNil = test.getPolarity()
