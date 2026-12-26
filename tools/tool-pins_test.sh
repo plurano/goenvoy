@@ -163,4 +163,20 @@ make_pin_file "$WORK/tool-versions.env"
 sed -i '/^OSV_SCANNER_VERSION=/a OSV_SCANNER_VERSION=4.5.6' "$WORK/tool-versions.env"
 refuse_unchanged duplicate_pin 'OSV_SCANNER_VERSION: expected exactly one pin, found 2'
 
+make_pin_file "$WORK/tool-versions.env"
+sed -i '/^TRIVY_LINUX_X64_SHA256=/d' "$WORK/tool-versions.env"
+refuse_unchanged missing_trivy_sha256 'TRIVY_LINUX_X64_SHA256: expected exactly one pin, found 0'
+
+make_pin_file "$WORK/tool-versions.env"
+sed -i '/^TRIVY_LINUX_X64_SHA256=/a TRIVY_LINUX_X64_SHA256=2222222222222222222222222222222222222222222222222222222222222222' "$WORK/tool-versions.env"
+refuse_unchanged duplicate_trivy_sha256 'TRIVY_LINUX_X64_SHA256: expected exactly one pin, found 2'
+
+make_pin_file "$WORK/tool-versions.env"
+sed -i '/^GITLEAKS_LINUX_X64_SHA256=/d' "$WORK/tool-versions.env"
+refuse_unchanged missing_gitleaks_sha256 'GITLEAKS_LINUX_X64_SHA256: expected exactly one pin, found 0'
+
+make_pin_file "$WORK/tool-versions.env"
+sed -i '/^OSV_SCANNER_LINUX_X64_SHA256=/d' "$WORK/tool-versions.env"
+refuse_unchanged missing_osv_scanner_sha256 'OSV_SCANNER_LINUX_X64_SHA256: expected exactly one pin, found 0'
+
 echo 'tool-pins: all planted cases pass'

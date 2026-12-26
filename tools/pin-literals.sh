@@ -15,12 +15,15 @@ failed=0
 
 # scan_file reports each line containing a whole version or digest literal.
 scan_file() {
-  PIN_VALUE="$value" PIN_NAME="$name" PIN_PATH="$file" TOOL_RE="$tool_re" awk '
+  PIN_VALUE="$value" PIN_NAME="$name" PIN_PATH="$file" PIN_DIGEST="$digest" TOOL_RE="$tool_re" awk '
     BEGIN {
       value = ENVIRON["PIN_VALUE"]
       name = ENVIRON["PIN_NAME"]
       path = ENVIRON["PIN_PATH"]
+      digest = ENVIRON["PIN_DIGEST"] == "1"
       tool_re = ENVIRON["TOOL_RE"]
+      # Why: dedicated version files carry the tool word only in their relative path, and the checkout directory name must not count.
+      if (!digest && tolower(path) ~ tool_re) has_tool = 1
     }
     {
       if (!digest && !has_tool && tolower($0) ~ tool_re) has_tool = 1
@@ -44,7 +47,7 @@ scan_file() {
       }
     }
     END {
-      # Why: other products use the same numbers, so a file that never names the tool cannot pin it.
+      # Why: other products use the same numbers, so a file whose relative path and content share no word with the tool cannot pin it.
       if (hit_count > 0 && (digest || has_tool)) {
         for (j = 1; j <= hit_count; j++) {
           printf "%s:%d: %s literal duplicated outside tools/tool-versions.env\n", path, hits[j], name
@@ -52,7 +55,7 @@ scan_file() {
         exit 1
       }
     }
-  ' digest="$digest" "$ROOT/$file"
+  ' "$ROOT/$file"
 }
 
 mapfile -t pin_lines < "$PIN_FILE"
@@ -78,12 +81,18 @@ for line in "${pin_lines[@]}"; do
       *_VERSION) tool="${name%_VERSION}" ;;
       *) printf 'version pin %s must end with _VERSION\n' "$name" >&2; exit 1 ;;
     esac
-    case "$tool" in
-      *[A-Za-z0-9]*) ;;
-      *) printf 'version pin %s must name a tool before _VERSION\n' "$name" >&2; exit 1 ;;
-    esac
-    tool_re="${tool,,}"
-    tool_re="${tool_re//_/[-_ ]?}"
+    rest="${tool,,}_"
+    while [ -n "$rest" ]; do
+      word="${rest%%_*}"
+      rest="${rest#*_}"
+      if [ -n "$word" ]; then
+        tool_re="${tool_re:+$tool_re|}$word"
+      fi
+    done
+    if [ -z "$tool_re" ]; then
+      printf 'version pin %s must name a tool before _VERSION\n' "$name" >&2
+      exit 1
+    fi
   fi
   while IFS= read -r -d '' file; do
     case "$file" in CHANGELOG.md|*/CHANGELOG.md) continue ;; esac
