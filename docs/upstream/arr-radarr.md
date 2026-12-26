@@ -21,7 +21,14 @@ Spec changes from v7.0.3.10918; no path or verb was added or removed:
 
 - `MediaInfoResource` gains the nullable lists `audioStreams` (language, codec, profile, bitrate, channels, channelPositions, title) and `subtitleStreams` (language, format, title, forced, hearingImpaired).
 - `audioBitrate`, `audioChannels`, `audioCodec`, `audioLanguages`, `audioStreamCount` and `subtitles` are marked deprecated and are still in the spec.
-- `POST /login` takes `rememberMe` as a boolean, also as a query parameter. The client does not call it.
+- The form field `rememberMe` of `POST /login` is now a boolean, and `GET /login/sso` gains the query parameter `rememberMe`. The client calls neither.
+
+Changes in the release notes that reach fields the client reads or writes:
+
+- `videoCodec` in the media info can be `VVC`, `h266` or `x266` (7.1.1).
+- `PUT /api/v3/config/ui/{id}` accepts -2, the original language, as `movieInfoLanguage` (7.1.1).
+
+None of these changes breaks the client.
 
 `radarr.MediaInfo` does not carry the two lists yet.
 
