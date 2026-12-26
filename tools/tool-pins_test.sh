@@ -10,12 +10,16 @@ trap 'rm -rf -- "$WORK"' EXIT
 
 GITLEAKS_ASSET="$WORK/gitleaks.asset"
 OSV_ASSET="$WORK/osv.asset"
+TRIVY_ASSET="$WORK/trivy.asset"
 printf 'fake gitleaks archive\n' > "$GITLEAKS_ASSET"
 printf 'fake osv scanner\n' > "$OSV_ASSET"
+printf 'fake trivy archive\n' > "$TRIVY_ASSET"
 GITLEAKS_SUM="$(sha256sum "$GITLEAKS_ASSET")"
 GITLEAKS_SUM="${GITLEAKS_SUM%% *}"
 OSV_SUM="$(sha256sum "$OSV_ASSET")"
 OSV_SUM="${OSV_SUM%% *}"
+TRIVY_SUM="$(sha256sum "$TRIVY_ASSET")"
+TRIVY_SUM="${TRIVY_SUM%% *}"
 
 # Why: serve deterministic release assets and checksum lists without network access.
 write_curl_stub() {
@@ -37,6 +41,9 @@ done
 if [[ "$url" == *osv-scanner_linux_amd64 ]] && [ "${STUB_FAIL_OSV:-0}" = 1 ]; then
   exit 7
 fi
+if [[ "$url" == *trivy_*_Linux-64bit.tar.gz ]] && [ "${STUB_FAIL_TRIVY:-0}" = 1 ]; then
+  exit 7
+fi
 case "$url" in
   *gitleaks_*_linux_x64.tar.gz) cp "$STUB_GITLEAKS_ASSET" "$out" ;;
   *gitleaks_*_checksums.txt)
@@ -53,6 +60,14 @@ case "$url" in
     ;;
   *osv-scanner_linux_amd64) cp "$STUB_OSV_ASSET" "$out" ;;
   *osv-scanner_SHA256SUMS) printf '%s  osv-scanner_linux_amd64\n' "$STUB_OSV_SUM" > "$out" ;;
+  *trivy_*_Linux-64bit.tar.gz) cp "$STUB_TRIVY_ASSET" "$out" ;;
+  *trivy_*_checksums.txt)
+    case "${STUB_TRIVY_MODE:-valid}" in
+      valid) printf '%s  trivy_7.8.9_Linux-64bit.tar.gz\n' "$STUB_TRIVY_SUM" > "$out" ;;
+      mismatch) printf '%064d  trivy_7.8.9_Linux-64bit.tar.gz\n' 0 > "$out" ;;
+      *) exit 64 ;;
+    esac
+    ;;
   *) exit 64 ;;
 esac
 STUB
@@ -71,6 +86,9 @@ GITLEAKS_LINUX_X64_SHA256=000000000000000000000000000000000000000000000000000000
 OTHER_PIN=keep-this-byte
 OSV_SCANNER_VERSION=4.5.6
 OSV_SCANNER_LINUX_X64_SHA256=1111111111111111111111111111111111111111111111111111111111111111
+
+TRIVY_VERSION=7.8.9
+TRIVY_LINUX_X64_SHA256=2222222222222222222222222222222222222222222222222222222222222222
 PINS
 }
 
@@ -79,6 +97,7 @@ run_updater() {
   CURL_BIN="$WORK/curl" \
     STUB_GITLEAKS_ASSET="$GITLEAKS_ASSET" STUB_GITLEAKS_SUM="$GITLEAKS_SUM" \
     STUB_OSV_ASSET="$OSV_ASSET" STUB_OSV_SUM="$OSV_SUM" \
+    STUB_TRIVY_ASSET="$TRIVY_ASSET" STUB_TRIVY_SUM="$TRIVY_SUM" \
     bash "$HERE/tool-pins.sh" "$WORK/tool-versions.env"
 }
 
@@ -98,7 +117,8 @@ make_pin_file "$WORK/tool-versions.env"
 cp "$WORK/tool-versions.env" "$WORK/expected"
 sed -i "s/^GITLEAKS_LINUX_X64_SHA256=.*/GITLEAKS_LINUX_X64_SHA256=$GITLEAKS_SUM/" "$WORK/expected"
 sed -i "s/^OSV_SCANNER_LINUX_X64_SHA256=.*/OSV_SCANNER_LINUX_X64_SHA256=$OSV_SUM/" "$WORK/expected"
-expect_pass stale_both run_updater
+sed -i "s/^TRIVY_LINUX_X64_SHA256=.*/TRIVY_LINUX_X64_SHA256=$TRIVY_SUM/" "$WORK/expected"
+expect_pass stale_all run_updater
 cmp -s "$WORK/tool-versions.env" "$WORK/expected"
 cp "$WORK/tool-versions.env" "$WORK/current"
 expect_pass current run_updater
@@ -118,12 +138,26 @@ refuse_unchanged download_second 'OSV_SCANNER_LINUX_X64_SHA256: failed to downlo
 unset STUB_FAIL_OSV
 
 make_pin_file "$WORK/tool-versions.env"
+export STUB_FAIL_TRIVY=1
+refuse_unchanged download_trivy 'TRIVY_LINUX_X64_SHA256: failed to download'
+unset STUB_FAIL_TRIVY
+
+make_pin_file "$WORK/tool-versions.env"
+export STUB_TRIVY_MODE=mismatch
+refuse_unchanged trivy_checksum_mismatch 'TRIVY_LINUX_X64_SHA256: checksum mismatch'
+unset STUB_TRIVY_MODE
+
+make_pin_file "$WORK/tool-versions.env"
 sed -i 's/^GITLEAKS_VERSION=.*/GITLEAKS_VERSION=1.2/' "$WORK/tool-versions.env"
 refuse_unchanged bad_version 'GITLEAKS_LINUX_X64_SHA256: invalid version 1.2'
 
 make_pin_file "$WORK/tool-versions.env"
 sed -i '/^OSV_SCANNER_VERSION=/d' "$WORK/tool-versions.env"
 refuse_unchanged missing_pin 'OSV_SCANNER_VERSION: expected exactly one pin, found 0'
+
+make_pin_file "$WORK/tool-versions.env"
+sed -i '/^TRIVY_VERSION=/d' "$WORK/tool-versions.env"
+refuse_unchanged missing_trivy_version 'TRIVY_VERSION: expected exactly one pin, found 0'
 
 make_pin_file "$WORK/tool-versions.env"
 sed -i '/^OSV_SCANNER_VERSION=/a OSV_SCANNER_VERSION=4.5.6' "$WORK/tool-versions.env"
