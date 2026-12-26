@@ -13,6 +13,18 @@ last_verified: 2026-11-10
 
 Radarr (v3) — movie automation. API parallel to Sonarr's with movie-specific resources.
 
+## Target version
+
+Radarr v7.1.2.11103, the release pinned in `upstream/specs.yaml`.
+
+Spec changes from v7.0.3.10918; no path or verb was added or removed:
+
+- `MediaInfoResource` gains the nullable lists `audioStreams` (language, codec, profile, bitrate, channels, channelPositions, title) and `subtitleStreams` (language, format, title, forced, hearingImpaired).
+- `audioBitrate`, `audioChannels`, `audioCodec`, `audioLanguages`, `audioStreamCount` and `subtitles` are marked deprecated and are still in the spec.
+- `POST /login` takes `rememberMe` as a boolean, also as a query parameter. The client does not call it.
+
+`radarr.MediaInfo` does not carry the two lists yet.
+
 ## Related
 
 - Service module: see `arr/radarr` in the monorepo tree.
