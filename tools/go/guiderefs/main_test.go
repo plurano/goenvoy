@@ -284,24 +284,23 @@ func TestRunLongLines(t *testing.T) {
 func TestIsProportional(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name      string
-		short     time.Duration
-		long      time.Duration
-		want      bool
-		wantRatio string
+		name  string
+		short time.Duration
+		long  time.Duration
+		want  bool
 	}{
-		{"eight_times_passes", 10 * time.Millisecond, 80 * time.Millisecond, true, "8.00x"},
-		{"sublinear_passes", 10 * time.Millisecond, 5 * time.Millisecond, true, "0.50x"},
-		{"short_positive_long_zero_passes", 10 * time.Millisecond, 0, true, "0.00x"},
-		{"boundary_32x_passes", 10 * time.Millisecond, 320 * time.Millisecond, true, "32.00x"},
-		{"just_above_32x_fails", 10 * time.Millisecond, 320*time.Millisecond + time.Nanosecond, false, "32.00x"},
-		{"quadratic_64x_fails", 10 * time.Millisecond, 640 * time.Millisecond, false, "64.00x"},
-		{"both_zero_passes", 0, 0, true, "0.00x"},
-		{"short_zero_long_positive_fails", 0, time.Nanosecond, false, "inf"},
-		{"negative_short_fails", -time.Millisecond, 0, false, "invalid"},
-		{"negative_long_fails", 10 * time.Millisecond, -time.Millisecond, false, "invalid"},
-		{"both_negative_fails", -time.Millisecond, -time.Millisecond, false, "invalid"},
-		{"large_durations_no_overflow", time.Duration(1 << 62), time.Duration(1 << 62), true, "1.00x"},
+		{"eight_times_passes", 10 * time.Millisecond, 80 * time.Millisecond, true},
+		{"sublinear_passes", 10 * time.Millisecond, 5 * time.Millisecond, true},
+		{"short_positive_long_zero_passes", 10 * time.Millisecond, 0, true},
+		{"boundary_32x_passes", 10 * time.Millisecond, 320 * time.Millisecond, true},
+		{"just_above_32x_fails", 10 * time.Millisecond, 320*time.Millisecond + time.Nanosecond, false},
+		{"quadratic_64x_fails", 10 * time.Millisecond, 640 * time.Millisecond, false},
+		{"both_zero_passes", 0, 0, true},
+		{"short_zero_long_positive_fails", 0, time.Nanosecond, false},
+		{"negative_short_fails", -time.Millisecond, 0, false},
+		{"negative_long_fails", 10 * time.Millisecond, -time.Millisecond, false},
+		{"both_negative_fails", -time.Millisecond, -time.Millisecond, false},
+		{"large_durations_no_overflow", time.Duration(1 << 62), time.Duration(1 << 62), true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -309,8 +308,37 @@ func TestIsProportional(t *testing.T) {
 			if got := isProportional(tc.short, tc.long); got != tc.want {
 				t.Errorf("isProportional(%v, %v) = %v, want %v", tc.short, tc.long, got, tc.want)
 			}
-			if gotRatio := formatRatio(tc.short, tc.long); gotRatio != tc.wantRatio {
-				t.Errorf("formatRatio(%v, %v) = %q, want %q", tc.short, tc.long, gotRatio, tc.wantRatio)
+		})
+	}
+}
+
+// TestMeasureProportional checks constant-cost work, retry after a first-attempt load spike, and zero-cost termination.
+func TestMeasureProportional(t *testing.T) {
+	t.Parallel()
+	const (
+		unit      = "x"
+		shortSize = 400
+		longSize  = 8 * shortSize
+	)
+	steadyShort := 27 * shortSize * time.Microsecond
+	steadyLong := 27 * longSize * time.Microsecond
+	tests := []struct {
+		name            string
+		byteCost        time.Duration
+		firstLongFactor time.Duration
+		want            proportionalSample
+	}{
+		{"constant_cost_per_byte", time.Microsecond, 1, proportionalSample{short: steadyShort, long: steadyLong, repeats: 27, attempts: 1, ok: true}},
+		{"first_long_load_spike", time.Microsecond, 100, proportionalSample{short: steadyShort, long: steadyLong, repeats: 27, attempts: 2, ok: true}},
+		{"zero_cost", 0, 1, proportionalSample{repeats: maxWorkRepeats, attempts: 1, ok: true}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var clock fakeClock
+			got := measureProportional(unit, shortSize, longSize, clock.now, simulatedWork(&clock, longSize, tc.byteCost, tc.firstLongFactor))
+			if got != tc.want {
+				t.Errorf("measureProportional() = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
@@ -326,17 +354,18 @@ func TestMeasureProportionalQuadratic(t *testing.T) {
 		shortSize = 40 * len(upstreamDir)
 		longSize  = 8 * shortSize
 	)
-	sample := measureProportional(upstreamDir, shortSize, longSize, func(line string) {
-		_ = quadraticFolderSearch(line)
+	var clock fakeClock
+	sample := measureProportional(upstreamDir, shortSize, longSize, clock.now, func(line string) {
+		clock.advance(time.Duration(quadraticFolderSearch(line)) * time.Microsecond)
 	})
 	t.Logf(
-		"quadratic short (%d bytes) = %v, long (%d bytes) = %v, ratio = %s (limit %dx, repeats %d, attempts %d)",
-		shortSize, sample.short, longSize, sample.long, formatRatio(sample.short, sample.long), maxDurationRatio, sample.repeats, sample.attempts,
+		"quadratic short (%d bytes) = %v, long (%d bytes) = %v (limit %dx, repeats %d, attempts %d)",
+		shortSize, sample.short, longSize, sample.long, maxDurationRatio, sample.repeats, sample.attempts,
 	)
 	if sample.ok {
 		t.Fatalf(
-			"quadratic search passed: short (%d bytes) = %v, long (%d bytes) = %v, ratio = %s, limit = %dx",
-			shortSize, sample.short, longSize, sample.long, formatRatio(sample.short, sample.long), maxDurationRatio,
+			"quadratic search passed: short (%d bytes) = %v, long (%d bytes) = %v, limit = %dx",
+			shortSize, sample.short, longSize, sample.long, maxDurationRatio,
 		)
 	}
 	if sample.attempts != maxMeasureAttempts {
@@ -344,26 +373,58 @@ func TestMeasureProportionalQuadratic(t *testing.T) {
 	}
 }
 
+// fakeClock advances only when a test adds simulated elapsed time.
+type fakeClock struct {
+	at time.Time
+}
+
+// now returns the current simulated time.
+func (c *fakeClock) now() time.Time {
+	return c.at
+}
+
+// advance moves the simulated time forward by d.
+func (c *fakeClock) advance(d time.Duration) {
+	c.at = c.at.Add(d)
+}
+
+// simulatedWork returns a work callback with a constant byte cost and a multiplier on attempt 1's long sample.
+func simulatedWork(clock *fakeClock, longSize int, byteCost, firstLongFactor time.Duration) func(string) {
+	phase := 0
+	return func(line string) {
+		if len(line) == longSize && phase == 0 {
+			phase = 1
+		}
+		if len(line) != longSize && phase == 1 {
+			phase = 2
+		}
+		cost := time.Duration(len(line)) * byteCost
+		if phase == 1 {
+			cost *= firstLongFactor
+		}
+		clock.advance(cost)
+	}
+}
+
 // assertProportional fails t when work grows past maxDurationRatio between shortSize and longSize across all attempts.
 func assertProportional(t *testing.T, unit string, shortSize, longSize int, work func(string)) {
 	t.Helper()
-	sample := measureProportional(unit, shortSize, longSize, work)
-	ratio := formatRatio(sample.short, sample.long)
+	sample := measureProportional(unit, shortSize, longSize, time.Now, work)
 	if !sample.ok {
 		t.Errorf(
-			"long (%d bytes) took %v vs short (%d bytes) %v: ratio %s exceeds limit %dx across %d attempts",
-			longSize, sample.long, shortSize, sample.short, ratio, maxDurationRatio, sample.attempts,
+			"long (%d bytes) took %v vs short (%d bytes) %v: exceeds limit %dx across %d attempts",
+			longSize, sample.long, shortSize, sample.short, maxDurationRatio, sample.attempts,
 		)
 		return
 	}
 	t.Logf(
-		"short (%d bytes) = %v, long (%d bytes) = %v, ratio = %s (limit %dx, repeats %d, attempt %d)",
-		shortSize, sample.short, longSize, sample.long, ratio, maxDurationRatio, sample.repeats, sample.attempts,
+		"short (%d bytes) = %v, long (%d bytes) = %v (limit %dx, repeats %d, attempt %d)",
+		shortSize, sample.short, longSize, sample.long, maxDurationRatio, sample.repeats, sample.attempts,
 	)
 }
 
 // measureProportional builds short and long inputs outside the clock and times paired runs up to maxMeasureAttempts times.
-func measureProportional(unit string, shortSize, longSize int, work func(string)) proportionalSample {
+func measureProportional(unit string, shortSize, longSize int, now func() time.Time, work func(string)) proportionalSample {
 	shortLine := strings.Repeat(unit, shortSize/len(unit))
 	longLine := strings.Repeat(unit, longSize/len(unit))
 	shortWork := func() { work(shortLine) }
@@ -371,7 +432,7 @@ func measureProportional(unit string, shortSize, longSize int, work func(string)
 	repeats := 1
 	var sample proportionalSample
 	for attempt := range maxMeasureAttempts {
-		short, long, used := measurePair(repeats, shortWork, longWork)
+		short, long, used := measurePair(repeats, now, shortWork, longWork)
 		repeats = used
 		sample = proportionalSample{
 			short:    short,
@@ -388,26 +449,26 @@ func measureProportional(unit string, shortSize, longSize int, work func(string)
 }
 
 // measurePair runs shortWork and longWork back to back with the same repeat count, raising repeats until short reaches minShortDuration or maxWorkRepeats.
-func measurePair(repeats int, shortWork, longWork func()) (short, long time.Duration, used int) {
-	used = max(repeats, 1)
+func measurePair(repeats int, now func() time.Time, shortWork, longWork func()) (short, long time.Duration, used int) {
+	used = repeats
 	for range maxWorkRepeats {
-		short = timeRepeats(used, shortWork)
+		short = timeRepeats(used, now, shortWork)
 		if short >= minShortDuration || used >= maxWorkRepeats {
 			break
 		}
 		used = nextRepeatCount(used, short)
 	}
-	long = timeRepeats(used, longWork)
+	long = timeRepeats(used, now, longWork)
 	return short, long, used
 }
 
-// timeRepeats runs work count times and returns the elapsed duration.
-func timeRepeats(count int, work func()) time.Duration {
-	began := time.Now()
+// timeRepeats runs work count times and returns the elapsed duration from now.
+func timeRepeats(count int, now func() time.Time, work func()) time.Duration {
+	began := now()
 	for range count {
 		work()
 	}
-	return time.Since(began)
+	return now().Sub(began)
 }
 
 // nextRepeatCount scales current repeats toward minShortDuration without exceeding maxWorkRepeats.
@@ -418,8 +479,7 @@ func nextRepeatCount(current int, elapsed time.Duration) int {
 	// Why: 5% headroom reaches minShortDuration in one step from a millisecond sample without overshooting.
 	target := minShortDuration + minShortDuration/20
 	scaled := (int64(current)*int64(target) + int64(elapsed) - 1) / int64(elapsed)
-	next := max(scaled, int64(current)+1)
-	return int(min(next, int64(maxWorkRepeats)))
+	return int(min(scaled, int64(maxWorkRepeats)))
 }
 
 // isProportional reports whether long stays within maxDurationRatio times short.
@@ -432,20 +492,6 @@ func isProportional(short, long time.Duration) bool {
 	}
 	quotient := long / short
 	return quotient < maxDurationRatio || (quotient == maxDurationRatio && long%short == 0)
-}
-
-// formatRatio formats the long-to-short duration ratio without dividing by zero.
-func formatRatio(short, long time.Duration) string {
-	if short < 0 || long < 0 {
-		return "invalid"
-	}
-	if short == 0 {
-		if long == 0 {
-			return "0.00x"
-		}
-		return "inf"
-	}
-	return fmt.Sprintf("%.2fx", float64(long)/float64(short))
 }
 
 // quadraticFolderSearch rescans line from the start at every upstreamDir occurrence.
