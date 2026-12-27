@@ -237,11 +237,17 @@ make_pin_file "$WORK/tool-versions.env"
 make_pin_file_with "$WORK/expected" "$GITLEAKS_SUM" "$OSV_SUM" "$TRIVY_SUM"
 chmod 0640 "$WORK/tool-versions.env"
 expect_pass stale_all run_updater
-cmp -s "$WORK/tool-versions.env" "$WORK/expected"
+cmp -s "$WORK/tool-versions.env" "$WORK/expected" || {
+  printf 'FAIL stale_all: resulting pin file did not match expected update\n' >&2
+  exit 1
+}
 expect_output keeps_file_mode 640 stat -c %a "$WORK/tool-versions.env"
 cp "$WORK/tool-versions.env" "$WORK/current"
 expect_pass current run_updater
-cmp -s "$WORK/tool-versions.env" "$WORK/current"
+cmp -s "$WORK/tool-versions.env" "$WORK/current" || {
+  printf 'FAIL current: pin file changed on repeat update\n' >&2
+  exit 1
+}
 
 make_pin_file "$WORK/tool-versions.env"
 export STUB_GITLEAKS_MODE=mismatch

@@ -24,11 +24,6 @@ TOOL_SHA256=$GOOD_SHA
 TOOL_DIGEST=$GOOD_DIGEST
 DUP_VERSION=1.2.3
 DUP_VERSION=4.5.6
-A_VERSION=1.2.3
-A_VERSION=9.9.9 # note
-QUOTED_VERSION="1.2.3"
-SQUOTED_VERSION='1.2.3'
-COMMENTED_VERSION=1.2.3 # trailing comment
 BAD_SHORT_VERSION=1.2
 BAD_PREFIX_VERSION=v1.2.3
 BAD_SHORT_SHA256=abc123
@@ -38,7 +33,13 @@ BAD_SHORT_DIGEST=sha256:abc123
 BAD_HEX_DIGEST=sha256:$NONHEX_64
 OTHER_PIN=1.2.3
 PINS
-printf 'TRAILING_BLANK_VERSION=1.2.3 \n' >> "$PIN_FILE"
+
+# Why: isolate each malformed line so an earlier refusal cannot mask the case under test.
+expect_invalid_first_line() {
+  local name="$1" pin="$2" line="$3" file="$WORK/$1.env"
+  printf '%s\nA_VERSION=1.0.0\n' "$line" > "$file"
+  expect_status "$name" 1 $'error: invalid pin file line 1\n' bash "$SUT" "$pin" "$file"
+}
 
 # Why: run tool-pin.sh from a different working directory without explicit pin-file argument.
 run_from_other_dir() {
@@ -113,7 +114,8 @@ expect_output good_digest "$GOOD_DIGEST" bash "$SUT" TOOL_DIGEST "$PIN_FILE"
 
 expect_status missing_pin 1 'MISSING_VERSION: expected exactly one pin, found 0' bash "$SUT" MISSING_VERSION "$PIN_FILE"
 expect_status double_pin 1 'DUP_VERSION: expected exactly one pin, found 2' bash "$SUT" DUP_VERSION "$PIN_FILE"
-expect_status double_pin_with_comment 1 'A_VERSION: expected exactly one pin, found 2' bash "$SUT" A_VERSION "$PIN_FILE"
+printf 'A_VERSION=1.2.3\nA_VERSION=9.9.9 # note\n' > "$WORK/double-comment.env"
+expect_status double_pin_with_comment 1 $'error: invalid pin file line 2\n' bash "$SUT" A_VERSION "$WORK/double-comment.env"
 
 for spelling in export space tab readonly; do
   case "$spelling" in
@@ -129,10 +131,24 @@ done
 printf '# comment\n\n bad line\nother bad line\n' > "$WORK/invalid.env"
 expect_status first_invalid_before_missing 1 $'error: invalid pin file line 3\n' bash "$SUT" A_VERSION "$WORK/invalid.env"
 
-expect_status double_quoted_pin 1 'QUOTED_VERSION: invalid version "1.2.3"' bash "$SUT" QUOTED_VERSION "$PIN_FILE"
-expect_status single_quoted_pin 1 "SQUOTED_VERSION: invalid version '1.2.3'" bash "$SUT" SQUOTED_VERSION "$PIN_FILE"
-expect_status trailing_comment 1 'COMMENTED_VERSION: invalid version 1.2.3 # trailing comment' bash "$SUT" COMMENTED_VERSION "$PIN_FILE"
-expect_status trailing_blank 1 'TRAILING_BLANK_VERSION: invalid version 1.2.3 ' bash "$SUT" TRAILING_BLANK_VERSION "$PIN_FILE"
+expect_invalid_first_line double_quoted_pin QUOTED_VERSION 'QUOTED_VERSION="1.2.3"'
+expect_invalid_first_line single_quoted_pin SQUOTED_VERSION "SQUOTED_VERSION='1.2.3'"
+expect_invalid_first_line trailing_comment COMMENTED_VERSION 'COMMENTED_VERSION=1.2.3 # trailing comment'
+expect_invalid_first_line trailing_blank TRAILING_BLANK_VERSION 'TRAILING_BLANK_VERSION=1.2.3 '
+
+expect_invalid_first_line other_command A_VERSION 'OTHER=1 printf'
+(
+  cd "$WORK"
+  expect_invalid_first_line other_cmdsub A_VERSION "OTHER=\$(touch marker)"
+  if [ -e marker ]; then
+    echo 'FAIL other_cmdsub: marker was created' >&2
+    exit 1
+  fi
+)
+expect_invalid_first_line other_second_pin A_VERSION 'OTHER=1 ; A_VERSION=9.9.9'
+expect_invalid_first_line other_open_quote A_VERSION 'OTHER="'
+expect_invalid_first_line other_backslash A_VERSION "OTHER=1\\"
+expect_invalid_first_line other_carriage_return A_VERSION $'OTHER=1\r'
 
 expect_status invalid_short_version 1 'BAD_SHORT_VERSION: invalid version 1.2' bash "$SUT" BAD_SHORT_VERSION "$PIN_FILE"
 expect_status invalid_prefix_version 1 'BAD_PREFIX_VERSION: invalid version v1.2.3' bash "$SUT" BAD_PREFIX_VERSION "$PIN_FILE"
@@ -163,7 +179,7 @@ if [ -e "$MARKER" ]; then
 fi
 
 printf 'CMD_VERSION=%s(touch %s)\n' '$' "$MARKER" > "$WORK/cmdsub-space.env"
-expect_status cmdsub_space_refused 1 "CMD_VERSION: invalid version \$(touch $MARKER)" bash "$SUT" CMD_VERSION "$WORK/cmdsub-space.env"
+expect_status cmdsub_space_refused 1 $'error: invalid pin file line 1\n' bash "$SUT" CMD_VERSION "$WORK/cmdsub-space.env"
 if [ -e "$MARKER" ]; then
   echo 'FAIL cmdsub_space_refused: MARKER was created' >&2
   exit 1
@@ -172,7 +188,7 @@ fi
 printf '#!/usr/bin/env bash\ntouch %s\n' "$MARKER" > "$WORK/touch-marker.sh"
 chmod 0755 "$WORK/touch-marker.sh"
 printf 'CMD_VERSION=%s(%s)\n' '$' "$WORK/touch-marker.sh" > "$WORK/cmdsub-nospace.env"
-expect_status cmdsub_nospace_refused 1 "CMD_VERSION: invalid version \$($WORK/touch-marker.sh)" bash "$SUT" CMD_VERSION "$WORK/cmdsub-nospace.env"
+expect_status cmdsub_nospace_refused 1 $'error: invalid pin file line 1\n' bash "$SUT" CMD_VERSION "$WORK/cmdsub-nospace.env"
 if [ -e "$MARKER" ]; then
   echo 'FAIL cmdsub_nospace_refused: MARKER was created' >&2
   exit 1

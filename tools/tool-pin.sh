@@ -35,10 +35,10 @@ case "$NAME" in
   *) die "$NAME: unknown pin kind" ;;
 esac
 
-# Why: a shell declaration or indented assignment could hide a second pin from the prefix check.
+# Why: shell syntax anywhere in an assignment could hide another pin.
 RAW="$(awk -v prefix="${NAME}=" '
   /^$/ || /^#/ { next }
-  !/^[A-Z][A-Z0-9_]*=/ { invalid = NR; exit }
+  !/^[A-Z][A-Z0-9_]*=[A-Za-z0-9._:-]*$/ { invalid = NR; exit }
   index($0, prefix) == 1 {
     count++
     if (count == 1) value = substr($0, length(prefix) + 1)
