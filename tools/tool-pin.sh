@@ -35,15 +35,21 @@ case "$NAME" in
   *) die "$NAME: unknown pin kind" ;;
 esac
 
+# Why: a shell declaration or indented assignment could hide a second pin from the prefix check.
 RAW="$(awk -v prefix="${NAME}=" '
+  /^$/ || /^#/ { next }
+  !/^[A-Z][A-Z0-9_]*=/ { invalid = NR; exit }
   index($0, prefix) == 1 {
     count++
     if (count == 1) value = substr($0, length(prefix) + 1)
   }
   END {
-    printf "%d\n%s.", count + 0, value
+    printf "%d\n%d\n%s.", invalid + 0, count + 0, value
   }
 ' "$PIN_FILE")" || die "$NAME: cannot read pin file"
+INVALID_LINE="${RAW%%$'\n'*}"
+[ "$INVALID_LINE" -eq 0 ] || die "invalid pin file line $INVALID_LINE"
+RAW="${RAW#*$'\n'}"
 COUNT="${RAW%%$'\n'*}"
 [ "$COUNT" -eq 1 ] || die "$NAME: expected exactly one pin, found $COUNT"
 VALUE="${RAW#*$'\n'}"

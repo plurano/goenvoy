@@ -18,6 +18,7 @@ NONHEX_64='g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
 PIN_FILE="$WORK/pins.env"
 cat > "$PIN_FILE" <<PINS
 # fixture pin file
+
 TOOL_VERSION=1.2.3
 TOOL_SHA256=$GOOD_SHA
 TOOL_DIGEST=$GOOD_DIGEST
@@ -113,6 +114,21 @@ expect_output good_digest "$GOOD_DIGEST" bash "$SUT" TOOL_DIGEST "$PIN_FILE"
 expect_status missing_pin 1 'MISSING_VERSION: expected exactly one pin, found 0' bash "$SUT" MISSING_VERSION "$PIN_FILE"
 expect_status double_pin 1 'DUP_VERSION: expected exactly one pin, found 2' bash "$SUT" DUP_VERSION "$PIN_FILE"
 expect_status double_pin_with_comment 1 'A_VERSION: expected exactly one pin, found 2' bash "$SUT" A_VERSION "$PIN_FILE"
+
+for spelling in export space tab readonly; do
+  case "$spelling" in
+    export) prefix='export ' ;;
+    space) prefix=' ' ;;
+    tab) prefix=$'\t' ;;
+    readonly) prefix='readonly ' ;;
+  esac
+  printf 'A_VERSION=1.0.0\n%sA_VERSION=2.0.0\n' "$prefix" > "$WORK/$spelling.env"
+  expect_status "hidden_pin_$spelling" 1 $'error: invalid pin file line 2\n' bash "$SUT" A_VERSION "$WORK/$spelling.env"
+done
+
+printf '# comment\n\n bad line\nother bad line\n' > "$WORK/invalid.env"
+expect_status first_invalid_before_missing 1 $'error: invalid pin file line 3\n' bash "$SUT" A_VERSION "$WORK/invalid.env"
+
 expect_status double_quoted_pin 1 'QUOTED_VERSION: invalid version "1.2.3"' bash "$SUT" QUOTED_VERSION "$PIN_FILE"
 expect_status single_quoted_pin 1 "SQUOTED_VERSION: invalid version '1.2.3'" bash "$SUT" SQUOTED_VERSION "$PIN_FILE"
 expect_status trailing_comment 1 'COMMENTED_VERSION: invalid version 1.2.3 # trailing comment' bash "$SUT" COMMENTED_VERSION "$PIN_FILE"
@@ -140,7 +156,7 @@ expect_status missing_file 1 'pin file not found:' bash "$SUT" TOOL_VERSION "$WO
 
 MARKER="$WORK/MARKER"
 printf 'touch %s\nSAFE_VERSION=3.4.5\n' "$MARKER" > "$WORK/statement.env"
-expect_output shell_statement_not_run '3.4.5' bash "$SUT" SAFE_VERSION "$WORK/statement.env"
+expect_status shell_statement_not_run 1 $'error: invalid pin file line 1\n' bash "$SUT" SAFE_VERSION "$WORK/statement.env"
 if [ -e "$MARKER" ]; then
   echo 'FAIL shell_statement_not_run: MARKER was created' >&2
   exit 1

@@ -30,10 +30,13 @@ die() {
   exit 1
 }
 
-# Why: use the required HTTPS-only curl policy for every downloaded file.
+DOWNLOAD_SECONDS="${TOOL_PINS_DOWNLOAD_SECONDS:-110}"
+[[ "$DOWNLOAD_SECONDS" =~ ^[1-9][0-9]*$ ]] || die 'TOOL_PINS_DOWNLOAD_SECONDS must be a positive integer'
+
+# Why: curl counts --max-time per attempt, and the workflow writes nothing after its own limit.
 download_file() {
   local pin="$1" url="$2" out="$3"
-  "$CURL" -q --proto '=https' --proto-redir '=https' -fsSL --max-time 120 --retry 2 -o "$out" "$url" \
+  timeout -k 5 "$DOWNLOAD_SECONDS" "$CURL" -q --proto '=https' --proto-redir '=https' -fsSL --max-time 120 --retry 2 -o "$out" "$url" \
     || die "$pin: failed to download $url"
 }
 

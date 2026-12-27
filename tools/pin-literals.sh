@@ -47,7 +47,7 @@ scan_file() {
       }
     }
     END {
-      # Why: other products use the same numbers, so a file whose relative path and content share no word with the tool cannot pin it.
+      # Why: other products use the same numbers, so a file counts only when its relative path or content holds a word of the tool name.
       if (hit_count > 0 && (digest || has_tool)) {
         for (j = 1; j <= hit_count; j++) {
           printf "%s:%d: %s literal duplicated outside tools/tool-versions.env\n", path, hits[j], name

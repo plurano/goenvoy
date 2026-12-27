@@ -64,7 +64,12 @@ case "$url" in
     ;;
   *osv-scanner_linux_amd64) cp "$STUB_OSV_ASSET" "$out" ;;
   *osv-scanner_SHA256SUMS) printf '%s  osv-scanner_linux_amd64\n' "$STUB_OSV_SUM" > "$out" ;;
-  *trivy_*_Linux-64bit.tar.gz) cp "$STUB_TRIVY_ASSET" "$out" ;;
+  *trivy_*_Linux-64bit.tar.gz)
+    if [ "${STUB_HANG_TRIVY:-0}" = 1 ]; then
+      exec sleep 30
+    fi
+    cp "$STUB_TRIVY_ASSET" "$out"
+    ;;
   *trivy_*_checksums.txt)
     case "${STUB_TRIVY_MODE:-valid}" in
       valid) printf '%s  trivy_7.8.9_Linux-64bit.tar.gz\n' "$STUB_TRIVY_SUM" > "$out" ;;
@@ -191,6 +196,42 @@ expect_partial_update() {
   printf 'ok   %s: partial update (%s)\n' "$name" "$warning"
 }
 
+# Why: reserve time for hashing and writing even if both downloads per tool need the kill grace period.
+fits_step_limit() {
+  local script="$1" workflow="$2" limit
+  limit="$(jq -e '.commands[] | select(.argv == ["bash", "tools/tool-pins.sh"]) | .timeout' "$workflow")" || return 1
+  [[ "$limit" =~ ^[1-9][0-9]*$ ]] || return 1
+  awk -F"'" -v limit="$limit" '
+    /^DOWNLOAD_SECONDS="[$][{]TOOL_PINS_DOWNLOAD_SECONDS:-[1-9][0-9]*[}]"$/ {
+      defaults++
+      gsub(/[^0-9]/, "")
+      seconds = $0
+    }
+    /^TOOLS=\($/ { arrays++; inside = 1; next }
+    inside && /^\)$/ { inside = 0; next }
+    inside && !/^[[:space:]]*(#|$)/ {
+      if (NF != 3 || $1 !~ /^[[:space:]]*$/ || $3 !~ /^[[:space:]]*$/) malformed = 1
+      entries++
+    }
+    END {
+      if (defaults != 1 || arrays != 1 || inside || malformed || !entries) {
+        print "expected one download default and one nonempty TOOLS array"
+        exit 1
+      }
+      required = entries * 2 * (seconds + 5) + 60
+      if (required > limit) {
+        printf "downloads exceed step limit: need %d seconds, have %d\n", required, limit
+        exit 1
+      }
+    }
+  ' "$script"
+}
+
+WORKFLOW="$HERE/../.github/regenerate.json"
+expect_pass fits_step_limit fits_step_limit "$HERE/tool-pins.sh" "$WORKFLOW"
+sed '/^TOOLS=($/ { n; p; }' "$HERE/tool-pins.sh" > "$WORK/extra-tool.sh"
+expect_refusal fourth_tool 'downloads exceed step limit' fits_step_limit "$WORK/extra-tool.sh" "$WORKFLOW"
+
 write_curl_stub
 make_pin_file "$WORK/tool-versions.env"
 make_pin_file_with "$WORK/expected" "$GITLEAKS_SUM" "$OSV_SUM" "$TRIVY_SUM"
@@ -222,6 +263,16 @@ expect_partial_update partial_trivy_download \
   'TRIVY_LINUX_X64_SHA256: failed to download' TRIVY_LINUX_X64_SHA256 \
   "$GITLEAKS_SUM" "$OSV_SUM" "$STALE_TRIVY"
 unset STUB_FAIL_TRIVY
+
+make_pin_file "$WORK/tool-versions.env"
+STUB_HANG_TRIVY=1 TOOL_PINS_DOWNLOAD_SECONDS=1 expect_partial_update partial_trivy_hang \
+  'TRIVY_LINUX_X64_SHA256: failed to download' TRIVY_LINUX_X64_SHA256 \
+  "$GITLEAKS_SUM" "$OSV_SUM" "$STALE_TRIVY"
+
+for seconds in 0 abc; do
+  make_pin_file "$WORK/tool-versions.env"
+  TOOL_PINS_DOWNLOAD_SECONDS="$seconds" refuse_unchanged bad_download_seconds 'TOOL_PINS_DOWNLOAD_SECONDS must be a positive integer'
+done
 
 make_pin_file "$WORK/tool-versions.env"
 export STUB_TRIVY_MODE=mismatch
