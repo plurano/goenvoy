@@ -168,6 +168,7 @@ jobs:
 
       # Verify OSV detection through tools/osv-scan.sh on a planted module under a path with a colon
       - name: Verify OSV detection (planted case)
+        id: osv_planted
         if: ${{ !cancelled() && steps.osv.outcome == 'success' }}
         shell: bash
         run: |
@@ -188,7 +189,7 @@ jobs:
       # Scan every tracked go.mod with all severities; Scorecard counts every
       # OSV entry of a required module, called or not
       - name: Scan every tracked go.mod (OSV, all severities)
-        if: ${{ !cancelled() && steps.osv.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.osv_planted.outcome == 'success' }}
         shell: bash
         run: make osv-scan
         env:
