@@ -60,10 +60,10 @@ case "$NAME" in
     [[ "$VALUE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$NAME: invalid version $VALUE"
     ;;
   *_SHA256)
-    [[ "$VALUE" =~ ^[0-9a-fA-F]{64}$ ]] || die "$NAME: invalid sha256 $VALUE"
+    [[ "$VALUE" =~ ^[0-9a-f]{64}$ ]] || die "$NAME: invalid sha256 $VALUE"
     ;;
   *_DIGEST)
-    [[ "$VALUE" =~ ^sha256:[0-9a-fA-F]{64}$ ]] || die "$NAME: invalid digest $VALUE"
+    [[ "$VALUE" =~ ^sha256:[0-9a-f]{64}$ ]] || die "$NAME: invalid digest $VALUE"
     ;;
 esac
 

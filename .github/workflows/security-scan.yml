@@ -151,6 +151,8 @@ jobs:
       # Download and verify osv-scanner at the version and sha256 pinned in
       # tools/tool-versions.env
       - name: Install osv-scanner
+        id: osv
+        if: ${{ !cancelled() }} # Why: a failed Trivy step must not hide the OSV result.
         shell: bash
         run: |
           set -euo pipefail
@@ -166,6 +168,7 @@ jobs:
 
       # Verify OSV detection through tools/osv-scan.sh on a planted module under a path with a colon
       - name: Verify OSV detection (planted case)
+        if: ${{ !cancelled() && steps.osv.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -185,6 +188,7 @@ jobs:
       # Scan every tracked go.mod with all severities; Scorecard counts every
       # OSV entry of a required module, called or not
       - name: Scan every tracked go.mod (OSV, all severities)
+        if: ${{ !cancelled() && steps.osv.outcome == 'success' }}
         shell: bash
         run: make osv-scan
         env:

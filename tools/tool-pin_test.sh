@@ -12,6 +12,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf -- "$WORK"' EXIT
 
 GOOD_SHA='0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+UPPER_SHA="${GOOD_SHA^^}"
 GOOD_DIGEST='sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210'
 NONHEX_64='g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
 
@@ -28,9 +29,11 @@ BAD_SHORT_VERSION=1.2
 BAD_PREFIX_VERSION=v1.2.3
 BAD_SHORT_SHA256=abc123
 BAD_HEX_SHA256=$NONHEX_64
+BAD_UPPER_SHA256=$UPPER_SHA
 BAD_NOPREFIX_DIGEST=$GOOD_SHA
 BAD_SHORT_DIGEST=sha256:abc123
 BAD_HEX_DIGEST=sha256:$NONHEX_64
+BAD_UPPER_DIGEST=sha256:$UPPER_SHA
 OTHER_PIN=1.2.3
 PINS
 
@@ -154,9 +157,11 @@ expect_status invalid_short_version 1 'BAD_SHORT_VERSION: invalid version 1.2' b
 expect_status invalid_prefix_version 1 'BAD_PREFIX_VERSION: invalid version v1.2.3' bash "$SUT" BAD_PREFIX_VERSION "$PIN_FILE"
 expect_status invalid_short_sha256 1 'BAD_SHORT_SHA256: invalid sha256 abc123' bash "$SUT" BAD_SHORT_SHA256 "$PIN_FILE"
 expect_status invalid_hex_sha256 1 "BAD_HEX_SHA256: invalid sha256 $NONHEX_64" bash "$SUT" BAD_HEX_SHA256 "$PIN_FILE"
+expect_status invalid_upper_sha256 1 "BAD_UPPER_SHA256: invalid sha256 $UPPER_SHA" bash "$SUT" BAD_UPPER_SHA256 "$PIN_FILE"
 expect_status invalid_noprefix_digest 1 "BAD_NOPREFIX_DIGEST: invalid digest $GOOD_SHA" bash "$SUT" BAD_NOPREFIX_DIGEST "$PIN_FILE"
 expect_status invalid_short_digest 1 'BAD_SHORT_DIGEST: invalid digest sha256:abc123' bash "$SUT" BAD_SHORT_DIGEST "$PIN_FILE"
 expect_status invalid_hex_digest 1 "BAD_HEX_DIGEST: invalid digest sha256:$NONHEX_64" bash "$SUT" BAD_HEX_DIGEST "$PIN_FILE"
+expect_status invalid_upper_digest 1 "BAD_UPPER_DIGEST: invalid digest sha256:$UPPER_SHA" bash "$SUT" BAD_UPPER_DIGEST "$PIN_FILE"
 
 expect_status unknown_ending 1 'OTHER_PIN: unknown pin kind' bash "$SUT" OTHER_PIN "$PIN_FILE"
 
