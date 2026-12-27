@@ -10,7 +10,7 @@ fi
 
 ROOT="$(git rev-parse --show-toplevel)"
 
-OSV_SCANNER_VERSION="$(bash "$ROOT/tools/tool-pin.sh" OSV_SCANNER_VERSION "$ROOT/tools/tool-versions.env")" || exit 2
+OSV_SCANNER_VERSION="$(bash "$ROOT/tools/tool-pin.sh" OSV_SCANNER_VERSION)" || exit 2
 
 BIN="${OSV_SCANNER:-osv-scanner}"
 if ! command -v "$BIN" >/dev/null; then

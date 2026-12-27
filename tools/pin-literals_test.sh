@@ -44,6 +44,16 @@ printf 'Tool header\nother\nversion 2.47.6\n' > "$WORK/example.txt"
 expect_refusal tool_other_line 'example.txt:3: TOOL_VERSION literal duplicated' "${SUT[@]}"
 printf 'version 2.47.6\nother\ntool footer\n' > "$WORK/example.txt"
 expect_refusal tool_later_line 'example.txt:1: TOOL_VERSION literal duplicated' "${SUT[@]}"
+printf 'first\ntool version 2.47.6\nsecond tool version 2.47.6\n' > "$WORK/example.txt"
+if two_lines_out="$("${SUT[@]}" 2>&1)"; then
+  printf 'FAIL two_lines_first_reported: accepted\n%s\n' "$two_lines_out" >&2
+  exit 1
+fi
+if [ "${two_lines_out%%$'\n'*}" != 'example.txt:2: TOOL_VERSION literal duplicated outside tools/tool-versions.env' ]; then
+  printf 'FAIL two_lines_first_reported: got first line %s\n' "${two_lines_out%%$'\n'*}" >&2
+  exit 1
+fi
+echo 'ok   two_lines_first_reported: first reported line is example.txt:2'
 printf 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890\n' > "$WORK/example.txt"
 expect_refusal digest 'example.txt:1: IMAGE_DIGEST literal duplicated' "${SUT[@]}"
 printf 'tool 12.47.60\n' > "$WORK/example.txt"

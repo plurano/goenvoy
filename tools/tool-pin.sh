@@ -35,24 +35,30 @@ case "$NAME" in
   *) die "$NAME: unknown pin kind" ;;
 esac
 
-MATCHES="$(sed -nE "s/^${NAME}=([^[:space:]]+)$/\1/p" "$PIN_FILE")" || die "$NAME: cannot read pin file"
-if [ -n "$MATCHES" ]; then
-  COUNT="$(printf '%s\n' "$MATCHES" | sed -n '$=')"
-else
-  COUNT=0
-fi
+RAW="$(awk -v prefix="${NAME}=" '
+  index($0, prefix) == 1 {
+    count++
+    if (count == 1) value = substr($0, length(prefix) + 1)
+  }
+  END {
+    printf "%d\n%s.", count + 0, value
+  }
+' "$PIN_FILE")" || die "$NAME: cannot read pin file"
+COUNT="${RAW%%$'\n'*}"
 [ "$COUNT" -eq 1 ] || die "$NAME: expected exactly one pin, found $COUNT"
+VALUE="${RAW#*$'\n'}"
+VALUE="${VALUE%.}"
 
 case "$NAME" in
   *_VERSION)
-    [[ "$MATCHES" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$NAME: invalid version $MATCHES"
+    [[ "$VALUE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$NAME: invalid version $VALUE"
     ;;
   *_SHA256)
-    [[ "$MATCHES" =~ ^[0-9a-fA-F]{64}$ ]] || die "$NAME: invalid sha256 $MATCHES"
+    [[ "$VALUE" =~ ^[0-9a-fA-F]{64}$ ]] || die "$NAME: invalid sha256 $VALUE"
     ;;
   *_DIGEST)
-    [[ "$MATCHES" =~ ^sha256:[0-9a-fA-F]{64}$ ]] || die "$NAME: invalid digest $MATCHES"
+    [[ "$VALUE" =~ ^sha256:[0-9a-fA-F]{64}$ ]] || die "$NAME: invalid digest $VALUE"
     ;;
 esac
 
-printf '%s\n' "$MATCHES"
+printf '%s\n' "$VALUE"
