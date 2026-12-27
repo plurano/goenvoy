@@ -18,4 +18,4 @@ Queue management: `GetQueueWithOptions` and `DeleteQueueItemWithOptions` support
 
 Manual import: `GetManualImportCandidates` lists candidates with movie mapping and rejections; `ManualImportCandidate.ImportFile` maps candidate to `ManualImportFile`; `SendManualImport` queues `ManualImport` command, which imports. `ProcessManualImport` (POST /manualimport) only re-evaluates candidates and imports nothing.
 
-Media info: target Radarr v7.1.2.11103. Spec deprecates flat audio + subtitle fields of `MediaInfo`, adds per-stream lists; `MediaInfo` maps flat fields only. Slice field makes `MediaInfo` non-comparable = incompatible change for `apidiff`.
+Media info: target Radarr v7.1.2.11103. Spec deprecates flat audio + subtitle fields of `MediaInfo`, adds per-stream lists; `MediaInfo` maps flat fields only. `MediaInfo` = comparable today; adding slice field would end that = incompatible change for `apidiff`.
