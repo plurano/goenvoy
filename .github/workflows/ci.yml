@@ -356,7 +356,7 @@ jobs:
     permissions:
       contents: read
       security-events: write   # gosec SARIF upload inside ci-go.yml (capped by this grant)
-    uses: plurano/golusoris/.github/workflows/ci-go.yml@4cd1302d96f68c86e2a438fbe1ee704e7a93b9f0 # v0.23.0
+    uses: plurano/golusoris/.github/workflows/ci-go.yml@5e315d5e41a329213a6f878d8a8edcce612e782a # v0.23.1
     with:
       runs-on: ubuntu-26.04
       working-directory: ${{ matrix.module }}
