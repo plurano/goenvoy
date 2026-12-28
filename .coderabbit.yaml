@@ -30,3 +30,4 @@ reviews:
         release-please carry the fixed title "chore: release main" because
         this repository releases all modules in one combined pull request
         whose body names each module version; that title passes as it is.
+  high_level_summary_in_walkthrough: true
