@@ -46,10 +46,29 @@ type customManager struct {
 
 //nolint:tagliatelle // renovate.json is camelCase
 type packageRule struct {
-	MatchFileNames   []string `json:"matchFileNames"`
-	MatchManagers    []string `json:"matchManagers"`
-	MatchUpdateTypes []string `json:"matchUpdateTypes"`
-	Automerge        *bool    `json:"automerge"`
+	MatchFileNames []string `json:"matchFileNames"`
+	MatchManagers  []string `json:"matchManagers"`
+	Automerge      *bool    `json:"automerge"`
+	// Narrowed is set when the rule has any other matcher, so it can miss a pin of the manifest.
+	Narrowed bool `json:"-"`
+}
+
+// UnmarshalJSON reads the rule and sets Narrowed from the names of its matchers.
+func (r *packageRule) UnmarshalJSON(data []byte) error {
+	type plain packageRule
+	if err := json.Unmarshal(data, (*plain)(r)); err != nil {
+		return fmt.Errorf("package rule: %w", err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("package rule: %w", err)
+	}
+	for name := range fields {
+		if strings.HasPrefix(name, "match") && name != "matchFileNames" && name != "matchManagers" {
+			r.Narrowed = true
+		}
+	}
+	return nil
 }
 
 // reading is what Renovate takes from one manifest entry, and the datasource it asks about it.
@@ -110,9 +129,10 @@ func renovateProblems(config renovateConfig, manifest string, pins []pin) []stri
 
 // mergedByHand reports whether the last package rule that sets automerge and can apply to an
 // update of the manifest sets it to false. Later rules win in Renovate. A rule counts as
-// applicable unless it names other files or other managers, which is stricter than Renovate: its
-// other matchers are not read here. A rule limited to some update types counts only when it
-// turns automerge on: turning it off for majors leaves a digest update merged by the bot.
+// applicable unless it names other files or other managers, which is stricter than Renovate: the
+// values of its other matchers are not read here. A rule that has one of those counts only when it
+// turns automerge on: turning it off for majors, or for one dependency, leaves the other pin
+// updates merged by the bot.
 func (c renovateConfig) mergedByHand() bool {
 	byHand := false
 	for _, rule := range c.PackageRules {
@@ -125,7 +145,7 @@ func (c renovateConfig) mergedByHand() bool {
 		if len(rule.MatchManagers) > 0 && !slices.Contains(rule.MatchManagers, "custom.regex") {
 			continue
 		}
-		if len(rule.MatchUpdateTypes) > 0 && !*rule.Automerge {
+		if rule.Narrowed && !*rule.Automerge {
 			continue
 		}
 		byHand = !*rule.Automerge
