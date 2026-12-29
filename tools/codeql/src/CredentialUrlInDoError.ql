@@ -62,6 +62,15 @@ predicate isUrl(Type t) {
   t.(PointerType).getBaseType().hasQualifiedName("net/url", "URL")
 }
 
+/** Holds if `node` is an interface or type parameter whose method `String` is called, as for a URL in a `fmt.Stringer`. */
+predicate isInterfaceString(DataFlow::Node node) {
+  exists(DataFlow::MethodCallNode call | node = call.getReceiver() |
+    call.getCalleeName() = "String" and
+    // Why: the underlying type of a type parameter is its interface
+    node.getType().getUnderlyingType() instanceof InterfaceType
+  )
+}
+
 /** Holds if the code writes a value to `f` that an error or a log can repeat. */
 predicate isTextField(Field f) {
   any(Write w).writesField(_, f, _) and
@@ -128,8 +137,12 @@ module CredentialConfig implements DataFlow::StateConfigSig {
   // Why: a pair of each argument with each field of all packages makes the scan of the tree time out
   predicate allowImplicitRead(DataFlow::Node node, DataFlow::ContentSet c) {
     // Why: a call such as u.String() reads the fields of the URL, and only those
-    node = any(DataFlow::ArgumentNode arg).getACorrespondingSyntacticArgument() and
-    isUrl(node.getType()) and
+    (
+      node = any(DataFlow::ArgumentNode arg).getACorrespondingSyntacticArgument() and
+      isUrl(node.getType())
+      or
+      isInterfaceString(node)
+    ) and
     isTextField(c.asOneContent().(DataFlow::FieldContent).getField()) and
     c.asOneContent().(DataFlow::FieldContent).getField().hasQualifiedName("net/url", "URL", _)
     or

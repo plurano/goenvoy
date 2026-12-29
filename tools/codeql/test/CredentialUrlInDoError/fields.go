@@ -547,3 +547,64 @@ func (c *keyClient) passwordInHeader(ctx context.Context) error {
 	}
 	return auth.send(ctx)
 }
+
+// labelled holds a URL as an interface value.
+type labelled struct{ link fmt.Stringer }
+
+// textOf returns the text of an interface value.
+func textOf(s fmt.Stringer) string { return s.String() }
+
+// textOfAny returns the text of a value of a type parameter.
+func textOfAny[T fmt.Stringer](v T) string { return v.String() }
+
+// sendTo sends a request to the target and returns the raw error.
+func (c *keyClient) sendTo(ctx context.Context, target string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		return nil
+	}
+	_, err = c.http.Do(req)
+	return err // $ Alert
+}
+
+// keyedURL returns a URL that holds the key.
+func (c *keyClient) keyedURL() *url.URL {
+	u := &url.URL{Scheme: "https", Host: "example.com"}
+	u.RawQuery = "key=" + c.apiKey
+	return u
+}
+
+// stringerVariable reads the URL through an interface variable.
+func (c *keyClient) stringerVariable(ctx context.Context) error {
+	var s fmt.Stringer = c.keyedURL()
+	return c.sendTo(ctx, s.String()) // $ Alert
+}
+
+// stringerConversion reads the URL through a converted value.
+func (c *keyClient) stringerConversion(ctx context.Context) error {
+	u := &url.URL{Host: "example.com"}
+	u.RawQuery = "key=" + c.apiKey
+	return c.sendTo(ctx, fmt.Stringer(u).String()) // $ Alert
+}
+
+// stringerField reads the URL through an interface field.
+func (c *keyClient) stringerField(ctx context.Context) error {
+	l := labelled{link: c.keyedURL()}
+	return c.sendTo(ctx, l.link.String()) // $ Alert
+}
+
+// stringerParameter reads the URL through an interface parameter.
+func (c *keyClient) stringerParameter(ctx context.Context) error {
+	return c.sendTo(ctx, textOf(c.keyedURL())) // $ Alert
+}
+
+// stringerTypeParameter reads the URL through a type parameter.
+func (c *keyClient) stringerTypeParameter(ctx context.Context) error {
+	return c.sendTo(ctx, textOfAny(c.keyedURL())) // $ Alert
+}
+
+// stringerPlain sends a URL without the key through an interface.
+func (c *keyClient) stringerPlain(ctx context.Context) error {
+	var s fmt.Stringer = &url.URL{Scheme: "https", Host: "example.com", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, textOf(s))
+}
