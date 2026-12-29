@@ -10,6 +10,6 @@ file_path=$(printf '%s' "$payload" | jq -r '.tool_input.file_path // ""')
 
 if command -v gofumpt >/dev/null 2>&1; then gofumpt -w "$file_path" 2>/dev/null || true; fi
 if command -v gci >/dev/null 2>&1; then
-  gci write --skip-generated -s standard -s default -s 'prefix(github.com/golusoris/goenvoy)' "$file_path" 2>/dev/null || true
+  gci write --skip-generated -s standard -s default -s 'prefix(github.com/golusoris/goenvoy)' -s 'prefix(github.com/plurano/goenvoy)' "$file_path" 2>/dev/null || true
 fi
 exit 0

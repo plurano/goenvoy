@@ -132,7 +132,7 @@ linters:
       require-specific: true
 
 # The pure-stdlib gate. Every import outside stdlib + golang.org/x
-    # + intra-monorepo (github.com/golusoris/goenvoy/*) is blocked with a
+    # + intra-monorepo (github.com/golusoris/goenvoy/* or github.com/plurano/goenvoy/*) is blocked with a
     # pointer to ADR-0001.
     depguard:
       rules:
@@ -143,6 +143,7 @@ linters:
             - $gostd
             - golang.org/x/
             - github.com/golusoris/goenvoy/
+            - github.com/plurano/goenvoy/
           deny:
             - pkg: "github.com/"
               desc: "goenvoy is pure stdlib (ADR-0001). External deps require a new ADR."
@@ -408,7 +409,9 @@ formatters:
         - standard
         - default
         - prefix(github.com/golusoris/goenvoy)
+        - prefix(github.com/plurano/goenvoy)
       custom-order: true
     goimports:
       local-prefixes:
         - github.com/golusoris/goenvoy
+        - github.com/plurano/goenvoy

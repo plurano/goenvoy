@@ -83,7 +83,7 @@ tidy-all: ## go mod tidy, all modules
 fmt-all: ## gofumpt + gci, all modules
 	@for mod in $(MODULES); do \
 		echo "==> Formatting $$mod"; \
-		(cd $$mod && gofumpt -w . && gci write --skip-generated -s standard -s default -s 'prefix(github.com/golusoris/goenvoy)' .) || exit 1; \
+		(cd $$mod && gofumpt -w . && gci write --skip-generated -s standard -s default -s 'prefix(github.com/golusoris/goenvoy)' -s 'prefix(github.com/plurano/goenvoy)' .) || exit 1; \
 	done
 
 golines-all: ## golines -m 120, all modules (opt-in, not a CI gate)
