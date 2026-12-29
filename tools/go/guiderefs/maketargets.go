@@ -2,21 +2,21 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
 	"mvdan.cc/sh/v3/syntax"
 )
-
-// varRule matches the colon of a variable assignment such as := or ::=.
-var varRule = regexp.MustCompile(`^:{1,3}=`)
 
 // assignPrefix matches the NAME= header of a make assignment argument, including :=, +=, and ?=.
 var assignPrefix = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?::=|\+=|\?=|=)`)
@@ -66,41 +66,181 @@ type spanPart struct {
 // lineMapper resolves a syntax.Word position in parsed shell code to a 1-based Markdown line number.
 type lineMapper func(*syntax.Word) int
 
+// makeTimeout bounds the make database dump execution.
+const makeTimeout = 60 * time.Second
+
+// makeWaitDelay bounds how long runMakeDatabase waits for make's pipes to close after termination.
+const makeWaitDelay = 2 * time.Second
+
+// maxMakeStderr bounds the bytes of trimmed make standard error carried in a returned error.
+const maxMakeStderr = 512
+
+// makeListGoal names the recipe-free stdin goal passed to make so no target's recipe runs.
+const makeListGoal = "guiderefs-list-targets"
+
+// makeEntry holds the properties parsed from one entry in GNU Make's # Files database section.
+type makeEntry struct {
+	name       string
+	hasName    bool
+	hasPrereqs bool
+	hasRecipe  bool
+	isPhony    bool
+	notTarget  bool
+}
+
 // makeTargets returns the rule targets of the tracked root Makefile and fails when it is missing or defines none.
-func makeTargets(root *os.Root, files []string) (map[string]bool, error) {
+func makeTargets(ctx context.Context, dir string, files []string) (map[string]bool, error) {
 	if !slices.Contains(files, "Makefile") {
 		return nil, errors.New("no tracked root Makefile")
 	}
-	body, err := readFile(root, "Makefile")
+	db, err := runMakeDatabase(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	targets := ruleTargets(body)
+	targets, err := parseMakeDatabase(db)
+	if err != nil {
+		return nil, err
+	}
 	if len(targets) == 0 {
 		return nil, errors.New("root Makefile defines no targets")
 	}
 	return targets, nil
 }
 
-// ruleTargets returns the names before the first colon of every rule line that starts in column 1.
-func ruleTargets(body string) map[string]bool {
-	targets := make(map[string]bool)
-	for _, line := range strings.Split(body, "\n") {
-		if line == "" || strings.ContainsAny(line[:1], "# \t") {
-			continue
+// runMakeDatabase runs GNU Make in dir to print its rule database; only $(shell) calls and rules that remake an included file still run.
+func runMakeDatabase(ctx context.Context, dir string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, makeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "make", "-pRrnq", "-f", "Makefile", "-f", "-", makeListGoal)
+	cmd.Dir = dir
+	cmd.Env = makeEnv(os.Environ())
+	cmd.Stdin = strings.NewReader(makeListGoal + ":\n")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = makeWaitDelay
+	out, err := cmd.Output()
+	if err != nil {
+		if msg := makeStderrText(stderr.String()); msg != "" {
+			return "", fmt.Errorf("make: %w: %s", err, msg)
 		}
-		head, rest, found := strings.Cut(line, ":")
-		if !found || strings.Contains(head, "=") || varRule.MatchString(":"+rest) {
-			continue
-		}
-		for _, name := range strings.Fields(head) {
-			// Why: .PHONY declares names; it does not define a rule.
-			if name != ".PHONY" {
-				targets[name] = true
-			}
+		return "", fmt.Errorf("make: %w", err)
+	}
+	return string(out), nil
+}
+
+// makeEnv strips inherited make and locale variables from environ and appends LC_ALL=C.
+func makeEnv(environ []string) []string {
+	kept := make([]string, 0, len(environ)+1)
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		if !isDroppedMakeEnv(name) {
+			kept = append(kept, entry)
 		}
 	}
-	return targets
+	return append(kept, "LC_ALL=C")
+}
+
+// isDroppedMakeEnv reports whether name is a make or locale variable excluded from make's environment.
+func isDroppedMakeEnv(name string) bool {
+	switch strings.ToUpper(name) {
+	case "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEFILES", "GNUMAKEFLAGS", "LC_ALL", "LANGUAGE":
+		return true
+	default:
+		return false
+	}
+}
+
+// makeStderrText trims surrounding whitespace from text and cuts it to maxMakeStderr bytes.
+func makeStderrText(text string) string {
+	text = strings.TrimSpace(text)
+	return text[:min(len(text), maxMakeStderr)]
+}
+
+// parseMakeDatabase extracts defined rule target names from the # Files section of GNU Make's database output.
+func parseMakeDatabase(db string) (map[string]bool, error) {
+	lines := strings.Split(strings.ReplaceAll(db, "\r\n", "\n"), "\n")
+	start := findFilesSection(lines)
+	if start < 0 {
+		return nil, errors.New("make database lacks # Files section")
+	}
+	targets := make(map[string]bool)
+	var entry makeEntry
+	for _, line := range lines[start:] {
+		if strings.HasPrefix(line, "# files hash-table stats") {
+			recordMakeEntry(targets, &entry)
+			return targets, nil
+		}
+		if line == "" {
+			recordMakeEntry(targets, &entry)
+			entry = makeEntry{}
+			continue
+		}
+		entry.addLine(line)
+	}
+	return nil, errors.New("make database lacks # files hash-table stats footer")
+}
+
+// findFilesSection returns the line index right after "# Files", or -1 when that header is absent.
+func findFilesSection(lines []string) int {
+	for i, line := range lines {
+		if line == "# Files" {
+			return i + 1
+		}
+	}
+	return -1
+}
+
+// recordMakeEntry adds entry's target name to targets when entry describes a defined rule target.
+func recordMakeEntry(targets map[string]bool, entry *makeEntry) {
+	if name, ok := entry.targetName(); ok {
+		targets[name] = true
+	}
+}
+
+// addLine updates e with one non-empty line from a # Files database entry.
+func (e *makeEntry) addLine(line string) {
+	if strings.HasPrefix(line, "\t") {
+		return
+	}
+	if strings.HasPrefix(line, "#") {
+		e.addComment(line)
+		return
+	}
+	name, rest, found := strings.Cut(line, ":")
+	if !found || name == "" {
+		return
+	}
+	e.name = name
+	e.hasName = true
+	e.hasPrereqs = strings.TrimSpace(rest) != ""
+}
+
+// addComment records target metadata flags from a "#" comment line in a # Files entry.
+func (e *makeEntry) addComment(line string) {
+	switch {
+	case line == "# Not a target:":
+		e.notTarget = true
+	case line == "#  Phony target (prerequisite of .PHONY).":
+		e.isPhony = true
+	case strings.HasPrefix(line, "#  recipe to execute"), strings.HasPrefix(line, "#  commands to execute"):
+		e.hasRecipe = true
+	}
+}
+
+// targetName returns the defined target name of e and whether e counts as a Makefile rule target.
+func (e *makeEntry) targetName() (string, bool) {
+	if !e.hasName || e.notTarget || isIgnoredMakeTarget(e.name) {
+		return "", false
+	}
+	if e.isPhony && !e.hasPrereqs && !e.hasRecipe {
+		return "", false
+	}
+	return e.name, true
+}
+
+// isIgnoredMakeTarget reports whether name is a synthetic or meta target in GNU Make's database.
+func isIgnoredMakeTarget(name string) bool {
+	return name == makeListGoal || name == ".PHONY"
 }
 
 // checkMakeTargets reports every make target named in code of one Markdown file that the Makefile does not define.
@@ -172,7 +312,7 @@ func isShellFenceLanguage(lang string) bool {
 	}
 }
 
-// blockMakeTargets parses a multi-line code block as Bash, falling back to single lines on a syntax error.
+// blockMakeTargets parses a multi-line code block as Bash, falling back to logical commands on a syntax error.
 func blockMakeTargets(segments *text.Segments, source []byte, lineStarts []int, shParser *syntax.Parser) []targetRef {
 	count := segments.Len()
 	if count == 0 {
@@ -195,23 +335,54 @@ func blockMakeTargets(segments *text.Segments, source []byte, lineStarts []int, 
 	return fallbackLineTargets(lines, lineNums, shParser)
 }
 
-// fallbackLineTargets parses each line of a failed block alone and collects targets until a directory change.
+// fallbackLineTargets groups backslash-continued lines of a failed block and collects targets until a directory change.
 func fallbackLineTargets(lines []string, lineNums []int, shParser *syntax.Parser) []targetRef {
 	var refs []targetRef
 	dirChanged := false
-	for i, line := range lines {
-		file, err := shParser.Parse(strings.NewReader(line), "")
+	start := 0
+	for range lines {
+		if start >= len(lines) {
+			break
+		}
+		end := logicalCommandEnd(lines, start)
+		joined := strings.Join(lines[start:end], "\n")
+		cmdLines := lineNums[start:end]
+		start = end
+		file, err := shParser.Parse(strings.NewReader(joined), "")
 		if err != nil {
-			// Why: a line such as `(cd web` moves the lines after it although it does not parse.
-			dirChanged = dirChanged || dirCommand.MatchString(line)
+			// Why: a command such as `(cd web` moves the commands after it although it does not parse.
+			dirChanged = dirChanged || dirCommand.MatchString(joined)
 			continue
 		}
-		lineNum := lineNums[i]
-		refs = append(refs, collectFileTargets(file, func(*syntax.Word) int {
-			return lineNum
+		refs = append(refs, collectFileTargets(file, func(word *syntax.Word) int {
+			return blockWordLine(word, cmdLines)
 		}, &dirChanged)...)
 	}
 	return refs
+}
+
+// logicalCommandEnd returns the exclusive ending line index of the logical command starting at start.
+func logicalCommandEnd(lines []string, start int) int {
+	end := start + 1
+	for range len(lines) - start - 1 {
+		if !continuesLine(lines[end-1]) {
+			break
+		}
+		end++
+	}
+	return end
+}
+
+// continuesLine reports whether line ends with an odd number of backslashes.
+func continuesLine(line string) bool {
+	backslashes := 0
+	for i := range len(line) {
+		if line[len(line)-1-i] != '\\' {
+			break
+		}
+		backslashes++
+	}
+	return backslashes%2 == 1
 }
 
 // blockWordLine maps a 1-based shell parser line number back to its 1-based Markdown line number.

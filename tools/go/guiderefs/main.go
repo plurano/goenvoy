@@ -4,7 +4,7 @@
 // tools/doc-links.mjs checks where links and HTML attributes lead.
 //
 // The make-target check reads only code in Markdown (code spans, indented blocks, and shell or plain-text fenced blocks, skipping third_party/ paths):
-// every target of a `make` command must be a rule target of the root Makefile. A .PHONY line is no definition.
+// every target of a `make` command must be a rule target of the root Makefile, read from `make`'s rule database. A name that only .PHONY lists is no definition.
 // A command is checked only when every word after `make` is a target, placeholder, assignment, or known flag.
 //
 // The state-ledger check looks only for the marker "Read-only session ->" with text after it. A reviewer
@@ -69,7 +69,7 @@ func run(ctx context.Context, args []string, out io.Writer) (err error) {
 			err = fmt.Errorf("close %s: %w", args[1], closeErr)
 		}
 	}()
-	return check(root, files, out)
+	return check(ctx, args[1], root, files, out)
 }
 
 // trackedFiles lists every tracked path once, relative to root.
@@ -89,8 +89,8 @@ func trackedFiles(ctx context.Context, root string) ([]string, error) {
 	return files, nil
 }
 
-// check validates page names, page references, and the readonly ledger handoff.
-func check(root *os.Root, files []string, out io.Writer) error {
+// check validates page names, page references, Makefile targets, and the readonly ledger handoff.
+func check(ctx context.Context, dir string, root *os.Root, files []string, out io.Writer) error {
 	modules := moduleSlugs(files)
 	pages, findings := pageNames(files, modules)
 	if len(pages) == 0 {
@@ -104,7 +104,7 @@ func check(root *os.Root, files []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	targets, err := makeTargets(root, files)
+	targets, err := makeTargets(ctx, dir, files)
 	if err != nil {
 		return err
 	}

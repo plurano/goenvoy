@@ -29,6 +29,10 @@ Two are added, for the package `tools/go/guiderefs` only:
 The `depguard` rule in `.golangci.yml` lists both for that package. Every other
 file keeps the rule of ADR-0001, and client modules stay free of dependencies.
 
+The rule targets of the `Makefile` come from GNU Make itself: the check runs
+`make -pRrnq` and reads the rule database it prints. That needs `make` on the
+machine, and no further import.
+
 A further parser needs its own line in that rule and an entry in this record.
 
 ## Consequences
@@ -42,5 +46,8 @@ A further parser needs its own line in that rule and an entry in this record.
 
 * Fix each of the eight cases by hand. Rejected: every fix adds a piece of a
   parser that already exists and is maintained elsewhere.
+* Read the rule lines of the `Makefile` as text. Rejected: review found four
+  wrong results, such as a target-specific variable counted as a rule and a
+  continued target list that was missed.
 * Drop the check. Rejected: a wrong command in a guide would again be found
   only by a reader who tries it.

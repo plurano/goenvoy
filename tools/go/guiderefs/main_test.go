@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +39,278 @@ func TestMakeTargets(t *testing.T) {
 	runCases(t, []runCase{
 		{name: "no_makefile", tracked: noMake, wantErr: "no tracked root Makefile"},
 		{name: "makefile_without_targets", tracked: noTargets, wantErr: "defines no targets"},
+	})
+}
+
+// TestMakefileTargets checks target discovery from GNU Make's rule database across Makefile constructs.
+func TestMakefileTargets(t *testing.T) {
+	t.Parallel()
+	runCases(t, makefileReportedCases())
+	runCases(t, makefileSilentCases())
+}
+
+// makefileReportedCases returns Makefile constructs that define no target and must be reported when named.
+func makefileReportedCases() []runCase {
+	return []runCase{
+		{
+			name:    "variable_only",
+			tracked: withMakefileAndDoc("deploy: FLAGS += -x\nbuild:\n\t@echo ok\n", "`make deploy`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target deploy is not defined"},
+		},
+		{
+			name:    "phony_only",
+			tracked: withMakefileAndDoc(".PHONY: deploy\nbuild:\n\t@echo ok\n", "`make deploy`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target deploy is not defined"},
+		},
+		{
+			name:    "phony_with_variable",
+			tracked: withMakefileAndDoc(".PHONY: deploy\ndeploy: FLAGS += -x\nbuild:\n\t@echo ok\n", "`make deploy`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target deploy is not defined"},
+		},
+		{
+			name:    "info_call",
+			tracked: withMakefileAndDoc("$(info note: here)\nbuild:\n\t@echo ok\n", "`make note`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target note is not defined"},
+		},
+		{
+			name:    "variable_value",
+			tracked: withMakefileAndDoc("V := a:b\nbuild:\n\t@echo ok\n", "`make V`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target V is not defined"},
+		},
+	}
+}
+
+// makefileSilentCases returns Makefile rule forms that define real targets and produce no finding.
+func makefileSilentCases() []runCase {
+	included := withMakefileAndDoc("include rules.mk\n", "`make inc`")
+	included["rules.mk"] = "inc:\n\t@echo ok\n"
+	return []runCase{
+		{
+			name:    "continued_target_list",
+			tracked: withMakefileAndDoc("alpha beta \\\n gamma:\n\t@echo ok\n", "`make alpha beta gamma`"),
+			wantOut: []string{"checked"},
+		},
+		{
+			name:    "space_indented_rule",
+			tracked: withMakefileAndDoc("ifndef SKIP\n  spaced:\n\t@echo ok\nendif\n", "`make spaced`"),
+			wantOut: []string{"checked"},
+		},
+		{
+			name:    "double_colon",
+			tracked: withMakefileAndDoc("build:\n\t@echo b\ndbl:: build\n\t@echo d\n", "`make dbl`"),
+			wantOut: []string{"checked"},
+		},
+		{
+			name:    "empty_rule",
+			tracked: withMakefileAndDoc("FORCE:\n", "`make FORCE`"),
+			wantOut: []string{"checked"},
+		},
+		{
+			name:    "phony_with_prerequisites",
+			tracked: withMakefileAndDoc(".PHONY: agg build\nagg: build\nbuild:\n\t@echo ok\n", "`make agg`"),
+			wantOut: []string{"checked"},
+		},
+		{
+			name:    "included_rule",
+			tracked: included,
+			wantOut: []string{"checked"},
+		},
+	}
+}
+
+// TestMakeDatabaseRun checks recipe suppression and broken-Makefile error handling.
+func TestMakeDatabaseRun(t *testing.T) {
+	t.Parallel()
+	t.Run("plus_recipe_not_run", func(t *testing.T) {
+		t.Parallel()
+		makefile := ".PHONY: all sub other\nall: sub\n\t+@touch RAN\nsub:\n\t$(MAKE) other\nother:\n\t@touch RAN\n"
+		dir := repo(t, withMakefileAndDoc(makefile, "`make all sub other`"), nil)
+		assertRun(t, []string{"-root", dir}, "", []string{"checked"})
+		if _, err := os.Stat(filepath.Join(dir, "RAN")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("stat RAN after run: err = %v, want os.ErrNotExist", err)
+		}
+	})
+	t.Run("broken_makefile", func(t *testing.T) {
+		t.Parallel()
+		dir := repo(t, withMakefileAndDoc("ifeq (\nbuild:\n\t@echo ok\n", "`make nope`"), nil)
+		var out bytes.Buffer
+		err := run(t.Context(), []string{"-root", dir}, &out)
+		if err == nil || !strings.Contains(err.Error(), "make") {
+			t.Fatalf("run error = %v, want one naming make", err)
+		}
+		if strings.Contains(err.Error(), "finding") || out.Len() != 0 {
+			t.Fatalf("broken Makefile produced findings: err = %v, out = %q", err, out.String())
+		}
+	})
+}
+
+// TestInheritedMakeflags checks that inherited MAKEFLAGS and LC_ALL values do not alter target discovery.
+func TestInheritedMakeflags(t *testing.T) {
+	dir := repo(t, withDoc("`make build` and `make nope`"), nil)
+	var wantOut bytes.Buffer
+	wantErr := run(t.Context(), []string{"-root", dir}, &wantOut)
+	if wantErr == nil || !strings.Contains(wantErr.Error(), "1 finding(s)") {
+		t.Fatalf("baseline error = %v, want 1 finding(s)", wantErr)
+	}
+	t.Setenv("MAKEFLAGS", "--no-such-flag -C /nonexistent")
+	t.Setenv("MFLAGS", "--no-such-flag")
+	t.Setenv("GNUMAKEFLAGS", "--no-such-flag")
+	t.Setenv("MAKEFILES", "/nonexistent")
+	t.Setenv("MAKELEVEL", "3")
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	t.Setenv("LANGUAGE", "de")
+	var gotOut bytes.Buffer
+	gotErr := run(t.Context(), []string{"-root", dir}, &gotOut)
+	if gotErr == nil || gotErr.Error() != wantErr.Error() {
+		t.Fatalf("error with MAKEFLAGS/LC_ALL = %v, want %v", gotErr, wantErr)
+	}
+	if gotOut.String() != wantOut.String() {
+		t.Fatalf("output with MAKEFLAGS/LC_ALL = %q, want %q", gotOut.String(), wantOut.String())
+	}
+}
+
+// parseDBCase describes one unit-test input and expected result for parseMakeDatabase.
+type parseDBCase struct {
+	name    string
+	db      string
+	want    []string
+	wantErr string
+}
+
+// TestParseMakeDatabase checks missing section boundaries, Make 3.81 recipe wording, and entry filtering.
+func TestParseMakeDatabase(t *testing.T) {
+	t.Parallel()
+	for _, tc := range parseMakeDatabaseCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseMakeDatabase(tc.db)
+			assertParsedTargets(t, got, err, tc.want, tc.wantErr)
+		})
+	}
+}
+
+// parseMakeDatabaseCases returns unit-test cases for the GNU Make # Files database parser.
+func parseMakeDatabaseCases() []parseDBCase {
+	return []parseDBCase{
+		{
+			name:    "missing_files_line",
+			db:      "# Make data base\n\nbuild:\n\t@echo ok\n\n# files hash-table stats:\n",
+			wantErr: "# Files",
+		},
+		{
+			name:    "missing_end_line",
+			db:      "# Files\n\nbuild:\n#  recipe to execute (from 'Makefile', line 1):\n\t@echo ok\n",
+			wantErr: "# files hash-table stats",
+		},
+		{
+			name: "commands_to_execute_wording",
+			db: "# Files\n\n" +
+				"legacy:\n#  Phony target (prerequisite of .PHONY).\n#  commands to execute (from `Makefile', line 2):\n\t@echo ok\n\n" +
+				"undeclared:\n#  Phony target (prerequisite of .PHONY).\n\n" +
+				"# files hash-table stats:\n",
+			want: []string{"legacy"},
+		},
+		{
+			name: "blank_looking_recipe_and_crlf",
+			db: "# Files\r\n\r\n" +
+				".PHONY: build only\r\n\r\n" +
+				"guiderefs-list-targets:\r\n\r\n" +
+				"# makefile (from 'Makefile', line 2)\r\n" +
+				"only: FLAGS += -x\r\n" +
+				"only:\r\n" +
+				"#  Phony target (prerequisite of .PHONY).\r\n\r\n" +
+				"build:\r\n" +
+				"#  Phony target (prerequisite of .PHONY).\r\n" +
+				"#  recipe to execute (from 'Makefile', line 5):\r\n" +
+				"\t@echo a\r\n" +
+				"\t\r\n" +
+				"\tnamed: inside_recipe\r\n\r\n" +
+				"# files hash-table stats:\r\n",
+			want: []string{"build"},
+		},
+	}
+}
+
+// assertParsedTargets compares the target set and error from parseMakeDatabase against expected values.
+func assertParsedTargets(t *testing.T, got map[string]bool, err error, want []string, wantErr string) {
+	t.Helper()
+	if wantErr != "" {
+		if err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("parseMakeDatabase error = %v, want substring %q", err, wantErr)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("parseMakeDatabase unexpected error: %v", err)
+	}
+	names := make([]string, 0, len(got))
+	for name := range got {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	slices.Sort(want)
+	if !slices.Equal(names, want) {
+		t.Fatalf("parseMakeDatabase targets = %q, want %q", names, want)
+	}
+}
+
+// TestMakeEnv checks case-insensitive removal of inherited make and locale variables and LC_ALL=C injection.
+func TestMakeEnv(t *testing.T) {
+	t.Parallel()
+	in := []string{
+		"PATH=/usr/bin",
+		"MAKEFLAGS=-j4",
+		"mflags=-k",
+		"MAKELEVEL=2",
+		"Makefiles=extra.mk",
+		"GNUMAKEFLAGS=--trace",
+		"LC_ALL=de_DE.UTF-8",
+		"language=de",
+		"HOME=/tmp/home",
+	}
+	want := []string{"PATH=/usr/bin", "HOME=/tmp/home", "LC_ALL=C"}
+	if got := makeEnv(in); !slices.Equal(got, want) {
+		t.Fatalf("makeEnv() = %q, want %q", got, want)
+	}
+}
+
+// TestFallbackContinuedLines checks backslash-continued commands inside code blocks that fall back to line parsing.
+func TestFallbackContinuedLines(t *testing.T) {
+	t.Parallel()
+	runCases(t, []runCase{
+		{
+			name:    "continued_command_reports_target_line",
+			tracked: withDoc("```sh\nmake test-<module>\nmake build \\\n  nope\n```"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:4: make target nope is not defined"},
+		},
+		{
+			name:    "continued_unparsed_silent_and_next_line_read",
+			tracked: withDoc("```sh\nmake test-<module>\nmake bad \\\n  (\nmake nope\n```"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:5: make target nope is not defined"},
+		},
+		{
+			name:    "continued_unparsed_silent",
+			tracked: withDoc("```sh\nmake test-<module>\nmake nope \\\n  (\nmake build\n```"),
+			wantOut: []string{"checked"},
+		},
+		{
+			name:    "even_backslashes_not_continued",
+			tracked: withDoc("```sh\nmake test-<module>\nmake nope FOO=a\\\\\nmake (\n```"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:3: make target nope is not defined"},
+		},
+		{
+			name:    "continued_unparsed_cd_stops_block",
+			tracked: withDoc("```sh\nmake test-<module>\necho ok && \\\n  (cd web\nmake nope\n```"),
+			wantOut: []string{"checked"},
+		},
 	})
 }
 
@@ -390,8 +665,8 @@ func TestRunLongLines(t *testing.T) {
 			var shortErr, longErr error
 			assertProportional(
 				t, shortSize, longSize,
-				func() { shortErr = check(short.root, short.files, io.Discard) },
-				func() { longErr = check(long.root, long.files, io.Discard) },
+				func() { shortErr = check(t.Context(), short.dir, short.root, short.files, io.Discard) },
+				func() { longErr = check(t.Context(), long.dir, long.root, long.files, io.Discard) },
 			)
 			assertCheckError(t, "short", tc.wantErr, shortErr)
 			assertCheckError(t, "long", tc.wantErr, longErr)
@@ -837,9 +1112,28 @@ func gitInput(t *testing.T, dir, input string, args ...string) {
 	}
 }
 
+// withMakefileAndDoc returns a clean tracked tree with the given Makefile and README.md line.
+func withMakefileAndDoc(makefile, doc string) map[string]string {
+	files := withDoc(doc)
+	files["Makefile"] = makefile
+	return files
+}
+
+// requireMake locates make in PATH, failing on Linux and skipping with a reason on other systems.
+func requireMake(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("make"); err != nil {
+		if runtime.GOOS == "linux" {
+			t.Fatalf("make is not in PATH on Linux: %v", err)
+		}
+		t.Skipf("skip: make is not in PATH on %s: %v", runtime.GOOS, err)
+	}
+}
+
 // repo creates a Git repository containing tracked and untracked fixture files.
 func repo(t *testing.T, tracked, untracked map[string]string) string {
 	t.Helper()
+	requireMake(t)
 	dir := t.TempDir()
 	git(t, dir, "init", "-q")
 	write := func(files map[string]string) {
