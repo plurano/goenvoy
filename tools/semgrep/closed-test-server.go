@@ -1,6 +1,7 @@
 package fixture
 
 import (
+	"crypto/tls"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -442,4 +443,85 @@ func closeGroupedServers(rows [][]*httptest.Server, byName map[string][]*httptes
 		servers[0].Close()
 	}
 	closeFirst(rows[0]...)
+}
+
+// sharedServer is a server that the whole package uses.
+var sharedServer = httptest.NewServer(nil)
+
+// sharedRequest shares its constructor's package with a test server but holds no port.
+var sharedRequest = httptest.NewRequest(http.MethodPost, "/", nil)
+
+// closeSharedServer closes the package's server and the package's request body.
+func closeSharedServer() {
+	// ruleid: closed-test-server
+	sharedServer.Close()
+	// ok: closed-test-server
+	sharedRequest.Body.Close()
+}
+
+// closeShadowingFile closes a file whose name hides the package's server.
+func closeShadowingFile() error {
+	sharedServer, err := os.Open("a")
+	if err != nil {
+		return err
+	}
+	// ok: closed-test-server
+	return sharedServer.Close()
+}
+
+// closeWrappedListener closes a TLS listener that holds the port of the listener below it.
+func closeWrappedListener(cfg *tls.Config) error {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	wrapped := tls.NewListener(ln, cfg)
+	// ruleid: closed-test-server
+	return wrapped.Close()
+}
+
+// closeAppendedListener closes a listener that was in the slice before another append.
+func closeAppendedListener(other net.Listener) error {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	first := append([]net.Listener{}, ln)
+	both := append(first, other)
+	// ruleid: closed-test-server
+	return both[0].Close()
+}
+
+// closeInDeferredArgument closes the listener at once: only the outer call is deferred.
+func closeInDeferredArgument(record func(error), f *os.File) error {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	// ruleid: closed-listener-in-deferred-argument
+	defer record(ln.Close())
+	// ruleid: closed-listener-in-deferred-argument
+	defer func(err error) { record(err) }(ln.Close())
+	// ok: closed-listener-in-deferred-argument
+	defer record(f.Close())
+	// ok: closed-listener-in-deferred-argument
+	defer ln.Close()
+	defer func() {
+		// ok: closed-listener-in-deferred-argument
+		record(ln.Close())
+		// ok: closed-listener-in-deferred-argument
+		defer record(ln.Close())
+	}()
+	return nil
+}
+
+// closeInPassedLiteral hands over a function that closes the listener later.
+func closeInPassedLiteral(run func(func() error)) error {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	// ok: closed-listener-in-deferred-argument
+	defer run(func() error { return ln.Close() })
+	return nil
 }

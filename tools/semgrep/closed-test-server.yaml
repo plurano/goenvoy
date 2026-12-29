@@ -11,6 +11,12 @@ rules:
       - pattern: $L = append($M, ..., $X, ...)
         from: $X
         to: $L
+      - pattern: $L = append($M, ...)
+        from: $M
+        to: $L
+      - pattern: $L = tls.NewListener($X, ...)
+        from: $X
+        to: $L
     pattern-sources:
       - pattern: httptest.NewServer(...)
       - pattern: httptest.NewTLSServer(...)
@@ -30,10 +36,29 @@ rules:
           - pattern: $S
       # Why: a value set by a package-level var is not followed into the functions of the file
       - patterns:
-          - pattern-inside: |
-              var $V = httptest.$NEW(...)
-              ...
+          - pattern-either:
+              - pattern-inside: |
+                  var $V = httptest.NewServer(...)
+                  ...
+              - pattern-inside: |
+                  var $V = httptest.NewTLSServer(...)
+                  ...
+              - pattern-inside: |
+                  var $V = httptest.NewUnstartedServer(...)
+                  ...
           - pattern: $V
+          # Why: a local definition of several names hides the package-level one
+          - pattern-not-inside: |
+              ..., $V, ... := $VALUE
+              ...
+          - pattern-not-inside: |
+              if ..., $V, ... := $VALUE; $COND { ... }
+          - pattern-not-inside: |
+              if ..., $V, ... := $VALUE; $COND { ... } else { ... }
+          - pattern-not-inside: |
+              for ..., $V, ... := $VALUE; $COND; $NEXT { ... }
+          - pattern-not-inside: |
+              for ..., $V, ... := $VALUE; $COND; { ... }
     pattern-sinks:
       - patterns:
           - pattern: $X.Close()
@@ -42,3 +67,28 @@ rules:
               $T.Cleanup(func(...) {
                 ...
               })
+
+  - id: closed-listener-in-deferred-argument
+    message: "defer runs only the outer call later; this Close runs at once and releases the port. Close the listener in a function literal written directly in defer or t.Cleanup."
+    severity: ERROR
+    languages: [go]
+    # Why: the rule above does not look into defer statements, and only a listener's Close returns a value to pass on
+    patterns:
+      - pattern-inside: |
+          $X, ... := net.Listen(...)
+          ...
+      - pattern: defer $CALL(..., $ARG, ...)
+      - focus-metavariable: $ARG
+      - metavariable-pattern:
+          metavariable: $ARG
+          patterns:
+            - pattern: <... $X.Close() ...>
+            # Why: a function literal passed on runs later, one called on the spot ends in a parenthesis
+            - pattern-not-regex: ^func\b[\s\S]*\}$
+      # Why: a defer inside a deferred function literal runs when the outer function returns
+      - pattern-not-inside: |
+          defer func(...) {
+            ...
+            defer $CALL(..., $ARG, ...)
+            ...
+          }(...)

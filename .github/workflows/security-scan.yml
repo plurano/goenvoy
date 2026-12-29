@@ -44,10 +44,11 @@ jobs:
           # pull-through mirror of Docker Hub that serves the same digest;
           # hosted runners hit the anonymous Docker Hub pull limit.
           tar -cf - --exclude=.git . \
-            | docker run --rm -i mirror.gcr.io/semgrep/semgrep:1.144.0@sha256:10301f060aacf84078f9704fb1ba3a321df4ac46b009fd29c1c66880d1db8e77 \
+            | docker run --rm -i mirror.gcr.io/semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402 \
                 sh -ec 'mkdir -p /src && tar -xf - -C /src && cd /src && \
                   { semgrep --test --metrics=off tools/semgrep/ 1>&2 || exit 3; } && rc=0 && \
                   semgrep scan \
+                    --strict \
                     --timeout 60 \
                     --max-target-bytes 0 \
                     --config p/golang \
