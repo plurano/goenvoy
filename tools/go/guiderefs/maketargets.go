@@ -1,0 +1,659 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// varRule matches the colon of a variable assignment such as := or ::=.
+var varRule = regexp.MustCompile(`^:{1,3}=`)
+
+// assignPrefix matches the NAME= header of a make assignment argument, including :=, +=, and ?=.
+var assignPrefix = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?::=|\+=|\?=|=)`)
+
+// digitsWord matches an unsigned decimal integer option operand.
+var digitsWord = regexp.MustCompile(`^[0-9]+$`)
+
+// loadWord matches a non-negative integer or decimal load-average operand.
+var loadWord = regexp.MustCompile(`^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$`)
+
+// targetWord matches a static word that can name a Makefile target.
+var targetWord = regexp.MustCompile(`^[A-Za-z0-9_./%+-]+$`)
+
+// attachedShortOperand matches a single-dash make option prefix with an attached required operand.
+var attachedShortOperand = regexp.MustCompile(`^-[BeiknpqrRsStw]*[IoW]`)
+
+// dirCommand matches a directory change in a line that does not parse.
+var dirCommand = regexp.MustCompile(`\b(?:cd|pushd)\b`)
+
+// pendingKind describes whether the previous make option expects or accepts a following operand word.
+type pendingKind int
+
+// pendingNone indicates that the previous make argument leaves no open operand slot.
+const pendingNone pendingKind = 0
+
+// pendingRequired indicates that the previous make option requires the next word as its operand.
+const pendingRequired pendingKind = 1
+
+// pendingOptInt indicates that the previous make option consumes the next word when it is an integer.
+const pendingOptInt pendingKind = 2
+
+// pendingOptLoad indicates that the previous make option consumes the next word when it is a load number.
+const pendingOptLoad pendingKind = 3
+
+// targetRef pairs a target name from a make command with its 1-based Markdown line number.
+type targetRef struct {
+	name string
+	line int
+}
+
+// spanPart maps an ending byte offset in a joined code span to its 1-based Markdown line number.
+type spanPart struct {
+	end  int
+	line int
+}
+
+// lineMapper resolves a syntax.Word position in parsed shell code to a 1-based Markdown line number.
+type lineMapper func(*syntax.Word) int
+
+// makeTargets returns the rule targets of the tracked root Makefile and fails when it is missing or defines none.
+func makeTargets(root *os.Root, files []string) (map[string]bool, error) {
+	if !slices.Contains(files, "Makefile") {
+		return nil, errors.New("no tracked root Makefile")
+	}
+	body, err := readFile(root, "Makefile")
+	if err != nil {
+		return nil, err
+	}
+	targets := ruleTargets(body)
+	if len(targets) == 0 {
+		return nil, errors.New("root Makefile defines no targets")
+	}
+	return targets, nil
+}
+
+// ruleTargets returns the names before the first colon of every rule line that starts in column 1.
+func ruleTargets(body string) map[string]bool {
+	targets := make(map[string]bool)
+	for _, line := range strings.Split(body, "\n") {
+		if line == "" || strings.ContainsAny(line[:1], "# \t") {
+			continue
+		}
+		head, rest, found := strings.Cut(line, ":")
+		if !found || strings.Contains(head, "=") || varRule.MatchString(":"+rest) {
+			continue
+		}
+		for _, name := range strings.Fields(head) {
+			// Why: .PHONY declares names; it does not define a rule.
+			if name != ".PHONY" {
+				targets[name] = true
+			}
+		}
+	}
+	return targets
+}
+
+// checkMakeTargets reports every make target named in code of one Markdown file that the Makefile does not define.
+func checkMakeTargets(file, body string, targets map[string]bool, findings *[]finding) {
+	if slices.Contains(strings.Split(file, "/"), "third_party") {
+		return
+	}
+	for _, ref := range markdownMakeTargets([]byte(body)) {
+		if !targets[ref.name] {
+			*findings = append(*findings, finding{
+				file: file,
+				line: ref.line,
+				what: fmt.Sprintf("make target %.200s is not defined in Makefile", ref.name),
+				fix:  "name a target the Makefile defines",
+			})
+		}
+	}
+}
+
+// markdownMakeTargets parses Markdown source and returns target references from shell code blocks and code spans.
+func markdownMakeTargets(source []byte) []targetRef {
+	doc := goldmark.DefaultParser().Parse(text.NewReader(source))
+	lineStarts := sourceLineStarts(source)
+	shParser := syntax.NewParser(syntax.Variant(syntax.LangBash))
+	stack := []ast.Node{doc}
+	var refs []targetRef
+	for range len(source)*4 + 8 {
+		if len(stack) == 0 {
+			break
+		}
+		node := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if nodeRefs, leaf := nodeMakeTargets(node, source, lineStarts, shParser); leaf {
+			refs = append(refs, nodeRefs...)
+			continue
+		}
+		stack = pushChildrenReverse(stack, node)
+	}
+	return refs
+}
+
+// nodeMakeTargets extracts make target references from a code AST node and reports whether traversal stops at node.
+func nodeMakeTargets(node ast.Node, source []byte, lineStarts []int, shParser *syntax.Parser) ([]targetRef, bool) {
+	switch n := node.(type) {
+	case *ast.CodeSpan:
+		return codeSpanMakeTargets(n, source, lineStarts, shParser), true
+	case *ast.CodeBlock:
+		return blockMakeTargets(n.Lines(), source, lineStarts, shParser), true
+	case *ast.FencedCodeBlock:
+		if !isShellFenceLanguage(string(n.Language(source))) {
+			return nil, true
+		}
+		return blockMakeTargets(n.Lines(), source, lineStarts, shParser), true
+	default:
+		return nil, false
+	}
+}
+
+// isShellFenceLanguage reports whether a fenced code block language holds shell or plain text commands.
+func isShellFenceLanguage(lang string) bool {
+	if idx := strings.IndexByte(lang, '\t'); idx >= 0 {
+		lang = lang[:idx]
+	}
+	switch lang {
+	case "", "sh", "bash", "shell", "zsh", "console", "text":
+		return true
+	default:
+		return false
+	}
+}
+
+// blockMakeTargets parses a multi-line code block as Bash, falling back to single lines on a syntax error.
+func blockMakeTargets(segments *text.Segments, source []byte, lineStarts []int, shParser *syntax.Parser) []targetRef {
+	count := segments.Len()
+	if count == 0 {
+		return nil
+	}
+	lines := make([]string, count)
+	lineNums := make([]int, count)
+	for i := range count {
+		seg := segments.At(i)
+		raw := strings.TrimSuffix(string(seg.Value(source)), "\n")
+		lines[i], _ = stripPrompt(raw)
+		lineNums[i] = lineAt(lineStarts, seg.Start)
+	}
+	if file, err := shParser.Parse(strings.NewReader(strings.Join(lines, "\n")), ""); err == nil {
+		dirChanged := false
+		return collectFileTargets(file, func(word *syntax.Word) int {
+			return blockWordLine(word, lineNums)
+		}, &dirChanged)
+	}
+	return fallbackLineTargets(lines, lineNums, shParser)
+}
+
+// fallbackLineTargets parses each line of a failed block alone and collects targets until a directory change.
+func fallbackLineTargets(lines []string, lineNums []int, shParser *syntax.Parser) []targetRef {
+	var refs []targetRef
+	dirChanged := false
+	for i, line := range lines {
+		file, err := shParser.Parse(strings.NewReader(line), "")
+		if err != nil {
+			// Why: a line such as `(cd web` moves the lines after it although it does not parse.
+			dirChanged = dirChanged || dirCommand.MatchString(line)
+			continue
+		}
+		lineNum := lineNums[i]
+		refs = append(refs, collectFileTargets(file, func(*syntax.Word) int {
+			return lineNum
+		}, &dirChanged)...)
+	}
+	return refs
+}
+
+// blockWordLine maps a 1-based shell parser line number back to its 1-based Markdown line number.
+func blockWordLine(word *syntax.Word, lineNums []int) int {
+	idx := int(word.Pos().Line()) - 1
+	if idx < 0 {
+		return lineNums[0]
+	}
+	if idx >= len(lineNums) {
+		return lineNums[len(lineNums)-1]
+	}
+	return lineNums[idx]
+}
+
+// codeSpanMakeTargets joins a code span across line breaks with spaces and extracts make target references.
+func codeSpanMakeTargets(span *ast.CodeSpan, source []byte, lineStarts []int, shParser *syntax.Parser) []targetRef {
+	joined, parts := joinCodeSpan(span, source, lineStarts)
+	if len(parts) == 0 {
+		return nil
+	}
+	code, shift := stripPrompt(joined)
+	file, err := shParser.Parse(strings.NewReader(code), "")
+	if err != nil {
+		return nil
+	}
+	dirChanged := false
+	return collectFileTargets(file, func(word *syntax.Word) int {
+		return spanWordLine(word, parts, shift)
+	}, &dirChanged)
+}
+
+// joinCodeSpan concatenates the text segments of a code span, replacing segment-ending newlines with spaces.
+func joinCodeSpan(span *ast.CodeSpan, source []byte, lineStarts []int) (string, []spanPart) {
+	var buf strings.Builder
+	parts := make([]spanPart, 0, span.ChildCount())
+	child := span.FirstChild()
+	for range span.ChildCount() {
+		if child == nil {
+			break
+		}
+		appendCodeSpanChild(&buf, &parts, child, source, lineStarts)
+		child = child.NextSibling()
+	}
+	return buf.String(), parts
+}
+
+// appendCodeSpanChild appends one *ast.Text child of a code span to buf and records its line mapping.
+func appendCodeSpanChild(buf *strings.Builder, parts *[]spanPart, child ast.Node, source []byte, lineStarts []int) {
+	textNode, ok := child.(*ast.Text)
+	if !ok {
+		return
+	}
+	val := textNode.Segment.Value(source)
+	if len(val) == 0 {
+		return
+	}
+	if trimmed, hasNL := bytes.CutSuffix(val, []byte("\n")); hasNL {
+		buf.Write(trimmed)
+		buf.WriteByte(' ')
+	} else {
+		buf.Write(val)
+	}
+	*parts = append(*parts, spanPart{end: buf.Len(), line: lineAt(lineStarts, textNode.Segment.Start)})
+}
+
+// spanWordLine returns the 1-based Markdown line of the code-span segment holding word.
+func spanWordLine(word *syntax.Word, parts []spanPart, shift int) int {
+	offset := int(word.Pos().Offset()) + shift
+	for _, part := range parts {
+		if offset < part.end {
+			return part.line
+		}
+	}
+	return parts[len(parts)-1].line
+}
+
+// stripPrompt removes an optional leading "$ " shell prompt from one line and returns the stripped byte count.
+func stripPrompt(line string) (string, int) {
+	trimmed := strings.TrimLeft(line, " \t")
+	if after, ok := strings.CutPrefix(trimmed, "$ "); ok {
+		return after, len(line) - len(after)
+	}
+	return line, 0
+}
+
+// collectFileTargets walks all simple commands in file, stopping after cd or pushd, and returns make target references.
+func collectFileTargets(file *syntax.File, lineOf lineMapper, dirChanged *bool) []targetRef {
+	if *dirChanged {
+		return nil
+	}
+	var refs []targetRef
+	for node := range syntax.Preorder(file) {
+		stmt, ok := node.(*syntax.Stmt)
+		if !ok {
+			continue
+		}
+		callRefs, stop := stepCallTargets(stmt, lineOf)
+		if stop {
+			*dirChanged = true
+			break
+		}
+		refs = append(refs, callRefs...)
+	}
+	return refs
+}
+
+// stepCallTargets inspects one statement and reports any make target references or a directory-changing command.
+func stepCallTargets(stmt *syntax.Stmt, lineOf lineMapper) ([]targetRef, bool) {
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return nil, false
+	}
+	cmd, static := staticWord(call.Args[0])
+	if !static {
+		return nil, false
+	}
+	switch cmd {
+	case "cd", "pushd":
+		return nil, true
+	case "make":
+		if readsFile(stmt) {
+			return nil, false
+		}
+		return callMakeTargets(call.Args[1:], lineOf), false
+	default:
+		return nil, false
+	}
+}
+
+// readsFile reports whether stmt redirects a file to its input, which is how a placeholder such as test-<module> parses.
+func readsFile(stmt *syntax.Stmt) bool {
+	return slices.ContainsFunc(stmt.Redirs, func(r *syntax.Redirect) bool { return r.Op == syntax.RdrIn })
+}
+
+// staticWord resolves word when it consists only of literals, single quotes, and double quotes around literals.
+func staticWord(word *syntax.Word) (string, bool) {
+	var buf strings.Builder
+	for _, part := range word.Parts {
+		if !appendStaticPart(&buf, part) {
+			return "", false
+		}
+	}
+	return buf.String(), true
+}
+
+// appendStaticPart appends the unquoted value of one static WordPart to buf and reports whether it is static.
+func appendStaticPart(buf *strings.Builder, part syntax.WordPart) bool {
+	switch p := part.(type) {
+	case *syntax.Lit:
+		writeUnescapedLiteral(buf, p.Value, false)
+		return true
+	case *syntax.SglQuoted:
+		if p.Dollar {
+			return false
+		}
+		buf.WriteString(p.Value)
+		return true
+	case *syntax.DblQuoted:
+		return !p.Dollar && appendDoubleQuoted(buf, p.Parts)
+	default:
+		return false
+	}
+}
+
+// appendDoubleQuoted appends literal parts inside double quotes to buf and fails if any part is dynamic.
+func appendDoubleQuoted(buf *strings.Builder, parts []syntax.WordPart) bool {
+	for _, part := range parts {
+		lit, ok := part.(*syntax.Lit)
+		if !ok {
+			return false
+		}
+		writeUnescapedLiteral(buf, lit.Value, true)
+	}
+	return true
+}
+
+// writeUnescapedLiteral writes value to buf, resolving shell backslash escapes outside or inside double quotes.
+func writeUnescapedLiteral(buf *strings.Builder, value string, inDoubleQuotes bool) {
+	skip := false
+	for i := range len(value) {
+		if skip {
+			skip = false
+			continue
+		}
+		if canEscapeAt(value, i, inDoubleQuotes) {
+			buf.WriteByte(value[i+1])
+			skip = true
+			continue
+		}
+		buf.WriteByte(value[i])
+	}
+}
+
+// canEscapeAt reports whether value[i] is a backslash that escapes the byte after it.
+func canEscapeAt(value string, i int, inDoubleQuotes bool) bool {
+	if value[i] != '\\' || i+1 >= len(value) {
+		return false
+	}
+	return !inDoubleQuotes || isDoubleQuoteEscaped(value[i+1])
+}
+
+// isDoubleQuoteEscaped reports whether a backslash escapes next inside double quotes in Bash.
+func isDoubleQuoteEscaped(next byte) bool {
+	return next == '$' || next == '`' || next == '"' || next == '\\'
+}
+
+// callMakeTargets classifies the arguments after make and returns target references, or nil if any argument is unread.
+func callMakeTargets(args []*syntax.Word, lineOf lineMapper) []targetRef {
+	var refs []targetRef
+	pending := pendingNone
+	for _, arg := range args {
+		ref, hasTarget, nextPending, ok := stepMakeArg(arg, pending, lineOf)
+		if !ok {
+			return nil
+		}
+		pending = nextPending
+		if hasTarget {
+			refs = append(refs, ref)
+		}
+	}
+	if pending == pendingRequired {
+		return nil
+	}
+	return refs
+}
+
+// stepMakeArg advances the make argument state machine by one shell word.
+func stepMakeArg(arg *syntax.Word, pending pendingKind, lineOf lineMapper) (targetRef, bool, pendingKind, bool) {
+	if consumesOperand(arg, pending) {
+		return targetRef{}, false, pendingNone, true
+	}
+	if isMakeAssignment(arg) {
+		return targetRef{}, false, pendingNone, true
+	}
+	val, static := staticWord(arg)
+	if !static {
+		return targetRef{}, false, pendingNone, isDynamicOptionOperand(arg)
+	}
+	if strings.HasPrefix(val, "-") {
+		nextPending, ok := parseMakeFlag(val)
+		return targetRef{}, false, nextPending, ok
+	}
+	if isPlaceholder(val) {
+		return targetRef{}, false, pendingNone, true
+	}
+	if targetWord.MatchString(val) {
+		return targetRef{name: val, line: lineOf(arg)}, true, pendingNone, true
+	}
+	return targetRef{}, false, pendingNone, false
+}
+
+// consumesOperand reports whether arg is the operand of the option before it.
+func consumesOperand(arg *syntax.Word, pending pendingKind) bool {
+	switch pending {
+	case pendingRequired:
+		return true
+	case pendingOptInt:
+		val, static := staticWord(arg)
+		return static && digitsWord.MatchString(val)
+	case pendingOptLoad:
+		val, static := staticWord(arg)
+		return static && loadWord.MatchString(val)
+	case pendingNone:
+	}
+	return false
+}
+
+// isMakeAssignment reports whether word starts with an unquoted NAME=, NAME:=, NAME+=, or NAME?= literal.
+func isMakeAssignment(word *syntax.Word) bool {
+	if len(word.Parts) == 0 {
+		return false
+	}
+	lit, ok := word.Parts[0].(*syntax.Lit)
+	return ok && assignPrefix.MatchString(lit.Value)
+}
+
+// isDynamicOptionOperand reports whether a dynamic word is an allowed option with an attached dynamic operand.
+func isDynamicOptionOperand(word *syntax.Word) bool {
+	if len(word.Parts) == 0 {
+		return false
+	}
+	lit, ok := word.Parts[0].(*syntax.Lit)
+	if !ok {
+		return false
+	}
+	if !strings.HasPrefix(lit.Value, "--") {
+		return attachedShortOperand.MatchString(lit.Value)
+	}
+	name, _, hasEq := strings.Cut(lit.Value, "=")
+	return hasEq && isRequiredLongOption(name)
+}
+
+// parseMakeFlag classifies a static option argument starting with "-" and returns any operand state it opens.
+func parseMakeFlag(word string) (pendingKind, bool) {
+	if strings.HasPrefix(word, "--") {
+		return parseLongFlag(word)
+	}
+	if len(word) < 2 {
+		return pendingNone, false
+	}
+	return parseShortFlag(word)
+}
+
+// parseShortFlag classifies a single-dash make option or bundle and returns any operand state it opens.
+func parseShortFlag(word string) (pendingKind, bool) {
+	rest := strings.TrimLeft(word[1:], "BeiknpqrRsStw")
+	if rest == "" {
+		return pendingNone, true
+	}
+	tail := rest[1:]
+	switch rest[0] {
+	case 'j':
+		return optionalNumberFlag(tail, digitsWord, pendingOptInt)
+	case 'l':
+		return optionalNumberFlag(tail, loadWord, pendingOptLoad)
+	case 'O':
+		return pendingNone, true
+	case 'I', 'o', 'W':
+		if tail == "" {
+			return pendingRequired, true
+		}
+		return pendingNone, true
+	default:
+		return pendingNone, false
+	}
+}
+
+// optionalNumberFlag validates an optional attached numeric suffix or opens nextKind when no suffix is attached.
+func optionalNumberFlag(tail string, pattern *regexp.Regexp, nextKind pendingKind) (pendingKind, bool) {
+	if tail == "" {
+		return nextKind, true
+	}
+	return pendingNone, pattern.MatchString(tail)
+}
+
+// parseLongFlag classifies a double-dash make option and returns any operand state it opens.
+func parseLongFlag(word string) (pendingKind, bool) {
+	if isSimpleLongFlag(word) {
+		return pendingNone, true
+	}
+	name, value, hasEq := strings.Cut(word, "=")
+	if isRequiredLongOption(name) {
+		if !hasEq {
+			return pendingRequired, true
+		}
+		return pendingNone, value != ""
+	}
+	return parseOptionalLongFlag(name, value, hasEq)
+}
+
+// parseOptionalLongFlag classifies long make options with an optional operand.
+func parseOptionalLongFlag(name, value string, hasEq bool) (pendingKind, bool) {
+	switch name {
+	case "--jobs":
+		if !hasEq {
+			return pendingOptInt, true
+		}
+		return pendingNone, digitsWord.MatchString(value)
+	case "--load-average", "--max-load":
+		if !hasEq {
+			return pendingOptLoad, true
+		}
+		return pendingNone, loadWord.MatchString(value)
+	case "--output-sync":
+		return pendingNone, !hasEq || value != ""
+	default:
+		return pendingNone, false
+	}
+}
+
+// isSimpleLongFlag reports whether word is an exact valueless long make option.
+func isSimpleLongFlag(word string) bool {
+	return slices.Contains([]string{
+		"--always-make",
+		"--dry-run",
+		"--just-print",
+		"--recon",
+		"--keep-going",
+		"--no-keep-going",
+		"--stop",
+		"--ignore-errors",
+		"--question",
+		"--quiet",
+		"--silent",
+		"--touch",
+		"--print-directory",
+		"--no-print-directory",
+		"--no-builtin-rules",
+		"--no-builtin-variables",
+		"--environment-overrides",
+		"--warn-undefined-variables",
+		"--print-data-base",
+		"--trace",
+	}, word)
+}
+
+// isRequiredLongOption reports whether name is a long make option that requires an operand.
+func isRequiredLongOption(name string) bool {
+	return slices.Contains([]string{
+		"--include-dir",
+		"--old-file",
+		"--assume-old",
+		"--what-if",
+		"--new-file",
+		"--assume-new",
+	}, name)
+}
+
+// isPlaceholder reports whether a static word holds a documentation placeholder mark or ellipsis.
+func isPlaceholder(word string) bool {
+	return strings.ContainsAny(word, "<>*{}") || strings.Contains(word, "...")
+}
+
+// pushChildrenReverse appends node's children to stack in reverse order for pre-order traversal.
+func pushChildrenReverse(stack []ast.Node, node ast.Node) []ast.Node {
+	child := node.LastChild()
+	for range node.ChildCount() {
+		if child == nil {
+			break
+		}
+		stack = append(stack, child)
+		child = child.PreviousSibling()
+	}
+	return stack
+}
+
+// sourceLineStarts returns the starting byte offset of each 1-based line in source.
+func sourceLineStarts(source []byte) []int {
+	starts := []int{0}
+	for i, b := range source {
+		if b == '\n' {
+			starts = append(starts, i+1)
+		}
+	}
+	return starts
+}
+
+// lineAt returns the 1-based line number containing byte offset in source.
+func lineAt(lineStarts []int, offset int) int {
+	pos, found := slices.BinarySearch(lineStarts, offset)
+	if found {
+		return pos + 1
+	}
+	return max(pos, 1)
+}

@@ -138,7 +138,10 @@ linters:
       rules:
         stdlib-only:
           list-mode: lax
-          files: ["$all"]
+          files:
+            - "$all"
+            - "!**/tools/go/guiderefs/**.go"
+            - "!tools/go/guiderefs/**.go"
           allow:
             - $gostd
             - golang.org/x/
@@ -148,6 +151,28 @@ linters:
               desc: "goenvoy is pure stdlib (ADR-0001). External deps require a new ADR."
             - pkg: "gopkg.in/"
               desc: "goenvoy is pure stdlib (ADR-0001)."
+            - pkg: "mvdan.cc/"
+              desc: "goenvoy is pure stdlib (ADR-0001). External deps require a new ADR."
+        guiderefs:
+          list-mode: lax
+          files:
+            - "**/tools/go/guiderefs/**.go"
+            - "tools/go/guiderefs/**.go"
+          allow:
+            - $gostd
+            - golang.org/x/
+            - github.com/golusoris/goenvoy/
+            - github.com/yuin/goldmark$
+            - github.com/yuin/goldmark/
+            - mvdan.cc/sh/v3$
+            - mvdan.cc/sh/v3/
+          deny:
+            - pkg: "github.com/"
+              desc: "goenvoy is pure stdlib (ADR-0001). External deps require a new ADR."
+            - pkg: "gopkg.in/"
+              desc: "goenvoy is pure stdlib (ADR-0001)."
+            - pkg: "mvdan.cc/"
+              desc: "goenvoy is pure stdlib (ADR-0001). External deps require a new ADR."
 
     gomodguard_v2:
       blocked:

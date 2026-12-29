@@ -68,6 +68,7 @@ C4 diagrams are omitted — each module is a single-file HTTP client with no sub
 | [0007](adr/0007-oauth2-flows.md) | OAuth2 flow helpers — device / auth-code / PKCE / refresh, per-module | Accepted |
 | [0008](adr/0008-non-rest-wire-protocols.md) | XML-RPC / JSON-RPC / GraphQL clients reuse the same stdlib patterns as REST | Accepted |
 | [0009](adr/0009-local-replace-directives.md) | Drop committed `replace ../` directives in favour of `go.work` | Accepted |
+| [0100](adr/0100-parsers-for-repository-checks.md) | Established parsers for repository checks | Accepted |
 | 0100 | *(next forward-looking ADR starts here)* | — |
 
 ---
