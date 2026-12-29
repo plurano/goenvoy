@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/downloadclient/transmission/v2"
+	"github.com/plurano/goenvoy/downloadclient/transmission/v2"
 )
 
 func Example() {

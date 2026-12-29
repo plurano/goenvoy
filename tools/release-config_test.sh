@@ -22,6 +22,9 @@ setup_generator_dir() {
   mkdir -p "$target/tools"
   cp "$REPO_ROOT/tools/gen-release-please.sh" "$target/tools/gen-release-please.sh"
   cp "$REPO_ROOT/tools/module-tag.sh" "$target/tools/module-tag.sh"
+  if [ -f "$REPO_ROOT/tools/release-as.txt" ]; then
+    cp "$REPO_ROOT/tools/release-as.txt" "$target/tools/release-as.txt"
+  fi
   mapfile -t mod_files < <(git -C "$REPO_ROOT" ls-files '*go.mod')
   for f in "${mod_files[@]}"; do
     mkdir -p "$target/$(dirname "$f")"
@@ -263,6 +266,23 @@ check_nested_tag_manifest() {
   printf 'manifest holds expected module versions: metadata=%s, metadata/video/tvmaze=%s\n' "$meta_ver" "$tvmaze_ver"
 }
 
+# Why: verify a forced version reaches its own module entry and no other.
+check_forced_version() {
+  local gen_dir="$1" want='{"arr":"9.8.7"}' got
+  (cd "$gen_dir" && bash tools/gen-release-please.sh >/dev/null) || return 1
+  got="$(jq -c '.packages | with_entries(select(.value["release-as"])) | map_values(.["release-as"])' "$gen_dir/release-please-config.json")"
+  if [ "$got" != "$want" ]; then
+    printf 'FAIL %s: forced versions %s, want %s\n' "case_m" "$got" "$want" >&2
+    return 1
+  fi
+  printf 'forced versions: %s\n' "$got"
+}
+
+# Why: run the generator with its error output visible to the refusal cases.
+run_generator() {
+  (cd "$1" && bash tools/gen-release-please.sh)
+}
+
 GEN_DIR="$WORK/gen"
 setup_generator_dir "$GEN_DIR"
 BASE_CONFIG="$GEN_DIR/release-please-config.json"
@@ -338,6 +358,20 @@ GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$CASE_I_DIR" -c user.n
 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$CASE_I_DIR" -c user.name=fixture -c user.email=fixture@example.invalid tag metadata/v1.4.3
 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$CASE_I_DIR" -c user.name=fixture -c user.email=fixture@example.invalid tag metadata/video/tvmaze/v1.3.5
 expect_pass "case_i: parent module ignores nested module tag" check_nested_tag_manifest "$CASE_I_DIR"
+
+# Why: case m: a forced version must reach exactly the module it names.
+CASE_M_DIR="$WORK/case_m"
+setup_generator_dir "$CASE_M_DIR"
+printf '# comment\n\narr 9.8.7' > "$CASE_M_DIR/tools/release-as.txt"
+expect_pass "case_m: forced version reaches its module only" check_forced_version "$CASE_M_DIR"
+
+# Why: case n: a forced version for a directory that is no module must be refused.
+printf 'arr/nosuch 1.2.3\n' > "$CASE_M_DIR/tools/release-as.txt"
+expect_refusal "case_n: forced version for an unknown module" "no such module: arr/nosuch" run_generator "$CASE_M_DIR"
+
+# Why: case o: a tag name in place of a plain version must be refused.
+printf 'arr v1.2.3\n' > "$CASE_M_DIR/tools/release-as.txt"
+expect_refusal "case_o: forced version with a leading v" "arr v1.2.3" run_generator "$CASE_M_DIR"
 
 # Why: positive case: committed repository configuration matches generator and PR template.
 expect_pass "repo: committed config matches generator and PR template" check_release_config "$REPO_ROOT/release-please-config.json" "$GEN_DIR"

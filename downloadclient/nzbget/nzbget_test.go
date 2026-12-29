@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/downloadclient/nzbget/v2"
+	"github.com/plurano/goenvoy/downloadclient/nzbget/v2"
 )
 
 type rpcRequest struct {

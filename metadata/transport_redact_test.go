@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 // TestTransportErrorKeepsKeyOut checks that a failed connection never puts the query key into the error text.

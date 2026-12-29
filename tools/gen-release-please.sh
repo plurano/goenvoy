@@ -2,6 +2,10 @@
 # Regenerate release-please-config.json and .release-please-manifest.json
 # from the current set of go.mod files + existing git tags.
 #
+# tools/release-as.txt, when present, forces the next version of a module: one
+# "<module directory> <version>" per line, # starts a comment line. Remove an
+# entry once its version is released.
+#
 # Run from repo root: tools/gen-release-please.sh
 set -euo pipefail
 
@@ -12,9 +16,26 @@ fi
 
 CONFIG=release-please-config.json
 MANIFEST=.release-please-manifest.json
+RELEASE_AS=tools/release-as.txt
 
 # Why: sort in byte order so CI and local runs agree.
 mapfile -t MODS < <(git ls-files -- '*go.mod' ':(exclude)tools/go/*' | while IFS= read -r f; do dirname "$f"; done | LC_ALL=C sort)
+
+declare -A FORCED=()
+if [ -f "$RELEASE_AS" ]; then
+  while read -r mod ver rest || [ -n "$mod" ]; do
+    case $mod in '' | '#'*) continue ;; esac
+    if [ -n "$rest" ] || ! [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      echo "gen-release-please.sh: $RELEASE_AS: want <module directory> <X.Y.Z>, got: $mod $ver $rest" >&2
+      exit 1
+    fi
+    if ! printf '%s\n' "${MODS[@]}" | grep -Fx -- "$mod" >/dev/null; then
+      echo "gen-release-please.sh: $RELEASE_AS: no such module: $mod" >&2
+      exit 1
+    fi
+    FORCED[$mod]=$ver
+  done < "$RELEASE_AS"
+fi
 
 TMP_CONFIG=$(mktemp .release-please-config.XXXXXX)
 TMP_MANIFEST=$(mktemp .release-please-manifest.XXXXXX)
@@ -55,8 +76,10 @@ EOF
     mod="${MODS[$i]}"
     sep=","
     [ "$i" -eq "$last" ] && sep=""
-    printf '    "%s": { "package-name": "goenvoy/%s", "component": "%s" }%s\n' \
-      "$mod" "$mod" "$mod" "$sep"
+    force=""
+    [ -n "${FORCED[$mod]:-}" ] && force=", \"release-as\": \"${FORCED[$mod]}\""
+    printf '    "%s": { "package-name": "goenvoy/%s", "component": "%s"%s }%s\n' \
+      "$mod" "$mod" "$mod" "$force" "$sep"
   done
 
   cat <<'EOF'
