@@ -173,6 +173,7 @@ lint-exceptions-gen: ## Regenerate the dated complexity exceptions from a measur
 hooks-test: ## Claude Code edit guard and pre-commit docstring range: planted cases
 	bash .claude/hooks/guard-go-edit_test.sh
 	bash tools/docstrings-range_test.sh
+	bash tools/commit-message-hook_test.sh
 
 .PHONY: badges-check
 badges-check: ## README workflow badges point at existing workflows: planted cases, then the repository
