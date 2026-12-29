@@ -6,6 +6,11 @@ rules:
     mode: taint
     options:
       taint_assume_safe_functions: true
+    # Why: append is a call, and calls are assumed safe above
+    pattern-propagators:
+      - pattern: $L = append($M, ..., $X, ...)
+        from: $X
+        to: $L
     pattern-sources:
       - pattern: httptest.NewServer(...)
       - pattern: httptest.NewTLSServer(...)

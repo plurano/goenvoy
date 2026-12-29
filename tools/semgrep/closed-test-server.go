@@ -344,3 +344,36 @@ func closeThroughAlias(t *testing.T, h http.Handler) {
 	again := stop
 	again()
 }
+
+// closeAppendedServers closes servers that were collected with append.
+func closeAppendedServers(h http.Handler) {
+	var servers []*httptest.Server
+	srv := httptest.NewServer(h)
+	servers = append(servers, srv)
+	for _, s := range servers {
+		// ruleid: closed-test-server
+		s.Close()
+	}
+}
+
+// closeAppendedListener closes a listener that was collected with append next to another one.
+func closeAppendedListener(other net.Listener) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return
+	}
+	listeners := append([]net.Listener{}, ln, other)
+	// ruleid: closed-test-server
+	listeners[0].Close()
+}
+
+// closeAppendedFiles closes files that were collected with append next to a server.
+func closeAppendedFiles(t *testing.T, h http.Handler, files []*os.File, f *os.File) {
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	files = append(files, f)
+	for _, one := range files {
+		// ok: closed-test-server
+		one.Close()
+	}
+}

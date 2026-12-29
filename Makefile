@@ -184,11 +184,12 @@ required-triggers-check: ## Required status checks run on merge groups and on pu
 
 .PHONY: semgrep-local
 # Why: without --strict and --timeout a file that runs into the time limit is skipped and the scan passes.
+# Why: without --max-target-bytes 0 a file over 1 MB is skipped and the scan passes.
 # Semgrep 1.180 reads 12 test files only partly and fails here; 1.183 reads them whole.
 semgrep-local: ## Repository Semgrep rules: planted fixtures, then the tree (registry packs run in CI)
 	@command -v semgrep >/dev/null 2>&1 || { echo "semgrep is required for semgrep-local"; exit 1; }
 	semgrep --test --metrics=off tools/semgrep/
-	semgrep scan --strict --timeout 60 --config tools/semgrep/ --exclude tools/semgrep --error --metrics=off --disable-version-check .
+	semgrep scan --strict --timeout 60 --max-target-bytes 0 --config tools/semgrep/ --exclude tools/semgrep --error --metrics=off --disable-version-check .
 
 .PHONY: osv-scan
 osv-scan: ## OSV scan of every tracked go.mod, all severities (needs osv-scanner at OSV_SCANNER_VERSION from tools/tool-versions.env; CI runs it before merge)
