@@ -377,3 +377,37 @@ func closeAppendedFiles(t *testing.T, h http.Handler, files []*os.File, f *os.Fi
 		one.Close()
 	}
 }
+
+// sharedServer is a server that a package-level variable opened.
+var sharedServer = httptest.NewServer(http.NotFoundHandler())
+
+// sharedFile is no server.
+var sharedFile = os.Stdin
+
+// closeSharedServer closes what the package-level variables hold.
+func closeSharedServer() {
+	// ruleid: closed-test-server
+	sharedServer.Close()
+	// ok: closed-test-server
+	sharedFile.Close()
+}
+
+// closeShadowedName closes a parameter that has the name of a package-level server.
+func closeShadowedName(sharedServer *os.File) {
+	// ok: closed-test-server
+	sharedServer.Close()
+}
+
+// closeGivenServers closes servers that the caller passed in a slice and in a map.
+func closeGivenServers(servers []*httptest.Server, byName map[string]*httptest.Server, files []*os.File) {
+	for _, s := range servers {
+		// ruleid: closed-test-server
+		s.Close()
+	}
+	// ruleid: closed-test-server
+	servers[0].Close()
+	// ruleid: closed-test-server
+	byName["a"].Close()
+	// ok: closed-test-server
+	files[0].Close()
+}

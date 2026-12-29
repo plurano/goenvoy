@@ -17,6 +17,14 @@ rules:
       - pattern: httptest.NewUnstartedServer(...)
       - pattern: net.Listen(...)
       - pattern: "($S : *httptest.Server)"
+      - pattern: "($S : []*httptest.Server)"
+      - pattern: "($S : map[$K]*httptest.Server)"
+      # Why: a value set by a package-level var is not followed into the functions of the file
+      - patterns:
+          - pattern-inside: |
+              var $V = httptest.$NEW(...)
+              ...
+          - pattern: $V
     pattern-sinks:
       - patterns:
           - pattern: $X.Close()
