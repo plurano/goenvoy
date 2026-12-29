@@ -19,6 +19,15 @@ rules:
       - pattern: "($S : *httptest.Server)"
       - pattern: "($S : []*httptest.Server)"
       - pattern: "($S : map[$K]*httptest.Server)"
+      - pattern: "($S : [][]*httptest.Server)"
+      - pattern: "($S : map[$K][]*httptest.Server)"
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  func $F(..., $S ...*httptest.Server, ...) { ... }
+              - pattern-inside: |
+                  func(..., $S ...*httptest.Server, ...) { ... }
+          - pattern: $S
       # Why: a value set by a package-level var is not followed into the functions of the file
       - patterns:
           - pattern-inside: |

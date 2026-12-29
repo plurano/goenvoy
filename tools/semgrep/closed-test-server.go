@@ -411,3 +411,35 @@ func closeGivenServers(servers []*httptest.Server, byName map[string]*httptest.S
 	// ok: closed-test-server
 	files[0].Close()
 }
+
+// closeEachServer closes servers that the caller passed one by one.
+func closeEachServer(t *testing.T, servers ...*httptest.Server) {
+	t.Helper()
+	for _, s := range servers {
+		// ruleid: closed-test-server
+		s.Close()
+	}
+	// ruleid: closed-test-server
+	servers[0].Close()
+}
+
+// closeEachFile closes files that the caller passed one by one.
+func closeEachFile(files ...*os.File) {
+	for _, f := range files {
+		// ok: closed-test-server
+		f.Close()
+	}
+}
+
+// closeGroupedServers closes servers from nested containers and from a function literal's arguments.
+func closeGroupedServers(rows [][]*httptest.Server, byName map[string][]*httptest.Server) {
+	// ruleid: closed-test-server
+	rows[0][0].Close()
+	// ruleid: closed-test-server
+	byName["a"][0].Close()
+	closeFirst := func(servers ...*httptest.Server) {
+		// ruleid: closed-test-server
+		servers[0].Close()
+	}
+	closeFirst(rows[0]...)
+}
