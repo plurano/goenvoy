@@ -1,3 +1,4 @@
+// Deprecated: use github.com/plurano/goenvoy/metadata/video/opensubtitles instead.
 module github.com/golusoris/goenvoy/metadata/video/opensubtitles
 
 go 1.26.12

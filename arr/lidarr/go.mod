@@ -1,3 +1,4 @@
+// Deprecated: use github.com/plurano/goenvoy/arr/lidarr instead.
 module github.com/golusoris/goenvoy/arr/lidarr
 
 go 1.26.12

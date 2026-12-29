@@ -1,3 +1,4 @@
+// Deprecated: use github.com/plurano/goenvoy/downloadclient/queue instead.
 module github.com/golusoris/goenvoy/downloadclient/queue
 
 go 1.26.12

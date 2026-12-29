@@ -1,3 +1,4 @@
+// Deprecated: use github.com/plurano/goenvoy/metadata/music/musicbrainz instead.
 module github.com/golusoris/goenvoy/metadata/music/musicbrainz
 
 go 1.26.12

@@ -1,3 +1,4 @@
+// Deprecated: use github.com/plurano/goenvoy/arr/whisparr instead.
 module github.com/golusoris/goenvoy/arr/whisparr
 
 go 1.26.12

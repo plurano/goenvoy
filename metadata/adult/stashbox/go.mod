@@ -1,3 +1,4 @@
+// Deprecated: use github.com/plurano/goenvoy/metadata/adult/stashbox/v2 instead.
 module github.com/golusoris/goenvoy/metadata/adult/stashbox/v2
 
 go 1.26.12

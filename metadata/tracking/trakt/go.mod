@@ -1,3 +1,4 @@
+// Deprecated: use github.com/plurano/goenvoy/metadata/tracking/trakt instead.
 module github.com/golusoris/goenvoy/metadata/tracking/trakt
 
 go 1.26.12
