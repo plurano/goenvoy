@@ -434,6 +434,34 @@ func closeEachFile(files ...*os.File) {
 	}
 }
 
+// closeShadowedVariadicFiles closes files in an inner variadic parameter named like a server parameter.
+func closeShadowedVariadicFiles(servers ...*httptest.Server) {
+	func(servers ...*os.File) {
+		// ok: closed-test-server
+		servers[0].Close()
+	}(os.Stdin)
+}
+
+// closeShadowedVariadicLocal closes files in a local slice named like a server parameter.
+func closeShadowedVariadicLocal(servers ...*httptest.Server) {
+	{
+		servers := []*os.File{os.Stdin}
+		// ok: closed-test-server
+		servers[0].Close()
+	}
+}
+
+// serverCloserMethod closes each server passed to a method's variadic parameter.
+func (serverCloser) serverCloserMethod(servers ...*httptest.Server) {
+	for _, server := range servers {
+		// ruleid: closed-test-server
+		server.Close()
+	}
+}
+
+// serverCloser supports the variadic method fixture.
+type serverCloser struct{}
+
 // closeGroupedServers closes servers from nested containers and from a function literal's arguments.
 func closeGroupedServers(rows [][]*httptest.Server, byName map[string][]*httptest.Server) {
 	// ruleid: closed-test-server
@@ -526,6 +554,32 @@ func closeInPassedLiteral(run func(func() error)) error {
 	// ok: close-in-deferred-argument
 	defer run(func() error { return ln.Close() })
 	return nil
+}
+
+// deferReturnedLiteral passes a returned function to a deferred call.
+func deferReturnedLiteral(ln net.Listener) {
+	defer func(f func()) { f() }(
+		func() func() {
+			return func() {
+				// ok: close-in-deferred-argument
+				ln.Close()
+			}
+		}(),
+	)
+}
+
+// deferCalledReturnedLiteral calls a returned function while evaluating a deferred argument.
+func deferCalledReturnedLiteral(ln net.Listener, record func(error)) {
+	// ruleid: close-in-deferred-argument
+	defer record(func() error {
+		return func() error {
+			return ln.Close()
+		}()
+	}())
+	// ruleid: close-in-deferred-argument
+	defer record(func() func() error {
+		return func() error { return ln.Close() }
+	}()())
 }
 
 // closeInDeferredCallParts closes at once in every place that defer evaluates early, however the value was opened.

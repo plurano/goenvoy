@@ -29,11 +29,11 @@ rules:
       - pattern: "($S : map[$K][]*httptest.Server)"
       - patterns:
           - pattern-either:
-              - pattern-inside: |
+              - pattern: |
                   func $F(..., $S ...*httptest.Server, ...) { ... }
-              - pattern-inside: |
+              - pattern: |
                   func(..., $S ...*httptest.Server, ...) { ... }
-          - pattern: $S
+          - focus-metavariable: $S
       # Why: a value set by a package-level var is not followed into the functions of the file
       - patterns:
           - pattern-either:
@@ -88,3 +88,8 @@ rules:
             - patterns:
                 - pattern: $X.Close()
                 - pattern-inside: func(...) { ... }(...)
+                - pattern-not-inside: return func(...) { ... }
+            # Why: a returned literal runs at once when its call follows directly
+            - patterns:
+                - pattern: $X.Close()
+                - pattern-inside: func(...) { ... }(...)(...)
