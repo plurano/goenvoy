@@ -167,6 +167,16 @@
       "automerge": false
     },
     {
+      "description": "A new workflow engine pin is never merged alone: the engine-managed files of that version go into the same pull request (praetorctl adopt). Without them praetorctl audit fails, and the Git hooks refuse every commit. The fleet lander does not read automerge, so the hold label keeps it away; remove the label once the files are in.",
+      "matchDepNames": [
+        "praetor-workflow-engine-pin"
+      ],
+      "addLabels": [
+        "hold"
+      ],
+      "automerge": false
+    },
+    {
       "description": "praetor-managed engine: updates arrive in one coordinated adoption pull request",
       "matchPackageNames": [
         "github.com/cordanaLLM/praetor",
