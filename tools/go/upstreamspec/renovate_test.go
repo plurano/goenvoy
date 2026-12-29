@@ -11,21 +11,25 @@ import (
 	"testing"
 )
 
-// knownRootFields lists the root fields reviewed for their effect on manifest pins.
-var knownRootFields = []string{
-	"$schema", "customManagers", "extends", "gomod", "labels", "packageRules",
-	"postUpdateOptions", "prBodyNotes", "prConcurrentLimit",
+// knownRootFields returns the root fields reviewed for their effect on manifest pins.
+func knownRootFields() []string {
+	return []string{
+		"$schema", "customManagers", "extends", "gomod", "labels", "packageRules",
+		"postUpdateOptions", "prBodyNotes", "prConcurrentLimit",
+	}
 }
 
-// knownRuleFields lists the package rule fields reviewed for their effect on manifest pins.
-var knownRuleFields = []string{
-	"addLabels", "automerge", "automergeStrategy", "description", "enabled",
-	"excludeDepNames", "excludePackageNames", "groupName", "labels", "matchBaseBranches",
-	"matchCategories", "matchCurrentValue", "matchCurrentVersion", "matchDatasources",
-	"matchDepNames", "matchDepTypes", "matchFileNames", "matchManagers",
-	"matchPackageNames", "matchRepositories", "matchSourceUrls", "matchUpdateTypes",
-	"minimumReleaseAge", "platformAutomerge", "prBodyNotes", "rangeStrategy",
-	"separateMinorPatch",
+// knownRuleFields returns the package rule fields reviewed for their effect on manifest pins.
+func knownRuleFields() []string {
+	return []string{
+		"addLabels", "automerge", "automergeStrategy", "description", "enabled",
+		"excludeDepNames", "excludePackageNames", "groupName", "labels", "matchBaseBranches",
+		"matchCategories", "matchCurrentValue", "matchCurrentVersion", "matchDatasources",
+		"matchDepNames", "matchDepTypes", "matchFileNames", "matchManagers",
+		"matchPackageNames", "matchRepositories", "matchSourceUrls", "matchUpdateTypes",
+		"minimumReleaseAge", "platformAutomerge", "prBodyNotes", "rangeStrategy",
+		"separateMinorPatch",
+	}
 }
 
 const (
@@ -61,7 +65,7 @@ func (c *renovateConfig) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, (*plain)(c)); err != nil {
 		return fmt.Errorf("renovate.json: %w", err)
 	}
-	unknown, err := unknownFields(data, knownRootFields)
+	unknown, err := unknownFields(data, knownRootFields())
 	if err != nil {
 		return fmt.Errorf("renovate.json: %w", err)
 	}
@@ -117,7 +121,7 @@ func (r *packageRule) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("package rule: %w", err)
 	}
-	unknown, err := unknownFields(data, knownRuleFields)
+	unknown, err := unknownFields(data, knownRuleFields())
 	if err != nil {
 		return fmt.Errorf("package rule: %w", err)
 	}
