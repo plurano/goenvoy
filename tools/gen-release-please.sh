@@ -2,9 +2,10 @@
 # Regenerate release-please-config.json and .release-please-manifest.json
 # from the current set of go.mod files + existing git tags.
 #
-# tools/release-as.txt, when present, forces the next version of a module: one
-# "<module directory> <version>" per line, # starts a comment line. Remove an
-# entry once its version is released.
+# tools/release-as.txt, when present, forces a module version: one
+# "<module directory> <X.Y.Z>" per line, # starts a comment line. Versions
+# must fit the module path and be at least the newest tag; equality is allowed
+# while an entry awaits removal after release. Each module may appear once.
 #
 # Run from repo root: tools/gen-release-please.sh
 set -euo pipefail
@@ -22,18 +23,53 @@ RELEASE_AS=tools/release-as.txt
 mapfile -t MODS < <(git ls-files -- '*go.mod' ':(exclude)tools/go/*' | while IFS= read -r f; do dirname "$f"; done | LC_ALL=C sort)
 
 declare -A FORCED=()
+
+# is_lower <a> <b>: true when version a comes before version b.
+is_lower() {
+  [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | LC_ALL=C sort -V | sed -n '1p')" = "$1" ]
+}
+
+# Why: reject invalid forced versions before creating either output file.
+validate_forced_version() {
+  local mod="$1" ver="$2" rest="$3" path latest newest major
+  if [ -n "$rest" ] || ! [[ $ver =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    echo "gen-release-please.sh: $RELEASE_AS: want <module directory> <X.Y.Z>, got: $mod $ver $rest" >&2
+    return 1
+  fi
+  major="${BASH_REMATCH[1]}"
+  if ! printf '%s\n' "${MODS[@]}" | grep -Fx -- "$mod" >/dev/null; then
+    echo "gen-release-please.sh: $RELEASE_AS: no such module: $mod" >&2
+    return 1
+  fi
+  if [ -n "${FORCED[$mod]:-}" ]; then
+    echo "gen-release-please.sh: $RELEASE_AS: $mod is listed twice" >&2
+    return 1
+  fi
+  latest=$(bash tools/module-tag.sh latest "$mod") || return 1
+  if [ -n "$latest" ]; then
+    newest="${latest##*/v}"
+    if is_lower "$ver" "$newest"; then
+      echo "gen-release-please.sh: $RELEASE_AS: $mod $ver is lower than its newest tag $latest" >&2
+      return 1
+    fi
+  fi
+  path=$(awk '$1 == "module" { print $2; exit }' "$mod/go.mod")
+  if [[ $path =~ /v([0-9]+)$ ]]; then
+    if [ "$major" != "${BASH_REMATCH[1]}" ]; then
+      echo "gen-release-please.sh: $RELEASE_AS: $mod $ver does not fit module path $path" >&2
+      return 1
+    fi
+  elif [ "$major" != 0 ] && [ "$major" != 1 ]; then
+    echo "gen-release-please.sh: $RELEASE_AS: $mod $ver does not fit module path $path" >&2
+    return 1
+  fi
+  FORCED[$mod]=$ver
+}
+
 if [ -f "$RELEASE_AS" ]; then
   while read -r mod ver rest || [ -n "$mod" ]; do
     case $mod in '' | '#'*) continue ;; esac
-    if [ -n "$rest" ] || ! [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-      echo "gen-release-please.sh: $RELEASE_AS: want <module directory> <X.Y.Z>, got: $mod $ver $rest" >&2
-      exit 1
-    fi
-    if ! printf '%s\n' "${MODS[@]}" | grep -Fx -- "$mod" >/dev/null; then
-      echo "gen-release-please.sh: $RELEASE_AS: no such module: $mod" >&2
-      exit 1
-    fi
-    FORCED[$mod]=$ver
+    validate_forced_version "$mod" "$ver" "$rest"
   done < "$RELEASE_AS"
 fi
 
@@ -101,6 +137,13 @@ EOF
       ver="${latest##*/v}"
     else
       ver="0.0.0"
+    fi
+    # Why: a checkout without the newest tags would put back an older version.
+    recorded=""
+    [ ! -f "$MANIFEST" ] || recorded=$(awk -F'"' -v mod="$mod" '$2 == mod { print $4 }' "$MANIFEST")
+    if [ -n "$recorded" ] && is_lower "$ver" "$recorded"; then
+      echo "gen-release-please.sh: $MANIFEST records $mod $recorded, newest local tag gives $ver; run git fetch --tags" >&2
+      exit 1
     fi
     printf '  "%s": "%s"%s\n' "$mod" "$ver" "$sep"
   done

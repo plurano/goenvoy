@@ -268,11 +268,12 @@ check_nested_tag_manifest() {
 
 # Why: verify a forced version reaches its own module entry and no other.
 check_forced_version() {
-  local gen_dir="$1" want='{"arr":"9.8.7"}' got
+  local gen_dir="$1" version="${2:-2.98.7}" label="${3:-case_m}" got want
+  want="{\"arr\":\"$version\"}"
   (cd "$gen_dir" && bash tools/gen-release-please.sh >/dev/null) || return 1
   got="$(jq -c '.packages | with_entries(select(.value["release-as"])) | map_values(.["release-as"])' "$gen_dir/release-please-config.json")"
   if [ "$got" != "$want" ]; then
-    printf 'FAIL %s: forced versions %s, want %s\n' "case_m" "$got" "$want" >&2
+    printf 'FAIL %s: forced versions %s, want %s\n' "$label" "$got" "$want" >&2
     return 1
   fi
   printf 'forced versions: %s\n' "$got"
@@ -281,6 +282,20 @@ check_forced_version() {
 # Why: run the generator with its error output visible to the refusal cases.
 run_generator() {
   (cd "$1" && bash tools/gen-release-please.sh)
+}
+
+# Why: assert a forced version fails with status 1 before either output changes.
+check_forced_refusal() {
+  local gen_dir="$1" label="$2" needle="$3"
+  expect_status "$label" 1 "gen-release-please.sh: tools/release-as.txt: $needle" run_generator "$gen_dir"
+  if ! cmp -s "$gen_dir/release-please-config.json" "$gen_dir/config.before"; then
+    printf 'FAIL %s: config changed on refusal\n' "$label" >&2
+    return 1
+  fi
+  if ! cmp -s "$gen_dir/.release-please-manifest.json" "$gen_dir/manifest.before"; then
+    printf 'FAIL %s: manifest changed on refusal\n' "$label" >&2
+    return 1
+  fi
 }
 
 GEN_DIR="$WORK/gen"
@@ -362,8 +377,10 @@ expect_pass "case_i: parent module ignores nested module tag" check_nested_tag_m
 # Why: case m: a forced version must reach exactly the module it names.
 CASE_M_DIR="$WORK/case_m"
 setup_generator_dir "$CASE_M_DIR"
-printf '# comment\n\narr 9.8.7' > "$CASE_M_DIR/tools/release-as.txt"
+printf '# comment\n\narr 2.98.7' > "$CASE_M_DIR/tools/release-as.txt"
 expect_pass "case_m: forced version reaches its module only" check_forced_version "$CASE_M_DIR"
+cp "$CASE_M_DIR/release-please-config.json" "$CASE_M_DIR/config.before"
+cp "$CASE_M_DIR/.release-please-manifest.json" "$CASE_M_DIR/manifest.before"
 
 # Why: case n: a forced version for a directory that is no module must be refused.
 printf 'arr/nosuch 1.2.3\n' > "$CASE_M_DIR/tools/release-as.txt"
@@ -372,6 +389,50 @@ expect_refusal "case_n: forced version for an unknown module" "no such module: a
 # Why: case o: a tag name in place of a plain version must be refused.
 printf 'arr v1.2.3\n' > "$CASE_M_DIR/tools/release-as.txt"
 expect_refusal "case_o: forced version with a leading v" "arr v1.2.3" run_generator "$CASE_M_DIR"
+
+# Why: case p: a module listed twice must be refused before output changes.
+printf 'arr 2.8.0\narr 2.9.0\n' > "$CASE_M_DIR/tools/release-as.txt"
+check_forced_refusal "$CASE_M_DIR" "case_p: duplicate forced version" "arr is listed twice"
+
+# Why: case q: a forced version below the newest exact-module tag must be refused.
+CASE_Q_DIR="$WORK/case_q"
+setup_generator_dir "$CASE_Q_DIR"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$CASE_Q_DIR" -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m "initial"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$CASE_Q_DIR" -c user.name=fixture -c user.email=fixture@example.invalid tag arr/v2.9.0
+cp "$CASE_Q_DIR/release-please-config.json" "$CASE_Q_DIR/config.before"
+cp "$CASE_Q_DIR/.release-please-manifest.json" "$CASE_Q_DIR/manifest.before"
+printf 'arr 2.8.0\n' > "$CASE_Q_DIR/tools/release-as.txt"
+check_forced_refusal "$CASE_Q_DIR" "case_q: version below newest tag" "arr 2.8.0 is lower than its newest tag arr/v2.9.0"
+
+# Why: case r: a forced major must match a versioned module path.
+printf 'arr 1.0.0\n' > "$CASE_M_DIR/tools/release-as.txt"
+check_forced_refusal "$CASE_M_DIR" "case_r: wrong major for versioned path" "arr 1.0.0 does not fit module path github.com/plurano/goenvoy/arr/v2"
+
+# Why: case s: a module path without a major suffix cannot take major 2.
+printf 'metadata 2.0.0\n' > "$CASE_M_DIR/tools/release-as.txt"
+check_forced_refusal "$CASE_M_DIR" "case_s: wrong major for unsuffixed path" "metadata 2.0.0 does not fit module path github.com/plurano/goenvoy/metadata"
+
+# Why: case t: a leading zero in any version part must be refused.
+printf 'arr 2.08.0\n' > "$CASE_M_DIR/tools/release-as.txt"
+check_forced_refusal "$CASE_M_DIR" "case_t: leading zero in version" "want <module directory> <X.Y.Z>, got: arr 2.08.0"
+
+# Why: case u: a forced version equal to the newest tag remains accepted.
+printf 'arr 2.9.0\n' > "$CASE_Q_DIR/tools/release-as.txt"
+expect_pass "case_u: version equal to newest tag" check_forced_version "$CASE_Q_DIR" "2.9.0" "case_u"
+
+# Why: case v: numeric comparison places 2.10.0 after 2.9.0.
+printf 'arr 2.10.0\n' > "$CASE_Q_DIR/tools/release-as.txt"
+expect_pass "case_v: two-digit minor exceeds newest tag" check_forced_version "$CASE_Q_DIR" "2.10.0" "case_v"
+
+# Why: case w: a checkout without the newest tag must not lower the recorded version.
+rm "$CASE_Q_DIR/tools/release-as.txt"
+run_generator "$CASE_Q_DIR"
+cp "$CASE_Q_DIR/release-please-config.json" "$CASE_Q_DIR/config.before"
+cp "$CASE_Q_DIR/.release-please-manifest.json" "$CASE_Q_DIR/manifest.before"
+git -C "$CASE_Q_DIR" tag -d arr/v2.9.0 >/dev/null
+expect_status "case_w: newest tag missing locally" 1 "records arr 2.9.0, newest local tag gives 0.0.0; run git fetch --tags" run_generator "$CASE_Q_DIR"
+cmp "$CASE_Q_DIR/release-please-config.json" "$CASE_Q_DIR/config.before"
+cmp "$CASE_Q_DIR/.release-please-manifest.json" "$CASE_Q_DIR/manifest.before"
 
 # Why: positive case: committed repository configuration matches generator and PR template.
 expect_pass "repo: committed config matches generator and PR template" check_release_config "$REPO_ROOT/release-please-config.json" "$GEN_DIR"

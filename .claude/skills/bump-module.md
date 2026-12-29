@@ -28,7 +28,7 @@ The user says "bump <module> <level>" — e.g. "bump arr/sonarr minor". release-
 5. Open a PR with `gh pr create`:
    - Title: `chore(<module>): release <new-version>`.
    - Body: the forced version and why, plus a checkbox list: `- [ ] apidiff clean (see CI)`, `- [ ] Remove the tools/release-as.txt entry after the release ships`.
-6. Report the PR URL to the user. After it merges, the release pull request carries the version; merging that one creates the tag. Then remove the line from `tools/release-as.txt` and run the generator again, or the next release repeats the version.
+6. Report the PR URL to the user. After it merges, the release pull request carries the version; merging that one creates the tag. Then remove the line from `tools/release-as.txt` and run `git fetch --tags && bash tools/gen-release-please.sh` again, or the next release repeats the version.
 
 ## Don't
 
