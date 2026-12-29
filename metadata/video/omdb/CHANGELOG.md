@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.10](https://github.com/plurano/goenvoy/compare/metadata/video/omdb/v1.3.9...metadata/video/omdb/v1.3.10) (2026-12-29)
+
+
+### Bug Fixes
+
+* mark the old module paths deprecated ([#576](https://github.com/plurano/goenvoy/issues/576)) ([e58c7b6](https://github.com/plurano/goenvoy/commit/e58c7b62c9bf92ba51bb8068353a2033ed82ad30))
+* **metadata/video/omdb:** keep the class of a timeout error ([#579](https://github.com/plurano/goenvoy/issues/579)) ([4dce255](https://github.com/plurano/goenvoy/commit/4dce255e9268029a69de59c13acc3eeacccb3090)), closes [#526](https://github.com/plurano/goenvoy/issues/526)
+
 ## [1.3.9](https://github.com/plurano/goenvoy/compare/metadata/video/omdb/v1.3.8...metadata/video/omdb/v1.3.9) (2026-12-22)
 
 

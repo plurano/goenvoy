@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.7](https://github.com/plurano/goenvoy/compare/arr/mylar/v3.0.6...arr/mylar/v3.0.7) (2026-12-29)
+
+
+### Bug Fixes
+
+* mark the old module paths deprecated ([#576](https://github.com/plurano/goenvoy/issues/576)) ([e58c7b6](https://github.com/plurano/goenvoy/commit/e58c7b62c9bf92ba51bb8068353a2033ed82ad30))
+
 ## [3.0.6](https://github.com/plurano/goenvoy/compare/arr/mylar/v3.0.5...arr/mylar/v3.0.6) (2026-12-22)
 
 

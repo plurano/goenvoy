@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.6](https://github.com/plurano/goenvoy/compare/downloadclient/transmission/v2.0.5...downloadclient/transmission/v2.0.6) (2026-12-29)
+
+
+### Bug Fixes
+
+* mark the old module paths deprecated ([#576](https://github.com/plurano/goenvoy/issues/576)) ([e58c7b6](https://github.com/plurano/goenvoy/commit/e58c7b62c9bf92ba51bb8068353a2033ed82ad30))
+
 ## [2.0.5](https://github.com/plurano/goenvoy/compare/downloadclient/transmission/v2.0.4...downloadclient/transmission/v2.0.5) (2026-12-22)
 
 

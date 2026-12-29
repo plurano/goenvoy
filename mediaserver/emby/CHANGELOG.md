@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.4](https://github.com/plurano/goenvoy/compare/mediaserver/emby/v3.2.3...mediaserver/emby/v3.2.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* mark the old module paths deprecated ([#576](https://github.com/plurano/goenvoy/issues/576)) ([e58c7b6](https://github.com/plurano/goenvoy/commit/e58c7b62c9bf92ba51bb8068353a2033ed82ad30))
+
 ## [3.2.3](https://github.com/plurano/goenvoy/compare/mediaserver/emby/v3.2.2...mediaserver/emby/v3.2.3) (2026-12-22)
 
 
