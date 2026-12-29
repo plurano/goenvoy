@@ -71,6 +71,13 @@ predicate isInterfaceString(DataFlow::Node node) {
   )
 }
 
+/** Holds if a call copies `node`, an argument, to a result, as a library function with a model does. */
+predicate isCopiedArgument(DataFlow::Node node) {
+  exists(DataFlow::CallNode call |
+    node = call.getASyntacticArgument() and TaintTracking::localTaintStep(node, call.getAResult())
+  )
+}
+
 /** Holds if the code writes a value to `f` that an error or a log can repeat. */
 predicate isTextField(Field f) {
   any(Write w).writesField(_, f, _) and
@@ -138,18 +145,24 @@ module CredentialConfig implements DataFlow::StateConfigSig {
   predicate allowImplicitRead(DataFlow::Node node, DataFlow::ContentSet c) {
     // Why: a call such as u.String() reads the fields of the URL, and only those
     (
-      node = any(DataFlow::ArgumentNode arg).getACorrespondingSyntacticArgument() and
+      (
+        node = any(DataFlow::ArgumentNode arg).getACorrespondingSyntacticArgument() or
+        captureStep(node, _)
+      ) and
       isUrl(node.getType())
       or
       isInterfaceString(node)
     ) and
-    isTextField(c.asOneContent().(DataFlow::FieldContent).getField()) and
-    c.asOneContent().(DataFlow::FieldContent).getField().hasQualifiedName("net/url", "URL", _)
+    exists(Field f | f = c.asOneContent().(DataFlow::FieldContent).getField() |
+      isTextField(f) and f.hasQualifiedName("net/url", "URL", _)
+    )
     or
     (
       isSink(node, _)
       or
       writesRequestUrl(node, _)
+      or
+      isCopiedArgument(node)
       or
       // Why: the operands of fmt.Errorf arrive as one slice, each operand is read as well
       node = any(DataFlow::ImplicitVarargsSlice slice).getCallNode().getAnImplicitVarargsArgument()

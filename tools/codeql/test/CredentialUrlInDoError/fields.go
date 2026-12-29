@@ -2,10 +2,14 @@ package fixture
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"net/url"
+	"strings"
+	"text/template"
 )
 
 // retryError wraps an error in a pointer receiver type.
@@ -646,4 +650,229 @@ func (c *keyClient) hiddenErrorLogged(ctx context.Context) {
 	var res struct{ cause error }
 	res.cause = err
 	log.Print(res) // $ SPURIOUS: Alert
+}
+
+// embeddedError embeds an error.
+type embeddedError struct{ error }
+
+// nestedEmbeddedError embeds a struct that embeds an error.
+type nestedEmbeddedError struct{ embeddedError }
+
+// maskedError holds an error in a named field and returns a constant message.
+type maskedError struct{ cause error }
+
+// Error returns a fixed message without the wrapped cause.
+func (maskedError) Error() string { return "request failed" }
+
+// marshaledStruct logs the JSON of a result struct holding the Do error.
+func (c *keyClient) marshaledStruct(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	b, _ := json.Marshal(callResult{Err: err})
+	log.Print(string(b)) // $ Alert
+}
+
+// marshaledPointer logs the JSON of a pointer to a result struct holding the Do error.
+func (c *keyClient) marshaledPointer(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	b, _ := json.Marshal(&callResult{Err: err})
+	log.Print(string(b)) // $ Alert
+}
+
+// marshaledSlice logs the JSON of a slice of result structs holding the Do error.
+func (c *keyClient) marshaledSlice(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	b, _ := json.Marshal([]callResult{{Err: err}})
+	log.Print(string(b)) // $ Alert
+}
+
+// marshaledMap logs the JSON of a map of result structs holding the Do error.
+func (c *keyClient) marshaledMap(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	b, _ := json.Marshal(map[string]callResult{"a": {Err: err}})
+	log.Print(string(b)) // $ Alert
+}
+
+// marshaledAssignedFields assigns a result struct field by field before marshaling it.
+func (c *keyClient) marshaledAssignedFields(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var res callResult
+	res.Err = err
+	res.status = "x"
+	b, _ := json.Marshal(res)
+	log.Print(string(b)) // $ Alert
+}
+
+// promotedErrorValue logs the promoted Error message of an embedded error value.
+func (c *keyClient) promotedErrorValue(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	w := embeddedError{err}
+	log.Print(w.Error()) // $ Alert
+}
+
+// promotedErrorPointer logs the promoted Error message of a pointer to an embedded error.
+func (c *keyClient) promotedErrorPointer(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	log.Print((&embeddedError{err}).Error()) // $ Alert
+}
+
+// promotedErrorNested logs the promoted Error message through two levels of embedding.
+func (c *keyClient) promotedErrorNested(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	w := nestedEmbeddedError{embeddedError{err}}
+	log.Print(w.Error()) // $ Alert
+}
+
+// promotedErrorReturned returns a new error built from the promoted Error message.
+func (c *keyClient) promotedErrorReturned(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	w := embeddedError{err}
+	return errors.New(w.Error()) // $ Alert
+}
+
+// marshaledPlainError marshals a result struct whose error field was not set from Do.
+func (c *keyClient) marshaledPlainError(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	resp, _ := c.http.Do(req)
+	b, _ := json.Marshal(callResult{Err: errors.New("plain"), status: resp.Status})
+	log.Print(string(b))
+}
+
+// marshaledStatusField marshals a sibling field of a struct that also holds the Do error.
+func (c *keyClient) marshaledStatusField(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	o := callResult{Err: err, status: "x"}
+	b, _ := json.Marshal(o.status)
+	log.Print(string(b))
+}
+
+// maskedErrorCalled calls an Error method that returns a constant while a named field holds the Do error.
+func (c *keyClient) maskedErrorCalled(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	w := maskedError{cause: err}
+	log.Print(w.Error())
+}
+
+// urlCapturedAfterWrite sends a request from a captured URL after writing RawQuery.
+func (c *keyClient) urlCapturedAfterWrite(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.com"}
+	u.RawQuery = "key=" + c.apiKey
+	send := func() error {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+		_, err := c.http.Do(req)
+		return err // $ Alert
+	}
+	return send() // $ Alert
+}
+
+// urlWrittenInClosure writes RawQuery in one closure before another closure sends the request.
+func (c *keyClient) urlWrittenInClosure(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.com"}
+	prepare := func() { u.RawQuery = "key=" + c.apiKey }
+	prepare()
+	send := func() error {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+		_, err := c.http.Do(req)
+		return err // $ Alert
+	}
+	return send() // $ Alert
+}
+
+// noisyError embeds an error and keeps a second one beside it.
+type noisyError struct {
+	error
+	cause error
+}
+
+// quietError embeds an error and hides its message.
+type quietError struct{ error }
+
+// Error returns a fixed message instead of the embedded one.
+func (quietError) Error() string { return "request failed" }
+
+// promotedErrorBesideCause logs the promoted Error message while the Do error is in the field beside it.
+func (c *keyClient) promotedErrorBesideCause(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	w := noisyError{error: errors.New("plain"), cause: err}
+	log.Print(w.Error())
+}
+
+// quietErrorCalled calls an Error method that hides the embedded Do error.
+func (c *keyClient) quietErrorCalled(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	w := quietError{err}
+	log.Print(w.Error())
+}
+
+// templateExecuted logs a template filled with a result struct holding the Do error.
+func (c *keyClient) templateExecuted(ctx context.Context, tmpl *template.Template) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var text strings.Builder
+	done := tmpl.Execute(&text, callResult{Err: err}) == nil
+	log.Print(text.String(), done) // $ Alert
+}
+
+// urlWrittenInClosureSentOutside writes RawQuery in a closure, and the method itself sends the request.
+func (c *keyClient) urlWrittenInClosureSentOutside(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.com"}
+	prepare := func() { u.RawQuery = "key=" + c.apiKey }
+	prepare()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
+// urlValueCapturedAfterWrite sends a request from a captured URL that is no pointer.
+func (c *keyClient) urlValueCapturedAfterWrite(ctx context.Context) error {
+	u := url.URL{Scheme: "https", Host: "example.com"}
+	u.RawQuery = "key=" + c.apiKey
+	send := func() error {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+		_, err := c.http.Do(req)
+		return err // $ Alert
+	}
+	return send() // $ Alert
+}
+
+// urlValueWrittenInClosure writes RawQuery of a URL that is no pointer in a closure.
+func (c *keyClient) urlValueWrittenInClosure(ctx context.Context) error {
+	u := url.URL{Scheme: "https", Host: "example.com"}
+	prepare := func() { u.RawQuery = "key=" + c.apiKey }
+	prepare()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
+// urlReplacedAfterClosureWrite writes RawQuery in a closure and then sends a new URL without it.
+func (c *keyClient) urlReplacedAfterClosureWrite(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.com"}
+	prepare := func() { u.RawQuery = "key=" + c.apiKey }
+	prepare()
+	u = &url.URL{Scheme: "https", Host: "example.org"}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+	_, err := c.http.Do(req)
+	return err
+}
+
+// encodedToWriter writes a struct that holds the Do error through an encoder.
+func (c *keyClient) encodedToWriter(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var text strings.Builder
+	fmt.Fprintln(&text, callResult{Err: err})
+	log.Print(text.String()) // $ Alert
 }

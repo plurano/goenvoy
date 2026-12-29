@@ -324,6 +324,22 @@ private predicate replaces(ControlFlow::Node node, SsaSourceVariable v) {
   )
 }
 
+/** Holds if `pred` sets or updates the captured variable `v` at `write`. */
+private predicate updatesCaptured(DataFlow::Node pred, IR::Instruction write, SsaSourceVariable v) {
+  v.isCaptured() and
+  (
+    exists(SsaExplicitWrite def |
+      v = def.getSourceVariable() and
+      write = def.getDefinition() and
+      // Why: the definition, because a captured parameter has no right-hand side
+      pred = DataFlow::ssaNode(def)
+    )
+    or
+    write = pred.(DataFlow::PostUpdateNode).getPreUpdateNode().asInstruction() and
+    write.reads(v)
+  )
+}
+
 /**
  * Holds if the captured variable `v` holds the value of `write` right after `node`. If `entered` is
  * true, `node` is in a closure that began to run with that value, so its end leads nowhere new.
@@ -331,7 +347,7 @@ private predicate replaces(ControlFlow::Node node, SsaSourceVariable v) {
 private predicate holdsAfter(
   IR::Instruction write, SsaSourceVariable v, ControlFlow::Node node, boolean entered
 ) {
-  v.isCaptured() and write.writes(v, _) and node = write and entered = false
+  updatesCaptured(_, write, v) and node = write and entered = false
   or
   exists(ControlFlow::Node previous |
     holdsAfter(write, v, previous, entered) and keeps(previous, v, node) and not replaces(node, v)
@@ -378,16 +394,9 @@ private predicate leaves(IR::Instruction write, SsaSourceVariable v, FuncLit f, 
 
 /** Holds if the value that `pred` writes to a captured variable can be read at `succ`. */
 predicate captureStep(DataFlow::Node pred, DataFlow::Node succ) {
-  exists(
-    SsaExplicitWrite write, SsaUncertainWrite read, SsaSourceVariable v, BasicBlock block, int i
-  |
-    v = write.getSourceVariable() and
-    read.definesAt(v, block, i) and
-    holdsAfter(write.getDefinition(), v, block.getNode(i), _) and
-    // Why: the definition, because a captured parameter has no right-hand side
-    pred = DataFlow::ssaNode(write)
-  |
-    DataFlow::localFlowStep(DataFlow::ssaNode(read), succ) or
-    nonNilStep(DataFlow::ssaNode(read), succ)
+  exists(IR::Instruction write, SsaSourceVariable v |
+    updatesCaptured(pred, write, v) and
+    succ.asInstruction().reads(v) and
+    holdsAfter(write, v, succ.asInstruction(), _)
   )
 }
