@@ -5,7 +5,7 @@
 //
 // The make-target check reads only code in Markdown (inline spans and fenced blocks, skipping third_party/ paths):
 // every target of a `make` command must be a rule target of the root Makefile. A .PHONY line is no definition.
-// Commands with -C or -f address another Makefile and are skipped, as are placeholders and prose.
+// A command is checked only when every word after `make` is a target, placeholder, plain assignment, or known flag.
 //
 // The state-ledger check looks only for the marker "Read-only session ->" with text after it. A reviewer
 // must still check that the text tells a read-only session to return its record instead of writing it.
@@ -481,50 +481,100 @@ func indexRun(text string, size int) int {
 	return -1
 }
 
-// shellSplit matches the operators that end one shell command and start the next, and a "$ " prompt.
-var shellSplit = regexp.MustCompile(`&&|\|\||;|\||\$ `)
-
 // shellComment matches a comment up to the end of the text.
 var shellComment = regexp.MustCompile(`(^|\s)#.*$`)
 
-// assignment matches a NAME=value word.
-var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+// plainAssignment matches a NAME=value word without quotes, backticks, backslashes, dollars or parentheses.
+var plainAssignment = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*=[^\"'`\\\\$()]*$")
+
+// shortFlags matches make short options that take no value, alone or bundled.
+var shortFlags = regexp.MustCompile(`^-[BeiknpqrRsStw]+$`)
+
+// digitsWord matches an unsigned decimal number argument such as a job count.
+var digitsWord = regexp.MustCompile(`^[0-9]+$`)
 
 // targetWord matches a word that can name a Makefile target.
 var targetWord = regexp.MustCompile(`^[A-Za-z0-9_./%+-]+$`)
 
 // redirect matches the start of a shell redirection, which ends the target words.
-var redirect = regexp.MustCompile(`^(\d*>|<[^>]*$)`)
+var redirect = regexp.MustCompile(`^(&>|\d*>|\d*<[^>]*$)`)
 
-// commandTargets returns the target words of every make command in one code text.
+// commandTargets returns the target words of every understood make command in one code text.
 func commandTargets(code string) []string {
-	segments := shellSplit.Split(shellComment.ReplaceAllString(code, ""), -1)
+	segments := splitCommands(shellComment.ReplaceAllString(code, ""))
 	names := make([]string, 0, len(segments))
 	for _, segment := range segments {
+		segment = strings.TrimPrefix(strings.TrimLeft(segment, " \t"), "$ ")
 		names = append(names, segmentTargets(strings.Fields(segment))...)
 	}
 	return names
 }
 
-// segmentTargets returns the target words of one command, or nil when it is no make command or addresses another Makefile.
-func segmentTargets(words []string) []string {
-	words = makeArguments(words)
-	if slices.ContainsFunc(words, isOtherMakefile) {
-		return nil
-	}
-	names := make([]string, 0, len(words))
-	for i, word := range words {
-		if skippedWord(word) || (i > 0 && words[i-1] == "-j" && strings.Trim(word, "0123456789") == "") {
+// splitCommands splits one shell line on command separators, keeping >&, <& and &> redirections whole.
+func splitCommands(s string) []string {
+	var parts []string
+	start, skip := 0, 0
+	for i := range len(s) {
+		if skip > 0 {
+			skip--
 			continue
 		}
-		names = append(names, word)
+		width := separatorWidth(s, i)
+		if width == 0 {
+			continue
+		}
+		parts = append(parts, s[start:i])
+		start = i + width
+		skip = width - 1
+	}
+	return append(parts, s[start:])
+}
+
+// separatorWidth returns the byte length of a command separator at s[i], or 0 inside words and redirections.
+func separatorWidth(s string, i int) int {
+	if strings.HasPrefix(s[i:], "&&") || strings.HasPrefix(s[i:], "||") {
+		return 2
+	}
+	if s[i] == ';' || s[i] == '|' {
+		return 1
+	}
+	if s[i] == '&' && !redirectAmpersand(s, i) {
+		return 1
+	}
+	return 0
+}
+
+// redirectAmpersand reports whether s[i] is the & of a >&, <& or &> redirection.
+func redirectAmpersand(s string, i int) bool {
+	before := i > 0 && (s[i-1] == '>' || s[i-1] == '<')
+	after := i+1 < len(s) && s[i+1] == '>'
+	return before || after
+}
+
+// segmentTargets returns the target words of one command, or nil when it is no make command or has an unknown word.
+func segmentTargets(words []string) []string {
+	words = makeArguments(words)
+	names := make([]string, 0, len(words))
+	consumeDigits := false
+	for _, word := range words {
+		var target, ok bool
+		target, consumeDigits, ok = stepWord(word, consumeDigits)
+		if !ok {
+			return nil
+		}
+		if target {
+			names = append(names, word)
+		}
 	}
 	return names
 }
 
-// makeArguments returns the words after make up to a redirection, or nil when the command after its assignments is not make.
+// makeArguments returns the words after make up to a redirection, or nil when the command is not a complete make call.
 func makeArguments(words []string) []string {
-	start := slices.IndexFunc(words, func(word string) bool { return !assignment.MatchString(word) })
+	if len(words) == 0 || strings.HasSuffix(words[len(words)-1], `\`) {
+		return nil
+	}
+	start := slices.IndexFunc(words, func(word string) bool { return !plainAssignment.MatchString(word) })
 	if start < 0 || words[start] != "make" {
 		return nil
 	}
@@ -535,17 +585,69 @@ func makeArguments(words []string) []string {
 	return words
 }
 
-// isOtherMakefile reports whether a make option selects another directory or Makefile.
-func isOtherMakefile(word string) bool {
-	for _, option := range []string{"-C", "-f", "--directory", "--file", "--makefile"} {
-		if strings.HasPrefix(word, option) {
-			return true
-		}
+// stepWord classifies one make argument and reports whether the next word may be a separate job count.
+func stepWord(word string, consumeDigits bool) (target, nextDigits, ok bool) {
+	if consumeDigits && digitsWord.MatchString(word) {
+		return false, false, true
 	}
-	return false
+	if word == "-j" || word == "--jobs" {
+		return false, true, true
+	}
+	target, ok = classifyWord(word)
+	return target, false, ok
 }
 
-// skippedWord reports whether a word after make is an option, a variable assignment, a placeholder or no target name.
-func skippedWord(word string) bool {
-	return strings.HasPrefix(word, "-") || assignment.MatchString(word) || strings.ContainsAny(word, "<>$*{") || strings.Contains(word, "...") || !targetWord.MatchString(word)
+// classifyWord reports whether word is an understood make argument and whether it names a target.
+func classifyWord(word string) (target, ok bool) {
+	if strings.ContainsAny(word, "\"'`\\$()") {
+		return false, false
+	}
+	if strings.HasPrefix(word, "-") {
+		return false, isFlag(word)
+	}
+	if plainAssignment.MatchString(word) || isPlaceholder(word) {
+		return false, true
+	}
+	if targetWord.MatchString(word) {
+		return true, true
+	}
+	return false, false
+}
+
+// isFlag reports whether word is an allowed make option that consumes no following word.
+func isFlag(word string) bool {
+	if after, ok := strings.CutPrefix(word, "-j"); ok && after != "" {
+		return digitsWord.MatchString(after)
+	}
+	return shortFlags.MatchString(word) || isLongFlag(word)
+}
+
+// isLongFlag reports whether word is an allowed valueless long make option or --jobs=N.
+func isLongFlag(word string) bool {
+	if after, ok := strings.CutPrefix(word, "--jobs="); ok {
+		return digitsWord.MatchString(after)
+	}
+	return slices.Contains([]string{
+		"--always-make",
+		"--dry-run",
+		"--environment-overrides",
+		"--ignore-errors",
+		"--just-print",
+		"--keep-going",
+		"--no-builtin-rules",
+		"--no-builtin-variables",
+		"--no-print-directory",
+		"--print-directory",
+		"--question",
+		"--quiet",
+		"--recon",
+		"--silent",
+		"--touch",
+		"--warn-undefined-variables",
+	}, word)
+}
+
+// isPlaceholder reports whether word holds a documentation placeholder mark or ellipsis.
+func isPlaceholder(word string) bool {
+	return strings.ContainsAny(word, "<>*{}") || strings.Contains(word, "...")
 }
