@@ -2,10 +2,12 @@ package fixture
 
 import (
 	"crypto/tls"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 )
 
@@ -445,28 +447,28 @@ func closeGroupedServers(rows [][]*httptest.Server, byName map[string][]*httptes
 	closeFirst(rows[0]...)
 }
 
-// sharedServer is a server that the whole package uses.
-var sharedServer = httptest.NewServer(nil)
+// wholePackageServer is a server that the whole package uses.
+var wholePackageServer = httptest.NewServer(nil)
 
 // sharedRequest shares its constructor's package with a test server but holds no port.
 var sharedRequest = httptest.NewRequest(http.MethodPost, "/", nil)
 
-// closeSharedServer closes the package's server and the package's request body.
-func closeSharedServer() {
+// closeWholePackageServer closes the package's server and the package's request body.
+func closeWholePackageServer() {
 	// ruleid: closed-test-server
-	sharedServer.Close()
+	wholePackageServer.Close()
 	// ok: closed-test-server
 	sharedRequest.Body.Close()
 }
 
 // closeShadowingFile closes a file whose name hides the package's server.
 func closeShadowingFile() error {
-	sharedServer, err := os.Open("a")
+	wholePackageServer, err := os.Open("a")
 	if err != nil {
 		return err
 	}
 	// ok: closed-test-server
-	return sharedServer.Close()
+	return wholePackageServer.Close()
 }
 
 // closeWrappedListener closes a TLS listener that holds the port of the listener below it.
@@ -480,8 +482,8 @@ func closeWrappedListener(cfg *tls.Config) error {
 	return wrapped.Close()
 }
 
-// closeAppendedListener closes a listener that was in the slice before another append.
-func closeAppendedListener(other net.Listener) error {
+// closeTwiceAppendedListener closes a listener that was in the slice before another append.
+func closeTwiceAppendedListener(other net.Listener) error {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -498,18 +500,18 @@ func closeInDeferredArgument(record func(error), f *os.File) error {
 	if err != nil {
 		return err
 	}
-	// ruleid: closed-listener-in-deferred-argument
+	// ruleid: close-in-deferred-argument
 	defer record(ln.Close())
-	// ruleid: closed-listener-in-deferred-argument
+	// ruleid: close-in-deferred-argument
 	defer func(err error) { record(err) }(ln.Close())
-	// ok: closed-listener-in-deferred-argument
+	// ruleid: close-in-deferred-argument
 	defer record(f.Close())
-	// ok: closed-listener-in-deferred-argument
+	// ok: close-in-deferred-argument
 	defer ln.Close()
 	defer func() {
-		// ok: closed-listener-in-deferred-argument
+		// ok: close-in-deferred-argument
 		record(ln.Close())
-		// ok: closed-listener-in-deferred-argument
+		// ruleid: close-in-deferred-argument
 		defer record(ln.Close())
 	}()
 	return nil
@@ -521,7 +523,33 @@ func closeInPassedLiteral(run func(func() error)) error {
 	if err != nil {
 		return err
 	}
-	// ok: closed-listener-in-deferred-argument
+	// ok: close-in-deferred-argument
 	defer run(func() error { return ln.Close() })
 	return nil
+}
+
+// closeInDeferredCallParts closes at once in every place that defer evaluates early, however the value was opened.
+func closeInDeferredCallParts(record func(error), wrap func(func() error) error, srv *httptest.Server) {
+	var assigned net.Listener
+	assigned, err := net.Listen("tcp", "127.0.0.1:0")
+	// ruleid: close-in-deferred-argument
+	defer record(assigned.Close())
+	var declared, declaredErr = net.Listen("tcp", "127.0.0.1:0")
+	// ruleid: close-in-deferred-argument
+	defer record(declared.Close())
+	alias := declared
+	// ruleid: close-in-deferred-argument
+	defer record(alias.Close())
+	// ruleid: close-in-deferred-argument
+	defer record(srv.Listener.Close())
+	// ruleid: close-in-deferred-argument
+	defer record(errors.Join(err, declaredErr, alias.Close()))
+	// ruleid: close-in-deferred-argument
+	defer record(func() error { return alias.Close() }())
+	// ruleid: close-in-deferred-argument
+	defer alias.Close().Error()
+	// ok: close-in-deferred-argument
+	defer record(wrap(func() error { return alias.Close() }))
+	// ok: close-in-deferred-argument
+	defer sync.OnceFunc(func() { srv.Close() })()
 }
