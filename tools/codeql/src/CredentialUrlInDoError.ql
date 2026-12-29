@@ -74,8 +74,8 @@ predicate isInterfaceString(DataFlow::Node node) {
 /** Holds if the code writes a value to `f` that an error or a log can repeat. */
 predicate isTextField(Field f) {
   any(Write w).writesField(_, f, _) and
-  // Why: `writesUserName` follows the user name, the error hides the password
-  not f.hasQualifiedName("net/url", "URL", "User") and
+  // Why: `writesUserName` follows the user name, and `writesUrl` tells why the raw fields do not count
+  not f.hasQualifiedName("net/url", "URL", ["RawFragment", "RawPath", "User"]) and
   not exists(Type t | t = f.getType().getUnderlyingType() |
     t instanceof BoolType or t instanceof NumericType or t instanceof SignatureType
   )

@@ -608,3 +608,42 @@ func (c *keyClient) stringerPlain(ctx context.Context) error {
 	var s fmt.Stringer = &url.URL{Scheme: "https", Host: "example.com", User: url.UserPassword("user", c.apiKey)}
 	return c.sendTo(ctx, textOf(s))
 }
+
+// rawPathLiteral builds the URL with the key in the RawPath only, which the error does not print.
+func (c *keyClient) rawPathLiteral() error {
+	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1", RawPath: c.apiKey}
+	_, err := c.http.Do(&http.Request{URL: u})
+	return err
+}
+
+// rawFragmentAssigned writes the key to the RawFragment of a URL before the request takes it.
+func (c *keyClient) rawFragmentAssigned() error {
+	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1"}
+	u.RawFragment = c.apiKey
+	_, err := c.http.Do(&http.Request{URL: u})
+	return err
+}
+
+// rawFieldsText sends the text of a URL that holds the key in its raw fields only.
+func (c *keyClient) rawFieldsText(ctx context.Context) error {
+	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1"}
+	u.RawPath = c.apiKey
+	u.RawFragment = c.apiKey
+	return c.sendTo(ctx, u.String())
+}
+
+// pathLiteral builds the URL with the key in the Path, which the error prints.
+func (c *keyClient) pathLiteral() error {
+	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1", Path: c.apiKey}
+	_, err := c.http.Do(&http.Request{URL: u})
+	return err // $ Alert
+}
+
+// hiddenErrorLogged logs a struct whose unexported field holds the error; the log prints its address.
+func (c *keyClient) hiddenErrorLogged(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var res struct{ cause error }
+	res.cause = err
+	log.Print(res) // $ SPURIOUS: Alert
+}
