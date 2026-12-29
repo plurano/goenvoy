@@ -4,11 +4,29 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// knownRootFields lists the root fields reviewed for their effect on manifest pins.
+var knownRootFields = []string{
+	"$schema", "customManagers", "extends", "gomod", "labels", "packageRules",
+	"postUpdateOptions", "prBodyNotes", "prConcurrentLimit",
+}
+
+// knownRuleFields lists the package rule fields reviewed for their effect on manifest pins.
+var knownRuleFields = []string{
+	"addLabels", "automerge", "automergeStrategy", "description", "enabled",
+	"excludeDepNames", "excludePackageNames", "groupName", "labels", "matchBaseBranches",
+	"matchCategories", "matchCurrentValue", "matchCurrentVersion", "matchDatasources",
+	"matchDepNames", "matchDepTypes", "matchFileNames", "matchManagers",
+	"matchPackageNames", "matchRepositories", "matchSourceUrls", "matchUpdateTypes",
+	"minimumReleaseAge", "platformAutomerge", "prBodyNotes", "rangeStrategy",
+	"separateMinorPatch",
+}
 
 const (
 	// committedManifest is the manifest as the Renovate configuration names it, as a pattern.
@@ -28,15 +46,47 @@ const (
 	literalChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-"
 )
 
-// renovateConfig is the part of renovate.json that decides whether Renovate keeps the pins of the
-// manifest current.
+// renovateConfig holds the reviewed part of renovate.json and records unrecognized root fields.
 //
 //nolint:tagliatelle // renovate.json is camelCase
 type renovateConfig struct {
 	CustomManagers []customManager `json:"customManagers"`
 	PackageRules   []packageRule   `json:"packageRules"`
+	Unknown        []string        `json:"-"`
 }
 
+// UnmarshalJSON decodes the root config and records fields absent from knownRootFields.
+func (c *renovateConfig) UnmarshalJSON(data []byte) error {
+	type plain renovateConfig
+	if err := json.Unmarshal(data, (*plain)(c)); err != nil {
+		return fmt.Errorf("renovate.json: %w", err)
+	}
+	unknown, err := unknownFields(data, knownRootFields)
+	if err != nil {
+		return fmt.Errorf("renovate.json: %w", err)
+	}
+	c.Unknown = unknown
+	return nil
+}
+
+// unknownFields returns sorted object field names absent from the reviewed field list.
+func unknownFields(data []byte, known []string) ([]string, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	var unknown []string
+	for name := range fields {
+		if !slices.Contains(known, name) {
+			unknown = append(unknown, name)
+		}
+	}
+	slices.Sort(unknown)
+	return unknown, nil
+}
+
+// customManager describes a Renovate regex manager used to read manifest pins.
+//
 //nolint:tagliatelle // renovate.json is camelCase
 type customManager struct {
 	CustomType          string   `json:"customType"`
@@ -46,8 +96,7 @@ type customManager struct {
 	VersioningTemplate  string   `json:"versioningTemplate"`
 }
 
-// packageRule is one entry of packageRules in renovate.json; Narrowed records whether any match
-// or exclude field beyond matchFileNames and matchManagers restricts which updates the rule covers.
+// packageRule records an entry, its narrowing selectors, and unrecognized fields.
 //
 //nolint:tagliatelle // renovate.json is camelCase
 type packageRule struct {
@@ -55,9 +104,10 @@ type packageRule struct {
 	MatchManagers  []string `json:"matchManagers"`
 	Automerge      *bool    `json:"automerge"`
 	Narrowed       bool     `json:"-"`
+	Unknown        []string `json:"-"`
 }
 
-// UnmarshalJSON reads the rule and sets Narrowed from the names of its matchers and exclusions.
+// UnmarshalJSON records unrecognized fields and whether matchers or exclusions narrow the rule.
 func (r *packageRule) UnmarshalJSON(data []byte) error {
 	type plain packageRule
 	if err := json.Unmarshal(data, (*plain)(r)); err != nil {
@@ -67,6 +117,11 @@ func (r *packageRule) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("package rule: %w", err)
 	}
+	unknown, err := unknownFields(data, knownRuleFields)
+	if err != nil {
+		return fmt.Errorf("package rule: %w", err)
+	}
+	r.Unknown = unknown
 	r.Narrowed = false
 	for name := range fields {
 		if narrowsRule(name) {
@@ -112,13 +167,21 @@ func versioningFor(datasource string) (versioning string, known bool) {
 	}
 }
 
-// renovateProblems returns why Renovate would not keep the pins current, one line per reason:
+// renovateProblems returns why Renovate might not keep the pins current, one line per reason:
 // the manifest is not read by one manager for tag pins and one for branch pins, a manager asks
 // another datasource or compares with another versioning, the patterns do not capture a pin as
-// the manifest has it or capture it for the wrong datasource, or a pin update would be merged
-// without a person.
+// the manifest has it or capture it for the wrong datasource, a pin update would be merged
+// without a person, or an unreviewed config field could change that decision.
 func renovateProblems(config renovateConfig, manifest string, pins []pin) []string {
 	var problems []string
+	for _, name := range config.Unknown {
+		problems = append(problems, fmt.Sprintf("renovate.json: field %q is not known to this test; check whether it can switch automerge on for upstream/specs.yaml, then add it to knownRootFields", name))
+	}
+	for index, rule := range config.PackageRules {
+		for _, name := range rule.Unknown {
+			problems = append(problems, fmt.Sprintf("package rule %d: field %q is not known to this test; check whether it can switch automerge on for upstream/specs.yaml, then add it to knownRuleFields", index, name))
+		}
+	}
 	if !config.mergedByHand() {
 		problems = append(problems, "the last package rule that sets automerge for upstream/specs.yaml does not set it to false")
 	}
@@ -151,10 +214,11 @@ const (
 	verdictUnsure
 )
 
-// literalEntry reports whether entry is a non-empty literal value consisting only of
-// [A-Za-z0-9._/-] and not starting with "/".
+// literalEntry reports whether entry is plain text that Renovate compares as written: only
+// [A-Za-z0-9._/-], not starting with "/", and without a path segment Renovate would rewrite.
+// Why: Renovate normalizes dot segments and repeated separators before matching paths.
 func literalEntry(entry string) bool {
-	if entry == "" || strings.HasPrefix(entry, "/") {
+	if entry == "" || strings.HasPrefix(entry, "/") || path.Clean(entry) != entry {
 		return false
 	}
 	for _, r := range entry {
@@ -223,6 +287,7 @@ func (c renovateConfig) mergedByHand() bool {
 	return byHand
 }
 
+// settingProblems reports manager settings that cannot read the intended pins.
 func (m customManager) settingProblems() []string {
 	versioning, known := versioningFor(m.DatasourceTemplate)
 	if !known {
@@ -374,6 +439,46 @@ func replacePinRuleChange(raw string) func(t *testing.T, config *renovateConfig,
 	}
 }
 
+// prependRuleChange returns a mutation that puts a package rule before the pin rule.
+func prependRuleChange(raw string) func(t *testing.T, config *renovateConfig, manifest *string) {
+	return func(t *testing.T, c *renovateConfig, _ *string) {
+		t.Helper()
+		c.PackageRules = slices.Insert(c.PackageRules, 0, decodeRule(t, raw))
+	}
+}
+
+// formerSelectorChange puts an automerge rule before an off rule using a former selector name.
+func formerSelectorChange(field string) func(t *testing.T, config *renovateConfig, manifest *string) {
+	return func(t *testing.T, c *renovateConfig, _ *string) {
+		t.Helper()
+		removePinRule(c)
+		c.PackageRules = append(c.PackageRules,
+			decodeRule(t, `{"matchFileNames":["upstream/**"],"automerge":true}`),
+			decodeRule(t, fmt.Sprintf(`{"%s":["docs/x"],"automerge":false}`, field)))
+	}
+}
+
+// rootForceChange decodes the committed config with a root force field added.
+func rootForceChange(t *testing.T, c *renovateConfig, _ *string) {
+	t.Helper()
+	data, err := os.ReadFile("../../../renovate.json")
+	if err != nil {
+		t.Fatalf("read the Renovate configuration: %v", err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatalf("decode the Renovate configuration fields: %v", err)
+	}
+	fields["force"] = json.RawMessage(`{"automerge":true}`)
+	data, err = json.Marshal(fields)
+	if err != nil {
+		t.Fatalf("encode the Renovate configuration fields: %v", err)
+	}
+	if err := json.Unmarshal(data, c); err != nil {
+		t.Fatalf("decode the Renovate configuration with force: %v", err)
+	}
+}
+
 // refusalCases lists the planted configuration and manifest defects for TestRenovateRefuses.
 func refusalCases() []refusalCase {
 	return []refusalCase{
@@ -425,11 +530,31 @@ func refusalCases() []refusalCase {
 	}
 }
 
+// unknownFieldCases lists defects that the field allow-lists and clean literal check must refuse.
+func unknownFieldCases() []refusalCase {
+	return []refusalCase{
+		{"force on exact manifest before pin rule", prependRuleChange(`{"matchFileNames":["upstream/specs.yaml"],"force":{"automerge":true}}`), `field "force"`},
+		{"force on manifest glob before pin rule", prependRuleChange(`{"matchFileNames":["upstream/**"],"force":{"automerge":true}}`), `field "force"`},
+		{"automerge preset on manifest", appendRuleChange(`{"matchFileNames":["upstream/specs.yaml"],"extends":[":automergeAll"]}`), `field "extends"`},
+		{"former paths selector on off rule", formerSelectorChange("paths"), `field "paths"`},
+		{"former updateTypes selector on off rule", formerSelectorChange("updateTypes"), `field "updateTypes"`},
+		{"former packageNames selector on off rule", formerSelectorChange("packageNames"), `field "packageNames"`},
+		{"former managers selector on off rule", formerSelectorChange("managers"), `field "managers"`},
+		{"dot segment in manifest path", appendRuleChange(`{"matchFileNames":["docs/../upstream/specs.yaml"],"automerge":true}`), "automerge"},
+		{"repeated separator in manifest path", appendRuleChange(`{"matchFileNames":["upstream//specs.yaml"],"automerge":true}`), "automerge"},
+		{"leading dot in manifest path", appendRuleChange(`{"matchFileNames":["./upstream/specs.yaml"],"automerge":true}`), "automerge"},
+		{"digest update block on manifest", appendRuleChange(`{"matchFileNames":["upstream/specs.yaml"],"digest":{"automerge":true}}`), `field "digest"`},
+		{"unknown field on unrelated file", appendRuleChange(`{"matchFileNames":["docs/a.txt"],"force":{"automerge":true}}`), `field "force"`},
+		{"incorrectly cased automerge field", appendRuleChange(`{"matchFileNames":["upstream/specs.yaml"],"AutoMerge":true}`), `field "AutoMerge"`},
+		{"root force on manifest", rootForceChange, `field "force"`},
+	}
+}
+
 // TestRenovateRefuses plants each defect in a copy of the committed configuration or manifest
 // and expects renovateProblems to name it.
 func TestRenovateRefuses(t *testing.T) {
 	t.Parallel()
-	for _, test := range refusalCases() {
+	for _, test := range append(refusalCases(), unknownFieldCases()...) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			config, manifest, pins := committed(t)
@@ -451,6 +576,7 @@ func TestRenovateAcceptsUnrelatedRules(t *testing.T) {
 		rule string
 	}{
 		{"literal file name", `{"matchFileNames":["docs/requirements.txt"],"automerge":true}`},
+		{"literal file with reviewed selector", `{"matchFileNames":["docs/a.txt"],"matchCurrentVersion":"1.0.0","automerge":true}`},
 		{"literal manager", `{"matchManagers":["npm"],"automerge":true}`},
 		{"empty file list", `{"matchFileNames":[],"automerge":true}`},
 	}
