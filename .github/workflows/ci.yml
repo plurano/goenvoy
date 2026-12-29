@@ -185,6 +185,9 @@ jobs:
       # Why: Go silently renames repeated subtests, obscuring filters and failure lines.
       - name: Check that subtest names do not repeat
         run: make subtest-names-check
+      # Why: an absence-only Contains assertion passes on empty text and proves nothing.
+      - name: Check that tests do not check absence alone
+        run: make absence-tests-check
       # Why: tracked Markdown path rules are OS-independent; this tools-check job runs on Ubuntu (HISS-21 stated skip for macOS and Windows).
       - name: Check that agent guides name real upstream pages
         run: make guide-refs-check

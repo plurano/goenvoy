@@ -2,6 +2,7 @@ package navidrome_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -18,6 +19,12 @@ import (
 // assertNoAuthInText checks one cause for the username, token and salt sent with the request.
 func assertNoAuthInText(t *testing.T, text string, query url.Values, seen int) {
 	t.Helper()
+	if text == "" {
+		t.Fatalf("error chain has an empty cause at cause %d", seen)
+	}
+	if seen == 0 && !strings.Contains(text, "navidrome: ") {
+		t.Fatalf("error chain root lacks module prefix: %q", text)
+	}
 	if strings.Contains(text, "://") {
 		t.Fatalf("error chain leaks a URL at cause %d", seen)
 	}
@@ -32,6 +39,12 @@ func assertNoAuthInText(t *testing.T, text string, query url.Values, seen int) {
 	}
 }
 
+// isEmptySyntaxError reports a JSON syntax error without text: the client keeps only its offset.
+func isEmptySyntaxError(err error) bool {
+	syntax, ok := err.(*json.SyntaxError) //nolint:errorlint // Why: judges this one cause, not the ones it wraps.
+	return ok && syntax.Error() == ""
+}
+
 // assertNoKeyInChain checks both Unwrap forms for request credentials and *url.Error values.
 func assertNoKeyInChain(t *testing.T, err error, username string, query url.Values) {
 	t.Helper()
@@ -43,6 +56,9 @@ func assertNoKeyInChain(t *testing.T, err error, username string, query url.Valu
 		e := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if e == nil {
+			continue
+		}
+		if isEmptySyntaxError(e) {
 			continue
 		}
 		assertNoAuthInText(t, e.Error(), query, seen)

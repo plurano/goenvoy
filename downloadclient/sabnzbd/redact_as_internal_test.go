@@ -16,9 +16,12 @@ type redactAsProbe struct{ text string }
 // Error returns the fixture text.
 func (e *redactAsProbe) Error() string { return e.text }
 
-// assertNoKeyForms reports every raw, query-escaped, or Go-quoted form of key found in text.
+// assertNoKeyForms reports empty text or every raw, query-escaped, or Go-quoted form of key found in text.
 func assertNoKeyForms(t *testing.T, text, key string) {
 	t.Helper()
+	if text == "" {
+		t.Error("redacted text is empty")
+	}
 	quoted := strconv.Quote(key)
 	for _, form := range []string{key, url.QueryEscape(key), quoted[1 : len(quoted)-1]} {
 		if strings.Contains(text, form) {

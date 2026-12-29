@@ -137,6 +137,11 @@ subtest-names-check: ## Subtest names do not repeat within tables or sibling Run
 	cd tools/go && go vet ./subtestnames/ && go test -count=1 ./subtestnames/
 	cd tools/go && go run ./subtestnames -root ../..
 
+.PHONY: absence-tests-check
+absence-tests-check: ## Absence checks in Go tests also assert expected content or non-emptiness: planted cases, then every tracked Go test file
+	cd tools/go && go vet ./absenceonly/ && go test -count=1 ./absenceonly/
+	cd tools/go && go run ./absenceonly -root ../..
+
 .PHONY: guide-refs-check
 guide-refs-check: ## Markdown names tracked upstream pages, and agent guides mark readonly ledger duties and link the nearest guide: planted cases, then tracked Markdown files
 	bash tools/bootstrap-service-agents_test.sh
@@ -282,6 +287,7 @@ verify-all:
 	@$(MAKE) --no-print-directory examples-check
 	@$(MAKE) --no-print-directory os-neutral-check
 	@$(MAKE) --no-print-directory subtest-names-check
+	@$(MAKE) --no-print-directory absence-tests-check
 	@$(MAKE) --no-print-directory guide-refs-check
 	@$(MAKE) --no-print-directory doc-links-check
 	@$(MAKE) --no-print-directory gowork-off-check

@@ -428,6 +428,9 @@ func TestScrubErrorReflectCycle(t *testing.T) {
 		}
 		t.Fatalf("cycle child: %v\n%s", err, output)
 	}
+	if !strings.Contains(string(output), "PASS") {
+		t.Fatalf("cycle child output missing PASS: %s", output)
+	}
 }
 
 // assertReflectCycleHidden checks the child without risking the parent's stack.
@@ -844,9 +847,12 @@ type redactAsProbe struct{ text string }
 // Error returns the fixture text.
 func (e *redactAsProbe) Error() string { return e.text }
 
-// assertNoKeyForms reports every raw, query-escaped, or Go-quoted form of key found in text.
+// assertNoKeyForms reports empty text or every raw, query-escaped, or Go-quoted form of key found in text.
 func assertNoKeyForms(t *testing.T, text, key string) {
 	t.Helper()
+	if text == "" {
+		t.Error("redacted text is empty")
+	}
 	quoted := strconv.Quote(key)
 	for _, form := range []string{key, url.QueryEscape(key), quoted[1 : len(quoted)-1]} {
 		if strings.Contains(text, form) {
@@ -2414,6 +2420,9 @@ func assertNestedFieldChange(t *testing.T, input, got error, phase nestedFieldWr
 		return
 	}
 	for index, text := range [...]string{fmt.Sprint(got), fmt.Sprintf("%+v", got), fmt.Sprintf("%#v", got)} {
+		if text == "" {
+			t.Errorf("format %d produced empty text", index)
+		}
 		if strings.Contains(text, "maple") {
 			t.Errorf("format %d exposed the fixture key", index)
 		}
@@ -2451,6 +2460,9 @@ func assertChangedRootURL(t *testing.T, got error, input *url.Error, keep bool) 
 	}
 	assertFixedRootURL(t, got)
 	for index, text := range [...]string{fmt.Sprint(got), fmt.Sprintf("%+v", got), fmt.Sprintf("%#v", got)} {
+		if !strings.Contains(text, redactedTreeMsg) {
+			t.Errorf("format %d = %q; want %q", index, text, redactedTreeMsg)
+		}
 		if strings.Contains(text, "maple") {
 			t.Errorf("format %d exposed the fixture key", index)
 		}
