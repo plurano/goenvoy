@@ -54,6 +54,24 @@ func TestMakefileTargets(t *testing.T) {
 func makefileReportedCases() []runCase {
 	return []runCase{
 		{
+			name:    "recipe_continuation_column_zero",
+			tracked: withMakefileAndDoc("build:\n\tdocker run a \\\nghost: b \\\nc\n", "`make build` and `make ghost`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target ghost is not defined"},
+		},
+		{
+			name:    "custom_recipe_prefix",
+			tracked: withMakefileAndDoc(".RECIPEPREFIX = >\nbuild:\n> @echo ghost: x\n", "`make build` and `make ghost`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target ghost is not defined"},
+		},
+		{
+			name:    "escaped_colon_target",
+			tracked: withMakefileAndDoc("foo\\:bar:\n\t@echo ok\n", "`make foo`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target foo is not defined"},
+		},
+		{
 			name:    "catch_all_rule",
 			tracked: withMakefileAndDoc("all:\n%:\n\t@:\n", "`make all` and `make nope`"),
 			wantErr: "1 finding(s)",
@@ -192,7 +210,7 @@ type parseDBCase struct {
 // TestParseMakeDatabase checks missing section boundaries, Make 3.81 recipe wording, and entry filtering.
 func TestParseMakeDatabase(t *testing.T) {
 	t.Parallel()
-	for _, tc := range parseMakeDatabaseCases() {
+	for _, tc := range append(parseMakeDatabaseCases(), parseRecipeTextCases()...) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got, err := parseMakeDatabase(tc.db)
@@ -239,6 +257,41 @@ func parseMakeDatabaseCases() []parseDBCase {
 				"\tnamed: inside_recipe\r\n\r\n" +
 				"# files hash-table stats:\r\n",
 			want: []string{"build"},
+		},
+	}
+}
+
+// parseRecipeTextCases returns the cases where recipe text or a target name holds a colon.
+func parseRecipeTextCases() []parseDBCase {
+	return []parseDBCase{
+		{
+			name: "recipe_continuation_column_zero",
+			db: "# Files\n\nbuild:\n#  recipe to execute (from 'Makefile', line 2):\n" +
+				"\tdocker run a \\\nghost: b \\\nc\n\n# files hash-table stats:\n",
+			want: []string{"build"},
+		},
+		{
+			name: "recipe_continuation_spaces",
+			db: "# Files\n\nbuild:\n#  recipe to execute (from 'Makefile', line 2):\n" +
+				"\tdocker run a \\\n  img:latest\n\n# files hash-table stats:\n",
+			want: []string{"build"},
+		},
+		{
+			name: "custom_recipe_prefix",
+			db: "# Files\n\nbuild:\n#  recipe to execute (from 'Makefile', line 3):\n" +
+				"> @echo ghost: x\n\n# files hash-table stats:\n",
+			want: []string{"build"},
+		},
+		{
+			name: "commands_continuation_column_zero",
+			db: "# Files\n\nbuild:\n#  commands to execute (from `Makefile', line 2):\n" +
+				"\tdocker run a \\\nghost: b \\\nc\n\n# files hash-table stats:\n",
+			want: []string{"build"},
+		},
+		{
+			name: "colon_in_target",
+			db:   "# Files\n\nfoo:bar: a:b\n\ntwo::\n#  recipe to execute (from 'Makefile', line 1):\n\t@:\n\n# files hash-table stats:\n",
+			want: []string{"foo:bar", "two"},
 		},
 	}
 }

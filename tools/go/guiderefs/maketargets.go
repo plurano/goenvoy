@@ -199,20 +199,31 @@ func recordMakeEntry(targets map[string]bool, entry *makeEntry) {
 
 // addLine updates e with one non-empty line from a # Files database entry.
 func (e *makeEntry) addLine(line string) {
-	if strings.HasPrefix(line, "\t") {
+	if e.hasRecipe || strings.HasPrefix(line, "\t") {
 		return
 	}
 	if strings.HasPrefix(line, "#") {
 		e.addComment(line)
 		return
 	}
-	name, rest, found := strings.Cut(line, ":")
+	name, rest, found := splitMakeRule(line)
 	if !found || name == "" {
 		return
 	}
 	e.name = name
 	e.hasName = true
 	e.hasPrereqs = strings.TrimSpace(rest) != ""
+}
+
+// splitMakeRule splits line at the colon that ends the target name; make prints a colon inside a name without a backslash.
+func splitMakeRule(line string) (string, string, bool) {
+	for i := range len(line) {
+		rest := line[i+1:]
+		if line[i] == ':' && (rest == "" || rest[0] == ' ' || rest[0] == ':') {
+			return line[:i], rest, true
+		}
+	}
+	return "", "", false
 }
 
 // addComment records target metadata flags from a "#" comment line in a # Files entry.
