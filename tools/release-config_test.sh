@@ -208,29 +208,62 @@ check_untracked_module() {
 
 # Why: verify generator fails atomically without modifying existing files on tag lookup error.
 check_atomic_failure() {
-  local gen_dir="$1"
+  local gen_dir="$1" label="$2" stage="$3"
   local gen_rc=0
   (
     cd "$gen_dir"
     PATH="$gen_dir:$PATH" bash tools/gen-release-please.sh >/dev/null 2>&1
   ) || gen_rc=$?
   if [ "$gen_rc" -eq 0 ]; then
-    printf 'FAIL %s: generator unexpectedly succeeded despite failing tag lookup\n' "case_h" >&2
+    printf 'FAIL %s: generator unexpectedly succeeded despite failing tag lookup\n' "$label" >&2
     return 1
   fi
   if [ ! -f "$gen_dir/tag.called" ]; then
-    printf 'FAIL %s: failing tag lookup stub was never called\n' "case_h" >&2
+    printf 'FAIL %s: failing tag lookup stub was never called\n' "$label" >&2
     return 1
   fi
   if ! cmp -s "$gen_dir/release-please-config.json" "$gen_dir/config.before"; then
-    printf 'FAIL %s: release-please-config.json modified on failure\n' "case_h" >&2
+    printf 'FAIL %s: release-please-config.json modified on failure\n' "$label" >&2
     return 1
   fi
   if ! cmp -s "$gen_dir/.release-please-manifest.json" "$gen_dir/manifest.before"; then
-    printf 'FAIL %s: .release-please-manifest.json modified on failure\n' "case_h" >&2
+    printf 'FAIL %s: .release-please-manifest.json modified on failure\n' "$label" >&2
     return 1
   fi
-  printf 'generator failed atomically (rc=%d), config and manifest unmodified\n' "$gen_rc"
+  if [ "$stage" = manifest ] && [ ! -f "$gen_dir/temp.seen" ]; then
+    printf 'FAIL %s: lookup failed before manifest stage\n' "$label" >&2
+    return 1
+  fi
+  if [ "$stage" = validation ] && [ -f "$gen_dir/temp.seen" ]; then
+    printf 'FAIL %s: validation lookup reached temporary file creation\n' "$label" >&2
+    return 1
+  fi
+  if [ "$stage" = validation ] && compgen -G "$gen_dir/.release-please-config.*" >/dev/null; then
+    printf 'FAIL %s: validation created a temporary config file\n' "$label" >&2
+    return 1
+  fi
+  printf 'generator failed atomically at %s (rc=%d), config and manifest unmodified\n' "$stage" "$gen_rc"
+}
+
+# Why: fail either generator tag lookup stage while accepting Git's leading -c arguments.
+write_failing_git_stub() {
+  local gen_dir="$1" real_git="$2"
+  cat <<EOFSTUB > "$gen_dir/git"
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [ "\$arg" = "for-each-ref" ]; then
+    touch "$gen_dir/tag.called"
+    for temp in "$gen_dir"/.release-please-config.*; do
+      if [ -e "\$temp" ]; then
+        touch "$gen_dir/temp.seen"
+      fi
+    done
+    exit 1
+  fi
+done
+exec "$real_git" "\$@"
+EOFSTUB
+  chmod +x "$gen_dir/git"
 }
 
 # Why: verify parent module manifest ignores nested module tag.
@@ -348,23 +381,25 @@ expect_pass "case_g: generator ignores untracked module" check_untracked_module 
 # Why: case h: failing tag lookup must fail atomically without touching config or manifest.
 CASE_H_DIR="$WORK/case_h"
 setup_generator_dir "$CASE_H_DIR"
+: > "$CASE_H_DIR/tools/release-as.txt"
 cp "$REPO_ROOT/release-please-config.json" "$CASE_H_DIR/release-please-config.json"
 cp "$REPO_ROOT/.release-please-manifest.json" "$CASE_H_DIR/.release-please-manifest.json"
 cp "$CASE_H_DIR/release-please-config.json" "$CASE_H_DIR/config.before"
 cp "$CASE_H_DIR/.release-please-manifest.json" "$CASE_H_DIR/manifest.before"
 
 REAL_GIT="$(command -v git)"
-cat <<EOFSTUB > "$CASE_H_DIR/git"
-#!/usr/bin/env bash
-if [ "\${1:-}" = "for-each-ref" ]; then
-  touch "$CASE_H_DIR/tag.called"
-  exit 1
-fi
-exec "$REAL_GIT" "\$@"
-EOFSTUB
-chmod +x "$CASE_H_DIR/git"
+write_failing_git_stub "$CASE_H_DIR" "$REAL_GIT"
 
-expect_pass "case_h: generator fails atomically on tag error" check_atomic_failure "$CASE_H_DIR"
+expect_pass "case_h: manifest lookup fails atomically" check_atomic_failure "$CASE_H_DIR" case_h manifest
+
+# Why: a forced entry triggers a validation lookup before temporary files exist.
+CASE_X_DIR="$WORK/case_x"
+setup_generator_dir "$CASE_X_DIR"
+printf 'arr 2.9.0\n' > "$CASE_X_DIR/tools/release-as.txt"
+cp "$CASE_X_DIR/release-please-config.json" "$CASE_X_DIR/config.before"
+cp "$CASE_X_DIR/.release-please-manifest.json" "$CASE_X_DIR/manifest.before"
+write_failing_git_stub "$CASE_X_DIR" "$REAL_GIT"
+expect_pass "case_x: validation lookup fails before temporary files" check_atomic_failure "$CASE_X_DIR" case_x validation
 
 # Why: case i: parent module manifest must not pick up nested module tag.
 CASE_I_DIR="$WORK/case_i"
@@ -423,6 +458,41 @@ expect_pass "case_u: version equal to newest tag" check_forced_version "$CASE_Q_
 # Why: case v: numeric comparison places 2.10.0 after 2.9.0.
 printf 'arr 2.10.0\n' > "$CASE_Q_DIR/tools/release-as.txt"
 expect_pass "case_v: two-digit minor exceeds newest tag" check_forced_version "$CASE_Q_DIR" "2.10.0" "case_v"
+
+# Why: a stable forced version may follow its own prerelease tag.
+CASE_Y_DIR="$WORK/case_y"
+setup_generator_dir "$CASE_Y_DIR"
+: > "$CASE_Y_DIR/tools/release-as.txt"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$CASE_Y_DIR" -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m initial
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$CASE_Y_DIR" tag arr/v2.9.0-rc.1
+printf 'arr 2.9.0\n' > "$CASE_Y_DIR/tools/release-as.txt"
+expect_pass "case_y: stable forced version follows prerelease tag" check_forced_version "$CASE_Y_DIR" "2.9.0" "case_y"
+
+# Why: a stable manifest must not regress to the only local prerelease tag.
+: > "$CASE_Y_DIR/tools/release-as.txt"
+jq '.arr = "2.9.0"' "$CASE_Y_DIR/.release-please-manifest.json" > "$CASE_Y_DIR/manifest.next"
+mv "$CASE_Y_DIR/manifest.next" "$CASE_Y_DIR/.release-please-manifest.json"
+cp "$CASE_Y_DIR/release-please-config.json" "$CASE_Y_DIR/config.before"
+cp "$CASE_Y_DIR/.release-please-manifest.json" "$CASE_Y_DIR/manifest.before"
+expect_status "case_z: stable manifest refuses prerelease tag" 1 "records arr 2.9.0, newest local tag gives 2.9.0-rc.1" run_generator "$CASE_Y_DIR"
+cmp "$CASE_Y_DIR/release-please-config.json" "$CASE_Y_DIR/config.before"
+cmp "$CASE_Y_DIR/.release-please-manifest.json" "$CASE_Y_DIR/manifest.before"
+
+# Why: a higher prerelease tag still outranks an older forced stable version.
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$CASE_Y_DIR" tag arr/v2.10.0-rc.1
+printf 'arr 2.9.0\n' > "$CASE_Y_DIR/tools/release-as.txt"
+check_forced_refusal "$CASE_Y_DIR" "case_aa: higher prerelease rejects forced stable" "arr 2.9.0 is lower than its newest tag arr/v2.10.0-rc.1"
+
+# Why: a recorded prerelease may advance to its stable tag.
+CASE_AB_DIR="$WORK/case_ab"
+setup_generator_dir "$CASE_AB_DIR"
+: > "$CASE_AB_DIR/tools/release-as.txt"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$CASE_AB_DIR" -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m initial
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$CASE_AB_DIR" tag arr/v2.9.0
+jq '.arr = "2.9.0-rc.1"' "$CASE_AB_DIR/.release-please-manifest.json" > "$CASE_AB_DIR/manifest.next"
+mv "$CASE_AB_DIR/manifest.next" "$CASE_AB_DIR/.release-please-manifest.json"
+expect_pass "case_ab: stable tag advances prerelease manifest" run_generator "$CASE_AB_DIR"
+expect_output "case_ab: manifest records stable version" "2.9.0" jq -r '.arr' "$CASE_AB_DIR/.release-please-manifest.json"
 
 # Why: case w: a checkout without the newest tag must not lower the recorded version.
 rm "$CASE_Q_DIR/tools/release-as.txt"

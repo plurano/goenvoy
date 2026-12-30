@@ -25,8 +25,11 @@ mapfile -t MODS < <(git ls-files -- '*go.mod' ':(exclude)tools/go/*' | while IFS
 declare -A FORCED=()
 
 # is_lower <a> <b>: true when version a comes before version b.
+# Why: sort -V puts `~` before the end of a version, so 2.9.0-rc.1 is lower than 2.9.0.
 is_lower() {
-  [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | LC_ALL=C sort -V | sed -n '1p')" = "$1" ]
+  local tilde='~' # Why: a bare ~ in the replacement expands to the home directory.
+  local a="${1/-/$tilde}" b="${2/-/$tilde}"
+  [ "$a" != "$b" ] && [ "$(printf '%s\n' "$a" "$b" | LC_ALL=C sort -V | sed -n '1p')" = "$a" ]
 }
 
 # Why: reject invalid forced versions before creating either output file.

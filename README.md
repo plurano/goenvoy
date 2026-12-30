@@ -76,6 +76,15 @@ One command switches an import, here for `arr/v2`:
 gofmt -w -r '"github.com/golusoris/goenvoy/arr/v2" -> "github.com/plurano/goenvoy/arr/v2"' .
 ```
 
+The command changes every string equal to the old path, not only imports. If
+your code uses the path as text, look at the diff before you commit. It misses
+imports written in backticks; for those, run it again with the old path in
+backticks:
+
+```sh
+gofmt -w -r '`github.com/golusoris/goenvoy/arr/v2` -> "github.com/plurano/goenvoy/arr/v2"' .
+```
+
 Then run `go get github.com/plurano/goenvoy/arr/v2` and `go mod tidy`.
 
 Builds that pin an old version keep working. An update on the old path stops

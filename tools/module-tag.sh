@@ -20,7 +20,9 @@ if [ -z "$mod" ] || [ "$mod" = "." ] || [[ "$mod" == /* ]] || [[ "$mod" == *..* 
 fi
 
 # Why: git tag --list lets `*` cross `/`, so a parent module's glob also lists its nested modules' tags; for-each-ref stops `*` at `/`.
-latest=$(git for-each-ref --count=1 --sort=-v:refname --format='%(refname:strip=2)' "refs/tags/${mod}/v[0-9]*")
-if [ -n "$latest" ]; then
-  printf '%s\n' "$latest"
+versions=$(git for-each-ref --format='%(refname:lstrip=-1)' "refs/tags/${mod}/v[0-9]*")
+if [ -n "$versions" ]; then
+  # Why: sort -V puts `~` before the end of a version, so 2.9.0-rc.1 comes before 2.9.0; git allows no `~` in a tag.
+  latest=$(printf '%s\n' "$versions" | sed 's/-/~/' | LC_ALL=C sort -V | tail -n 1 | tr '~' '-')
+  printf '%s\n' "${mod}/${latest}"
 fi
