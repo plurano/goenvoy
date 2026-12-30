@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.11](https://github.com/plurano/goenvoy/compare/metadata/tracking/listenbrainz/v1.0.10...metadata/tracking/listenbrainz/v1.0.11) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** update goenvoy modules ([#588](https://github.com/plurano/goenvoy/issues/588)) ([35559a3](https://github.com/plurano/goenvoy/commit/35559a3b62b7ebd62602b76e6497fcec0e004d6a))
+
 ## [1.0.10](https://github.com/plurano/goenvoy/compare/metadata/tracking/listenbrainz/v1.0.9...metadata/tracking/listenbrainz/v1.0.10) (2026-12-29)
 
 

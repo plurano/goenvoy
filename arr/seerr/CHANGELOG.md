@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.7](https://github.com/plurano/goenvoy/compare/arr/seerr/v1.6.6...arr/seerr/v1.6.7) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** update goenvoy modules ([#588](https://github.com/plurano/goenvoy/issues/588)) ([35559a3](https://github.com/plurano/goenvoy/commit/35559a3b62b7ebd62602b76e6497fcec0e004d6a))
+
 ## [1.6.6](https://github.com/plurano/goenvoy/compare/arr/seerr/v1.6.5...arr/seerr/v1.6.6) (2026-12-29)
 
 

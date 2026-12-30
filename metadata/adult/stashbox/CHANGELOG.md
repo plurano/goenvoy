@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.6](https://github.com/plurano/goenvoy/compare/metadata/adult/stashbox/v2.2.5...metadata/adult/stashbox/v2.2.6) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** update goenvoy modules ([#588](https://github.com/plurano/goenvoy/issues/588)) ([35559a3](https://github.com/plurano/goenvoy/commit/35559a3b62b7ebd62602b76e6497fcec0e004d6a))
+
 ## [2.2.5](https://github.com/plurano/goenvoy/compare/metadata/adult/stashbox/v2.2.4...metadata/adult/stashbox/v2.2.5) (2026-12-29)
 
 

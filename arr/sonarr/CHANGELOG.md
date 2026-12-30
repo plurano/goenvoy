@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.5](https://github.com/plurano/goenvoy/compare/arr/sonarr/v1.6.4...arr/sonarr/v1.6.5) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** update goenvoy modules ([#588](https://github.com/plurano/goenvoy/issues/588)) ([35559a3](https://github.com/plurano/goenvoy/commit/35559a3b62b7ebd62602b76e6497fcec0e004d6a))
+
 ## [1.6.4](https://github.com/plurano/goenvoy/compare/arr/sonarr/v1.6.3...arr/sonarr/v1.6.4) (2026-12-29)
 
 
