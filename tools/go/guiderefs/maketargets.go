@@ -18,8 +18,8 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// assignPrefix matches the NAME= header of a make assignment argument, including :=, +=, and ?=.
-var assignPrefix = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?::=|\+=|\?=|=)`)
+// assignPrefix matches a make assignment name and operator in a static word prefix; the +, ? or ! of an operator matches as the end of the name.
+var assignPrefix = regexp.MustCompile(`^[^\s:#=$<>-][^\s:#=$<>]*(?::{1,3})?=`)
 
 // digitsWord matches an unsigned decimal integer option operand.
 var digitsWord = regexp.MustCompile(`^[0-9]+$`)
@@ -30,8 +30,8 @@ var loadWord = regexp.MustCompile(`^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$`)
 // targetWord matches a static word that can name a Makefile target.
 var targetWord = regexp.MustCompile(`^[A-Za-z0-9_./%+-]+$`)
 
-// attachedShortOperand matches a single-dash make option prefix with an attached required operand.
-var attachedShortOperand = regexp.MustCompile(`^-[BeiknpqrRsStw]*[IoW]`)
+// attachedShortOperand matches a single-dash make option prefix with an attached operand.
+var attachedShortOperand = regexp.MustCompile(`^-[BeiknpqrRsStw]*[IojlOW]`)
 
 // dirCommand matches a directory change in a line that does not parse.
 var dirCommand = regexp.MustCompile(`\b(?:cd|pushd)\b`)
@@ -75,7 +75,7 @@ const makeWaitDelay = 2 * time.Second
 // maxMakeStderr bounds the bytes of trimmed make standard error carried in a returned error.
 const maxMakeStderr = 512
 
-// makeListGoal names the recipe-free stdin goal passed to make so no target's recipe runs.
+// makeListGoal names the stdin goal with an empty recipe so no Makefile recipe runs.
 const makeListGoal = "guiderefs-list-targets"
 
 // makeEntry holds the properties parsed from one entry in GNU Make's # Files database section.
@@ -114,7 +114,7 @@ func runMakeDatabase(ctx context.Context, dir string) (string, error) {
 	cmd := exec.CommandContext(ctx, "make", "-pRrnq", "-f", "Makefile", "-f", "-", makeListGoal)
 	cmd.Dir = dir
 	cmd.Env = makeEnv(os.Environ())
-	cmd.Stdin = strings.NewReader(makeListGoal + ":\n")
+	cmd.Stdin = strings.NewReader(makeListGoal + ": ;\n")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = makeWaitDelay
@@ -288,32 +288,33 @@ func nodeMakeTargets(node ast.Node, source []byte, lineStarts []int, shParser *s
 	case *ast.CodeSpan:
 		return codeSpanMakeTargets(n, source, lineStarts, shParser), true
 	case *ast.CodeBlock:
-		return blockMakeTargets(n.Lines(), source, lineStarts, shParser), true
+		return blockMakeTargets(n.Lines(), source, lineStarts, shParser, false), true
 	case *ast.FencedCodeBlock:
-		if !isShellFenceLanguage(string(n.Language(source))) {
+		read, shell := fenceLanguage(string(n.Language(source)))
+		if !read {
 			return nil, true
 		}
-		return blockMakeTargets(n.Lines(), source, lineStarts, shParser), true
+		return blockMakeTargets(n.Lines(), source, lineStarts, shParser, shell), true
 	default:
 		return nil, false
 	}
 }
 
-// isShellFenceLanguage reports whether a fenced code block language holds shell or plain text commands.
-func isShellFenceLanguage(lang string) bool {
-	if idx := strings.IndexByte(lang, '\t'); idx >= 0 {
-		lang = lang[:idx]
-	}
+// fenceLanguage reports whether a fenced block with language lang is read, and whether it is marked as shell code.
+func fenceLanguage(lang string) (read, shell bool) {
+	lang, _, _ = strings.Cut(strings.ToLower(lang), "\t")
 	switch lang {
-	case "", "sh", "bash", "shell", "zsh", "console", "text":
-		return true
+	case "sh", "bash", "shell", "zsh":
+		return true, true
+	case "", "console", "text", "shell-session", "sh-session":
+		return true, false
 	default:
-		return false
+		return false, false
 	}
 }
 
-// blockMakeTargets parses a multi-line code block as Bash, falling back to logical commands on a syntax error.
-func blockMakeTargets(segments *text.Segments, source []byte, lineStarts []int, shParser *syntax.Parser) []targetRef {
+// blockMakeTargets parses a code block as Bash and falls back when a prose quote spans lines.
+func blockMakeTargets(segments *text.Segments, source []byte, lineStarts []int, shParser *syntax.Parser, shell bool) []targetRef {
 	count := segments.Len()
 	if count == 0 {
 		return nil
@@ -326,13 +327,34 @@ func blockMakeTargets(segments *text.Segments, source []byte, lineStarts []int, 
 		lines[i], _ = stripPrompt(raw)
 		lineNums[i] = lineAt(lineStarts, seg.Start)
 	}
-	if file, err := shParser.Parse(strings.NewReader(strings.Join(lines, "\n")), ""); err == nil {
-		dirChanged := false
-		return collectFileTargets(file, func(word *syntax.Word) int {
-			return blockWordLine(word, lineNums)
-		}, &dirChanged)
+	code := strings.Join(lines, "\n")
+	if file, err := shParser.Parse(strings.NewReader(code), ""); err == nil {
+		if shell || !hasMultilineQuote(file, len(code)*4+8) {
+			dirChanged := false
+			return collectFileTargets(file, func(word *syntax.Word) int {
+				return blockWordLine(word, lineNums)
+			}, &dirChanged)
+		}
 	}
 	return fallbackLineTargets(lines, lineNums, shParser)
+}
+
+// hasMultilineQuote reports whether a bounded parsed shell file holds a quote spanning source lines.
+func hasMultilineQuote(file *syntax.File, maxNodes int) bool {
+	visited := 0
+	for node := range syntax.Preorder(file) {
+		if visited >= maxNodes {
+			return true
+		}
+		visited++
+		switch node.(type) {
+		case *syntax.SglQuoted, *syntax.DblQuoted:
+			if node.Pos().Line() != node.End().Line() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // fallbackLineTargets groups backslash-continued lines of a failed block and collects targets until a directory change.
@@ -503,7 +525,7 @@ func stepCallTargets(stmt *syntax.Stmt, lineOf lineMapper) ([]targetRef, bool) {
 	case "cd", "pushd":
 		return nil, true
 	case "make":
-		if readsFile(stmt) {
+		if holdsPlaceholder(stmt) {
 			return nil, false
 		}
 		return callMakeTargets(call.Args[1:], lineOf), false
@@ -512,9 +534,18 @@ func stepCallTargets(stmt *syntax.Stmt, lineOf lineMapper) ([]targetRef, bool) {
 	}
 }
 
-// readsFile reports whether stmt redirects a file to its input, which is how a placeholder such as test-<module> parses.
-func readsFile(stmt *syntax.Stmt) bool {
-	return slices.ContainsFunc(stmt.Redirs, func(r *syntax.Redirect) bool { return r.Op == syntax.RdrIn })
+// holdsPlaceholder reports whether stmt holds a placeholder such as test-<module>, which parses as an input redirection whose word touches the next redirection.
+func holdsPlaceholder(stmt *syntax.Stmt) bool {
+	for i, r := range stmt.Redirs {
+		if r.Op != syntax.RdrIn || i+1 == len(stmt.Redirs) {
+			continue
+		}
+		next := stmt.Redirs[i+1]
+		if strings.HasPrefix(next.Op.String(), ">") && next.OpPos.Offset() == r.Word.End().Offset() {
+			return true
+		}
+	}
+	return false
 }
 
 // staticWord resolves word when it consists only of literals, single quotes, and double quotes around literals.
@@ -650,13 +681,20 @@ func consumesOperand(arg *syntax.Word, pending pendingKind) bool {
 	return false
 }
 
-// isMakeAssignment reports whether word starts with an unquoted NAME=, NAME:=, NAME+=, or NAME?= literal.
+// isMakeAssignment reports whether word starts with a static make assignment header.
 func isMakeAssignment(word *syntax.Word) bool {
-	if len(word.Parts) == 0 {
-		return false
+	return assignPrefix.MatchString(staticWordPrefix(word))
+}
+
+// staticWordPrefix returns the unquoted leading text of word before its first dynamic part.
+func staticWordPrefix(word *syntax.Word) string {
+	var prefix strings.Builder
+	for _, part := range word.Parts {
+		if !appendStaticPart(&prefix, part) {
+			break
+		}
 	}
-	lit, ok := word.Parts[0].(*syntax.Lit)
-	return ok && assignPrefix.MatchString(lit.Value)
+	return prefix.String()
 }
 
 // isDynamicOptionOperand reports whether a dynamic word is an allowed option with an attached dynamic operand.
@@ -672,7 +710,9 @@ func isDynamicOptionOperand(word *syntax.Word) bool {
 		return attachedShortOperand.MatchString(lit.Value)
 	}
 	name, _, hasEq := strings.Cut(lit.Value, "=")
-	return hasEq && isRequiredLongOption(name)
+	return hasEq && (isRequiredLongOption(name) || slices.Contains([]string{
+		"--jobs", "--load-average", "--max-load", "--output-sync",
+	}, name))
 }
 
 // parseMakeFlag classifies a static option argument starting with "-" and returns any operand state it opens.

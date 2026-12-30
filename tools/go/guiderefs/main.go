@@ -3,7 +3,7 @@
 // It reads Markdown as plain text and compares every docs/upstream/ name with the tracked pages, wherever the name stands.
 // tools/doc-links.mjs checks where links and HTML attributes lead.
 //
-// The make-target check reads only code in Markdown (code spans, indented blocks, and shell or plain-text fenced blocks, skipping third_party/ paths):
+// The make-target check reads only code in Markdown (code spans, indented blocks, and shell, session, or plain-text fenced blocks, skipping third_party/ paths):
 // every target of a `make` command must be a rule target of the root Makefile, read from `make`'s rule database. A name that only .PHONY lists is no definition.
 // A command is checked only when every word after `make` is a target, placeholder, assignment, or known flag.
 //
