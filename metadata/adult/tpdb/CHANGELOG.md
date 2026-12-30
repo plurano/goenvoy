@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.6](https://github.com/plurano/goenvoy/compare/metadata/adult/tpdb/v1.4.5...metadata/adult/tpdb/v1.4.6) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** update goenvoy modules ([#588](https://github.com/plurano/goenvoy/issues/588)) ([35559a3](https://github.com/plurano/goenvoy/commit/35559a3b62b7ebd62602b76e6497fcec0e004d6a))
+
 ## [1.4.5](https://github.com/plurano/goenvoy/compare/metadata/adult/tpdb/v1.4.4...metadata/adult/tpdb/v1.4.5) (2026-12-29)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.12](https://github.com/plurano/goenvoy/compare/metadata/game/rawg/v1.3.11...metadata/game/rawg/v1.3.12) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** update goenvoy modules ([#588](https://github.com/plurano/goenvoy/issues/588)) ([35559a3](https://github.com/plurano/goenvoy/commit/35559a3b62b7ebd62602b76e6497fcec0e004d6a))
+
 ## [1.3.11](https://github.com/plurano/goenvoy/compare/metadata/game/rawg/v1.3.10...metadata/game/rawg/v1.3.11) (2026-12-29)
 
 
