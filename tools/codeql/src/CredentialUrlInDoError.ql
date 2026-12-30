@@ -11,6 +11,7 @@
  */
 
 import UrlError
+import semmle.go.StringOps
 
 newtype TState =
   TText() or
@@ -71,10 +72,26 @@ predicate isInterfaceString(DataFlow::Node node) {
   )
 }
 
-/** Holds if a call copies `node`, an argument, to a result, as a library function with a model does. */
+/** Holds if a call copies `node`, an argument, to a result or into its receiver, as a library function with a model does. */
 predicate isCopiedArgument(DataFlow::Node node) {
-  exists(DataFlow::CallNode call |
-    node = call.getASyntacticArgument() and TaintTracking::localTaintStep(node, call.getAResult())
+  exists(DataFlow::CallNode call | node = call.getASyntacticArgument() |
+    TaintTracking::localTaintStep(node, call.getAResult())
+    or
+    exists(DataFlow::PostUpdateNode written |
+      TaintTracking::localTaintStep(node, written) and
+      written.getPreUpdateNode() = call.getReceiver()
+    )
+  )
+}
+
+/** Holds if `node` is a URL that a format call prints in Go syntax, which shows raw fields that `String` omits. */
+predicate isRawUrlFormatOperand(DataFlow::Node node) {
+  exists(StringOps::Formatting::Range format, DataFlow::CallNode call, StringLit literal |
+    call.getTarget() = format and
+    literal = call.getArgument(format.getFormatStringIndex()).asExpr() and
+    literal.getStringValue().regexpMatch("(?s).*(%#v|%\\+#v|%#\\+v).*") and
+    node = call.getAnImplicitVarargsArgument() and
+    isUrl(node.getType())
   )
 }
 
@@ -154,7 +171,13 @@ module CredentialConfig implements DataFlow::StateConfigSig {
       isInterfaceString(node)
     ) and
     exists(Field f | f = c.asOneContent().(DataFlow::FieldContent).getField() |
-      isTextField(f) and f.hasQualifiedName("net/url", "URL", _)
+      f.hasQualifiedName("net/url", "URL", _) and
+      (
+        isTextField(f)
+        or
+        isRawUrlFormatOperand(node) and
+        f.hasQualifiedName("net/url", "URL", ["RawPath", "RawFragment"])
+      )
     )
     or
     (
@@ -177,7 +200,10 @@ module CredentialConfig implements DataFlow::StateConfigSig {
       exists(Field f | f = c.asOneContent().(DataFlow::FieldContent).getField() |
         isTextField(f) and
         // Why: a client passed to an option holds its password, and its base URL would count as one too
-        not (isSink(node, _) and isCredentialName(f.getName()))
+        not (
+          isSink(node, _) and isCredentialName(f.getName()) and
+          not f.getType() instanceof ErrorType
+        )
       )
       or
       c.asOneContent() instanceof DataFlow::MapValueContent

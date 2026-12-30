@@ -1,8 +1,10 @@
 package fixture
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"log"
@@ -741,7 +743,11 @@ func (c *keyClient) promotedErrorReturned(ctx context.Context) error {
 // marshaledPlainError marshals a result struct whose error field was not set from Do.
 func (c *keyClient) marshaledPlainError(ctx context.Context) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
-	resp, _ := c.http.Do(req)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
 	b, _ := json.Marshal(callResult{Err: errors.New("plain"), status: resp.Status})
 	log.Print(string(b))
 }
@@ -868,11 +874,148 @@ func (c *keyClient) urlReplacedAfterClosureWrite(ctx context.Context) error {
 	return err
 }
 
-// encodedToWriter writes a struct that holds the Do error through an encoder.
-func (c *keyClient) encodedToWriter(ctx context.Context) {
+// printedToWriter prints a struct that holds the Do error into a writer.
+func (c *keyClient) printedToWriter(ctx context.Context) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
 	_, err := c.http.Do(req)
 	var text strings.Builder
 	fmt.Fprintln(&text, callResult{Err: err})
 	log.Print(text.String()) // $ Alert
+}
+
+// jsonChainedEncoded logs a struct containing the Do error through a chained encoder call.
+func (c *keyClient) jsonChainedEncoded(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var b bytes.Buffer
+	if err := json.NewEncoder(&b).Encode(callResult{Err: err}); err != nil {
+		return
+	}
+	log.Print(b.String()) // $ Alert
+}
+
+// jsonVariableEncoded logs a struct containing the Do error through an encoder variable.
+func (c *keyClient) jsonVariableEncoded(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	if err := enc.Encode(callResult{Err: err}); err != nil {
+		return
+	}
+	log.Print(b.String()) // $ Alert
+}
+
+// jsonErrorSliceEncoded logs a slice containing the Do error through an encoder.
+func (c *keyClient) jsonErrorSliceEncoded(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var b bytes.Buffer
+	if err := json.NewEncoder(&b).Encode([]error{err}); err != nil {
+		return
+	}
+	log.Print(b.String()) // $ Alert
+}
+
+// jsonErrorMapEncoded logs a map containing the Do error through an encoder.
+func (c *keyClient) jsonErrorMapEncoded(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var b bytes.Buffer
+	if err := json.NewEncoder(&b).Encode(map[string]error{"a": err}); err != nil {
+		return
+	}
+	log.Print(b.String()) // $ Alert
+}
+
+// xmlStructEncoded logs a struct containing the Do error through an XML encoder.
+func (c *keyClient) xmlStructEncoded(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var b bytes.Buffer
+	if err := xml.NewEncoder(&b).Encode(callResult{Err: err}); err != nil {
+		return
+	}
+	log.Print(b.String()) // $ Alert
+}
+
+// encodedStatusOnly logs the sibling status field instead of the stored Do error.
+func (c *keyClient) encodedStatusOnly(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	o := callResult{Err: err, status: "ok"}
+	var b bytes.Buffer
+	if err := json.NewEncoder(&b).Encode(o.status); err != nil {
+		return
+	}
+	log.Print(b.String())
+}
+
+// encodedPlainError logs a struct whose error came from a plain message.
+func (c *keyClient) encodedPlainError(ctx context.Context) {
+	var b bytes.Buffer
+	if err := json.NewEncoder(&b).Encode(callResult{Err: errors.New("plain")}); err != nil {
+		return
+	}
+	log.Print(b.String())
+}
+
+// rawPathGoFormatted sends a URL containing a Go-formatted RawPath credential.
+func (c *keyClient) rawPathGoFormatted(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", RawPath: c.apiKey}
+	q := fmt.Sprintf("%#v", *u)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.org?q="+url.QueryEscape(q), http.NoBody)
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
+// rawFragmentGoFormatted sends a URL containing a Go-formatted RawFragment credential.
+func (c *keyClient) rawFragmentGoFormatted(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", RawFragment: c.apiKey}
+	q := fmt.Sprintf("%#v", *u)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.org?q="+url.QueryEscape(q), http.NoBody)
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
+// rawPathPlainFormatted sends a URL formatted through its String method.
+func (c *keyClient) rawPathPlainFormatted(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", RawPath: c.apiKey}
+	q := fmt.Sprintf("%v", u)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.org?q="+url.QueryEscape(q), http.NoBody)
+	_, err := c.http.Do(req)
+	return err
+}
+
+// secretErrorReturned returns the Do error in a credential-named error field.
+func (c *keyClient) secretErrorReturned(ctx context.Context) struct{ Secret error } {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	return struct{ Secret error }{Secret: err} // $ Alert
+}
+
+// secretErrorLogged logs the Do error in a credential-named error field.
+func (c *keyClient) secretErrorLogged(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	log.Print(struct{ Secret error }{Secret: err}) // $ Alert
+}
+
+// passwordStringReturned returns a credential field beside an unset error field.
+func (c *keyClient) passwordStringReturned() struct {
+	Password string
+	Err      error
+} {
+	return struct {
+		Password string
+		Err      error
+	}{Password: c.apiKey}
+}
+
+// marshaledHiddenError logs JSON of a struct whose unexported field holds the Do error.
+func (c *keyClient) marshaledHiddenError(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	b, _ := json.Marshal(struct{ cause error }{cause: err})
+	log.Print(string(b)) // $ SPURIOUS: Alert
 }
