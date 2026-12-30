@@ -1,5 +1,8 @@
 <!-- markdownlint-disable MD013 MD023 MD033 MD036 MD041 -->
-<img src="docs/assets/goenvoy-readme-banner.svg" alt="goenvoy — pure-stdlib Go client libraries for media automation, metadata, and download APIs" height="120" />
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/readme-phone.png">
+  <img src="docs/assets/readme.png" width="100%" alt="goenvoy — Go clients for media services. A mail steamer carries messages between islands.">
+</picture>
 
 # goenvoy
 
