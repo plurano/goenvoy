@@ -79,13 +79,9 @@ gofmt -w -r '"github.com/golusoris/goenvoy/arr/v2" -> "github.com/plurano/goenvo
 ```
 
 The command changes every string equal to the old path, not only imports. If
-your code uses the path as text, look at the diff before you commit. It misses
-imports written in backticks; for those, run it again with the old path in
-backticks:
-
-```sh
-gofmt -w -r '`github.com/golusoris/goenvoy/arr/v2` -> "github.com/plurano/goenvoy/arr/v2"' .
-```
+your code uses the path as text, look at the diff before you commit. An import
+written in backticks needs the same command twice: the first run only turns the
+backticks into double quotes.
 
 Then run `go get github.com/plurano/goenvoy/arr/v2` and `go mod tidy`.
 
