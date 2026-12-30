@@ -63,11 +63,13 @@ go get github.com/plurano/goenvoy/arr/v2
 
 The modules are moving from `github.com/golusoris/goenvoy` to
 `github.com/plurano/goenvoy`. The shared modules move first: `arr/v2`,
-`metadata` and the download clients. The service clients, such as
-`arr/sonarr`, follow in the next release.
+`metadata` and the single download clients, such as `downloadclient/qbit`. The
+service clients, such as `arr/sonarr`, and `downloadclient/queue` follow in the
+next release.
 
-If you use a service client, wait for that release and switch both together.
-The client returns the types of the shared module it was built with, so an
+If you use a service client or `downloadclient/queue`, wait for that release
+and switch both together, also the download clients you use next to the queue.
+Each returns the types of the shared module it was built with, so an
 `errors.As` check against the other path never matches.
 
 One command switches an import, here for `arr/v2`:
