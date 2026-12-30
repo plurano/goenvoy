@@ -21,7 +21,7 @@ on:
 
 # Praetor engine that local hooks and Make targets run; .config/lefthook/engine.sh reads this pin.
 env:
-  PRAETOR_REF: 37f99c0218c6f9587fb129c942e81e467a888ad2
+  PRAETOR_REF: dc8c1f62de4af3cd5699b71eb674f747f8e81aa1
 
 permissions:
   contents: read
@@ -361,7 +361,7 @@ jobs:
     permissions:
       contents: read
       security-events: write   # gosec SARIF upload inside ci-go.yml (capped by this grant)
-    uses: plurano/golusoris/.github/workflows/ci-go.yml@5e315d5e41a329213a6f878d8a8edcce612e782a # v0.23.1
+    uses: plurano/golusoris/.github/workflows/ci-go.yml@ac6c777c22c1effb8b8cfa10a12886d769a8ae95 # v0.23.2
     with:
       runs-on: ubuntu-26.04
       working-directory: ${{ matrix.module }}
