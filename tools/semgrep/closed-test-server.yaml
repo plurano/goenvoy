@@ -83,6 +83,10 @@ rules:
           - pattern: "var $V []*httptest.Server"
           - pattern: "var $V map[$K]*httptest.Server"
           - pattern: "var $V [$N]*httptest.Server"
+          - pattern: "var $V *httptest.Server = $E"
+          - pattern: "var $V []*httptest.Server = $E"
+          - pattern: "var $V map[$K]*httptest.Server = $E"
+          - pattern: "var $V [$N]*httptest.Server = $E"
           # Why: Semgrep matches a slice and a map literal with this pattern too
           - pattern: "[$N]*httptest.Server{...}"
           - pattern: "make([]*httptest.Server, ...)"

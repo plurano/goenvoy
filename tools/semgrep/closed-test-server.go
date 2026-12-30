@@ -426,6 +426,24 @@ var packageServerArray [2]*httptest.Server
 
 // packageServerSliceLiteral infers a server slice from an empty literal.
 // ruleid: package-level-test-server
+var packageNilServer *httptest.Server = nil
+
+// ruleid: package-level-test-server
+var packageNilSlice []*httptest.Server = nil
+
+// ruleid: package-level-test-server
+var packageNilMap map[string]*httptest.Server = nil
+
+// ruleid: package-level-test-server
+var packageArrayFromCall [2]*httptest.Server = packageArray()
+
+// ruleid: package-level-test-server
+var packageNilFirst, packageNilSecond *httptest.Server = nil, nil
+
+// packageArray returns an empty server array for the rule fixture above.
+func packageArray() [2]*httptest.Server { return [2]*httptest.Server{} }
+
+// ruleid: package-level-test-server
 var packageServerSliceLiteral = []*httptest.Server{}
 
 // packageServerArrayLiteral infers a server array from an empty literal.
