@@ -51,7 +51,10 @@ rules:
     patterns:
       - pattern-either:
           - pattern: defer $CALL(..., $PART, ...)
-          - pattern: defer $PART(...)
+          # Why: a literal written directly in the defer runs later as a whole; only its arguments run at once
+          - patterns:
+              - pattern: defer $PART(...)
+              - pattern-not: defer func(...) { ... }(...)
       - focus-metavariable: $PART
       - metavariable-pattern:
           metavariable: $PART

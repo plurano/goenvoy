@@ -424,7 +424,7 @@ var packageServerMapType map[string]*httptest.Server
 // ruleid: package-level-test-server
 var packageServerArray [2]*httptest.Server
 
-// packageServerSliceLiteral infers a server slice from an empty literal.
+// packageNilServer declares a server that is filled later.
 // ruleid: package-level-test-server
 var packageNilServer *httptest.Server = nil
 
@@ -742,4 +742,23 @@ func closeInDeferredCallParts(record func(error), wrap func(func() error) error,
 	defer record(wrap(func() error { return alias.Close() }))
 	// ok: close-in-deferred-argument
 	defer sync.OnceFunc(func() { srv.Close() })()
+}
+
+// closeInNestedDeferredLiteral closes later in literals called inside a deferred literal, and at once in their arguments.
+func closeInNestedDeferredLiteral(ln net.Listener, record func(error)) {
+	// ok: close-in-deferred-argument
+	defer func() {
+		defer func() { record(ln.Close()) }()
+	}()
+	// ok: close-in-deferred-argument
+	defer func(prefix error) {
+		func() { record(errors.Join(prefix, ln.Close())) }()
+	}(nil)
+	// ruleid: close-in-deferred-argument
+	defer func(err error) { record(err) }(func() error { return ln.Close() }())
+	// ruleid: close-in-deferred-argument
+	defer func() func() {
+		defer func() { record(ln.Close()) }()
+		return func() {}
+	}()()
 }
