@@ -381,24 +381,116 @@ func closeAppendedFiles(t *testing.T, h http.Handler, files []*os.File, f *os.Fi
 	}
 }
 
-// sharedServer is a server that a package-level variable opened.
-var sharedServer = httptest.NewServer(http.NotFoundHandler())
+// packageNewServer opens a server outside a test.
+// ruleid: package-level-test-server
+var packageNewServer = httptest.NewServer(http.NotFoundHandler())
 
-// sharedFile is no server.
-var sharedFile = os.Stdin
+// packageTLSServer opens a TLS server outside a test.
+// ruleid: package-level-test-server
+var packageTLSServer = httptest.NewTLSServer(nil)
 
-// closeSharedServer closes what the package-level variables hold.
-func closeSharedServer() {
-	// ruleid: closed-test-server
-	sharedServer.Close()
-	// ok: closed-test-server
-	sharedFile.Close()
+// packageUnstartedServer opens an unstarted server outside a test.
+// ruleid: package-level-test-server
+var packageUnstartedServer = httptest.NewUnstartedServer(nil)
+
+// packagePairServer and packagePairFile exercise a several-name declaration.
+// ruleid: package-level-test-server
+var packagePairServer, packagePairFile = httptest.NewServer(nil), os.Stdin
+
+// packageGroupedServer exercises a grouped declaration.
+var (
+	// packageGroupedServer opens a server inside a grouped declaration.
+	// ruleid: package-level-test-server
+	packageGroupedServer = httptest.NewServer(nil)
+)
+
+// packageServerMap holds a server constructed in a map literal.
+// ruleid: package-level-test-server
+var packageServerMap = map[string]*httptest.Server{"a": httptest.NewServer(nil)}
+
+// packageTypedServer declares a server pointer without a value.
+// ruleid: package-level-test-server
+var packageTypedServer *httptest.Server
+
+// packageServerSlice declares a server slice without a value.
+// ruleid: package-level-test-server
+var packageServerSlice []*httptest.Server
+
+// packageServerMapType declares a server map without a value.
+// ruleid: package-level-test-server
+var packageServerMapType map[string]*httptest.Server
+
+// packageInputFile is a package-level file, not a server.
+// ok: package-level-test-server
+var packageInputFile = os.Stdin
+
+// packageRequest is a package-level HTTP request, not a server.
+// ok: package-level-test-server
+var packageRequest = httptest.NewRequest(http.MethodPost, "/", nil)
+
+// packageServerFactory holds a constructor without calling it.
+// ok: package-level-test-server
+var packageServerFactory = httptest.NewServer
+
+// packageLiteralServer holds a function that constructs a server when called.
+var packageLiteralServer = func() *httptest.Server {
+	// ok: package-level-test-server
+	return httptest.NewServer(nil)
 }
 
-// closeShadowedName closes a parameter that has the name of a package-level server.
-func closeShadowedName(sharedServer *os.File) {
+// packageLocalServer exercises a constructor and typed declaration inside a function.
+func packageLocalServer() {
+	// ok: package-level-test-server
+	srv := httptest.NewServer(nil)
+	defer srv.Close()
+	// ok: package-level-test-server
+	var local *httptest.Server
+	_ = local
+}
+
+// packageMethodFixture supports a server constructor inside a method.
+type packageMethodFixture struct{}
+
+// openServer constructs a server inside a method.
+func (packageMethodFixture) openServer() {
+	// ok: package-level-test-server
+	srv := httptest.NewServer(nil)
+	defer srv.Close()
+}
+
+// packageServerFields holds a server pointer as a struct field.
+type packageServerFields struct {
+	// server holds a server pointer without constructing one.
+	// ok: package-level-test-server
+	server *httptest.Server
+}
+
+// packageReceiver supports a receiver that shadows a package-level server.
+type packageReceiver struct {
+	// file holds the receiver's file.
+	file *os.File
+}
+
+// closeFile closes a file through a receiver named like a package-level server.
+func (packageNewServer packageReceiver) closeFile() error {
 	// ok: closed-test-server
-	sharedServer.Close()
+	return packageNewServer.file.Close()
+}
+
+// closeNamedResult closes a named result that shadows a package-level server.
+func closeNamedResult() (packageNewServer *os.File) {
+	packageNewServer = os.Stdin
+	// ok: closed-test-server
+	packageNewServer.Close()
+	return
+}
+
+// closeForFile closes a loop variable that shadows a package-level server.
+func closeForFile(files []*os.File) {
+	for _, packageNewServer := range files {
+		// ok: closed-test-server
+		packageNewServer.Close()
+	}
 }
 
 // closeGivenServers closes servers that the caller passed in a slice and in a map.
@@ -473,30 +565,6 @@ func closeGroupedServers(rows [][]*httptest.Server, byName map[string][]*httptes
 		servers[0].Close()
 	}
 	closeFirst(rows[0]...)
-}
-
-// wholePackageServer is a server that the whole package uses.
-var wholePackageServer = httptest.NewServer(nil)
-
-// sharedRequest shares its constructor's package with a test server but holds no port.
-var sharedRequest = httptest.NewRequest(http.MethodPost, "/", nil)
-
-// closeWholePackageServer closes the package's server and the package's request body.
-func closeWholePackageServer() {
-	// ruleid: closed-test-server
-	wholePackageServer.Close()
-	// ok: closed-test-server
-	sharedRequest.Body.Close()
-}
-
-// closeShadowingFile closes a file whose name hides the package's server.
-func closeShadowingFile() error {
-	wholePackageServer, err := os.Open("a")
-	if err != nil {
-		return err
-	}
-	// ok: closed-test-server
-	return wholePackageServer.Close()
 }
 
 // closeWrappedListener closes a TLS listener that holds the port of the listener below it.

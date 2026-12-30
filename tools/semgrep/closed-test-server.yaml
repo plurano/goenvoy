@@ -34,31 +34,6 @@ rules:
               - pattern: |
                   func(..., $S ...*httptest.Server, ...) { ... }
           - focus-metavariable: $S
-      # Why: a value set by a package-level var is not followed into the functions of the file
-      - patterns:
-          - pattern-either:
-              - pattern-inside: |
-                  var $V = httptest.NewServer(...)
-                  ...
-              - pattern-inside: |
-                  var $V = httptest.NewTLSServer(...)
-                  ...
-              - pattern-inside: |
-                  var $V = httptest.NewUnstartedServer(...)
-                  ...
-          - pattern: $V
-          # Why: a local definition of several names hides the package-level one
-          - pattern-not-inside: |
-              ..., $V, ... := $VALUE
-              ...
-          - pattern-not-inside: |
-              if ..., $V, ... := $VALUE; $COND { ... }
-          - pattern-not-inside: |
-              if ..., $V, ... := $VALUE; $COND { ... } else { ... }
-          - pattern-not-inside: |
-              for ..., $V, ... := $VALUE; $COND; $NEXT { ... }
-          - pattern-not-inside: |
-              for ..., $V, ... := $VALUE; $COND; { ... }
     pattern-sinks:
       - patterns:
           - pattern: $X.Close()
@@ -93,3 +68,19 @@ rules:
             - patterns:
                 - pattern: $X.Close()
                 - pattern-inside: func(...) { ... }(...)(...)
+
+  - id: package-level-test-server
+    message: "no test owns a package-level server, so no t.Cleanup closes it, and a Close elsewhere releases its port while other tests run; open it in the test or in a helper that takes *testing.T."
+    severity: ERROR
+    languages: [go]
+    # Why: rule closed-test-server does not follow package-level variables.
+    patterns:
+      - pattern-either:
+          - pattern: httptest.NewServer(...)
+          - pattern: httptest.NewTLSServer(...)
+          - pattern: httptest.NewUnstartedServer(...)
+          - pattern: "var $V *httptest.Server"
+          - pattern: "var $V []*httptest.Server"
+          - pattern: "var $V map[$K]*httptest.Server"
+      - pattern-not-inside: func $F(...) { ... }
+      - pattern-not-inside: func(...) { ... }
