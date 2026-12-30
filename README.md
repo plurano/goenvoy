@@ -84,6 +84,7 @@ written in backticks needs the same command twice: the first run only turns the
 backticks into double quotes.
 
 Then run `go get github.com/plurano/goenvoy/arr/v2` and `go mod tidy`.
+If your project has a `vendor` directory, run `go mod vendor` after them.
 
 Builds that pin an old version keep working. An update on the old path stops
 with `module declares its path as: github.com/plurano/goenvoy/...`; that is the
