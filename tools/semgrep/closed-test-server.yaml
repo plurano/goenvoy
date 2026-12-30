@@ -82,5 +82,10 @@ rules:
           - pattern: "var $V *httptest.Server"
           - pattern: "var $V []*httptest.Server"
           - pattern: "var $V map[$K]*httptest.Server"
+          - pattern: "var $V [$N]*httptest.Server"
+          # Why: Semgrep matches a slice and a map literal with this pattern too
+          - pattern: "[$N]*httptest.Server{...}"
+          - pattern: "make([]*httptest.Server, ...)"
+          - pattern: "make(map[$K]*httptest.Server, ...)"
       - pattern-not-inside: func $F(...) { ... }
       - pattern-not-inside: func(...) { ... }

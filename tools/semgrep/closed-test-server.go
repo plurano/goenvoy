@@ -420,6 +420,42 @@ var packageServerSlice []*httptest.Server
 // ruleid: package-level-test-server
 var packageServerMapType map[string]*httptest.Server
 
+// packageServerArray declares a server array without a value.
+// ruleid: package-level-test-server
+var packageServerArray [2]*httptest.Server
+
+// packageServerSliceLiteral infers a server slice from an empty literal.
+// ruleid: package-level-test-server
+var packageServerSliceLiteral = []*httptest.Server{}
+
+// packageServerArrayLiteral infers a server array from an empty literal.
+// ruleid: package-level-test-server
+var packageServerArrayLiteral = [2]*httptest.Server{}
+
+// packageServerInferredArray infers an array length from a literal.
+// ruleid: package-level-test-server
+var packageServerInferredArray = [...]*httptest.Server{nil}
+
+// packageServerMapLiteral infers a server map from an empty literal.
+// ruleid: package-level-test-server
+var packageServerMapLiteral = map[string]*httptest.Server{}
+
+// packageServerMadeSlice infers a server slice from make.
+// ruleid: package-level-test-server
+var packageServerMadeSlice = make([]*httptest.Server, 0)
+
+// packageServerMadeMap infers a server map from make.
+// ruleid: package-level-test-server
+var packageServerMadeMap = make(map[string]*httptest.Server)
+
+// packageServerSliceType names a server slice without declaring a variable.
+// ok: package-level-test-server
+type packageServerSliceType []*httptest.Server
+
+// packageHTTPServerSlice holds HTTP servers outside the test-server rule.
+// ok: package-level-test-server
+var packageHTTPServerSlice = []*http.Server{}
+
 // packageInputFile is a package-level file, not a server.
 // ok: package-level-test-server
 var packageInputFile = os.Stdin
@@ -446,6 +482,20 @@ func packageLocalServer() {
 	// ok: package-level-test-server
 	var local *httptest.Server
 	_ = local
+}
+
+// packageLocalServerCollections exercises collection declarations inside a function.
+func packageLocalServerCollections() {
+	// localSlice infers a server slice from an empty literal.
+	// ok: package-level-test-server
+	localSlice := []*httptest.Server{}
+	// localMap infers a server map from make.
+	// ok: package-level-test-server
+	localMap := make(map[string]*httptest.Server)
+	// localArray declares a server array without a value.
+	// ok: package-level-test-server
+	var localArray [2]*httptest.Server
+	_, _, _ = localSlice, localMap, localArray
 }
 
 // packageMethodFixture supports a server constructor inside a method.
