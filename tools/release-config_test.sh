@@ -14,7 +14,7 @@ REPO_ROOT="$(cd "$HERE/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# Why: stage tracked go.mod files and generator into an isolated temporary git repo.
+# setup_generator_dir: stage tracked go.mod files and generator into an isolated temporary git repo.
 setup_generator_dir() {
   local target="$1"
   local -a mod_files
@@ -22,6 +22,7 @@ setup_generator_dir() {
   mkdir -p "$target/tools"
   cp "$REPO_ROOT/tools/gen-release-please.sh" "$target/tools/gen-release-please.sh"
   cp "$REPO_ROOT/tools/module-tag.sh" "$target/tools/module-tag.sh"
+  cp "$REPO_ROOT/tools/semver-sort.sh" "$target/tools/semver-sort.sh"
   if [ -f "$REPO_ROOT/tools/release-as.txt" ]; then
     cp "$REPO_ROOT/tools/release-as.txt" "$target/tools/release-as.txt"
   fi
@@ -38,7 +39,7 @@ setup_generator_dir() {
   )
 }
 
-# Why: verify config matches generator output when gen_dir is provided.
+# check_generator_match: verify config matches generator output when gen_dir is provided.
 check_generator_match() {
   local config="$1"
   local gen_dir="${2:-}"
@@ -60,7 +61,7 @@ check_generator_match() {
   return 0
 }
 
-# Why: verify pull-request-header and separate-pull-requests fields are valid.
+# check_config_structure: verify pull-request-header and separate-pull-requests fields are valid.
 check_config_structure() {
   local config="$1"
   local header sep_pr
@@ -84,7 +85,7 @@ check_config_structure() {
   return 0
 }
 
-# Why: verify skip-github-release resolves to true for every package.
+# check_skip_github_release: verify skip-github-release resolves to true for every package.
 check_skip_github_release() {
   local config="$1"
 
@@ -95,7 +96,7 @@ check_skip_github_release() {
   return 0
 }
 
-# Why: verify pull-request-header contains all top-level headings from PR template.
+# check_header_headings: verify pull-request-header contains all top-level headings from PR template.
 check_header_headings() {
   local config="$1"
   local template="$REPO_ROOT/.github/pull_request_template.md"
@@ -134,7 +135,7 @@ check_header_headings() {
   return 0
 }
 
-# Why: verify pull-request-header does not contain forbidden separator lines.
+# check_header_separator: verify pull-request-header does not contain forbidden separator lines.
 check_header_separator() {
   local config="$1"
   local header line
@@ -153,7 +154,7 @@ check_header_separator() {
   return 0
 }
 
-# Why: verify pull-request-header contains no pre-ticked checklist boxes.
+# check_header_ticked: verify pull-request-header contains no pre-ticked checklist boxes.
 check_header_ticked() {
   local config="$1"
   local header
@@ -168,7 +169,7 @@ check_header_ticked() {
   return 0
 }
 
-# Why: verify release-please config structure, PR template headings, and generator fidelity.
+# check_release_config: verify release-please config structure, PR template headings, and generator fidelity.
 check_release_config() {
   local config="$1"
   local gen_dir="${2:-}"
@@ -188,7 +189,7 @@ check_release_config() {
   printf 'release-please config matches generator and PR template\n'
 }
 
-# Why: verify generator does not include untracked modules in config or manifest.
+# check_untracked_module: verify generator does not include untracked modules in config or manifest.
 check_untracked_module() {
   local gen_dir="$1"
   local extra_mod="$2"
@@ -206,7 +207,7 @@ check_untracked_module() {
   printf 'untracked module %s absent from generator output\n' "$extra_mod"
 }
 
-# Why: verify generator fails atomically without modifying existing files on tag lookup error.
+# check_atomic_failure: verify generator fails atomically without modifying existing files on tag lookup error.
 check_atomic_failure() {
   local gen_dir="$1" label="$2" stage="$3"
   local gen_rc=0
@@ -245,7 +246,7 @@ check_atomic_failure() {
   printf 'generator failed atomically at %s (rc=%d), config and manifest unmodified\n' "$stage" "$gen_rc"
 }
 
-# Why: fail either generator tag lookup stage while accepting Git's leading -c arguments.
+# write_failing_git_stub: fail either generator tag lookup stage while accepting Git's leading -c arguments.
 write_failing_git_stub() {
   local gen_dir="$1" real_git="$2"
   cat <<EOFSTUB > "$gen_dir/git"
@@ -266,7 +267,7 @@ EOFSTUB
   chmod +x "$gen_dir/git"
 }
 
-# Why: verify parent module manifest ignores nested module tag.
+# check_nested_tag_manifest: verify parent module manifest ignores nested module tag.
 check_nested_tag_manifest() {
   local gen_dir="$1"
   local manifest="$gen_dir/.release-please-manifest.json"
@@ -299,7 +300,7 @@ check_nested_tag_manifest() {
   printf 'manifest holds expected module versions: metadata=%s, metadata/video/tvmaze=%s\n' "$meta_ver" "$tvmaze_ver"
 }
 
-# Why: verify a forced version reaches its own module entry and no other.
+# check_forced_version: verify a forced version reaches its own module entry and no other.
 check_forced_version() {
   local gen_dir="$1" version="${2:-2.98.7}" label="${3:-case_m}" got want
   want="{\"arr\":\"$version\"}"
@@ -312,12 +313,12 @@ check_forced_version() {
   printf 'forced versions: %s\n' "$got"
 }
 
-# Why: run the generator with its error output visible to the refusal cases.
+# run_generator: run the generator with its error output visible to the refusal cases.
 run_generator() {
   (cd "$1" && bash tools/gen-release-please.sh)
 }
 
-# Why: assert a forced version fails with status 1 before either output changes.
+# check_forced_refusal: assert a forced version fails with status 1 before either output changes.
 check_forced_refusal() {
   local gen_dir="$1" label="$2" needle="$3"
   expect_status "$label" 1 "gen-release-please.sh: tools/release-as.txt: $needle" run_generator "$gen_dir"
@@ -493,6 +494,28 @@ jq '.arr = "2.9.0-rc.1"' "$CASE_AB_DIR/.release-please-manifest.json" > "$CASE_A
 mv "$CASE_AB_DIR/manifest.next" "$CASE_AB_DIR/.release-please-manifest.json"
 expect_pass "case_ab: stable tag advances prerelease manifest" run_generator "$CASE_AB_DIR"
 expect_output "case_ab: manifest records stable version" "2.9.0" jq -r '.arr' "$CASE_AB_DIR/.release-please-manifest.json"
+
+# Why: numeric prerelease identifiers must not replace a higher recorded text identifier.
+CASE_AC_DIR="$WORK/case_ac"
+setup_generator_dir "$CASE_AC_DIR"
+: > "$CASE_AC_DIR/tools/release-as.txt"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$CASE_AC_DIR" -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m initial
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$CASE_AC_DIR" tag arr/v2.9.0-alpha.1
+jq '.arr = "2.9.0-alpha.beta"' "$CASE_AC_DIR/.release-please-manifest.json" > "$CASE_AC_DIR/manifest.next"
+mv "$CASE_AC_DIR/manifest.next" "$CASE_AC_DIR/.release-please-manifest.json"
+cp "$CASE_AC_DIR/release-please-config.json" "$CASE_AC_DIR/config.before"
+cp "$CASE_AC_DIR/.release-please-manifest.json" "$CASE_AC_DIR/manifest.before"
+expect_status "case_ac: text prerelease manifest refuses numeric tag" 1 "records arr 2.9.0-alpha.beta, newest local tag gives 2.9.0-alpha.1" run_generator "$CASE_AC_DIR"
+cmp "$CASE_AC_DIR/release-please-config.json" "$CASE_AC_DIR/config.before"
+cmp "$CASE_AC_DIR/.release-please-manifest.json" "$CASE_AC_DIR/manifest.before"
+
+# Why: a sorter error inside the manifest conditional must abort before either output changes.
+jq '.arr = "not-a-version"' "$CASE_AC_DIR/.release-please-manifest.json" > "$CASE_AC_DIR/manifest.next"
+mv "$CASE_AC_DIR/manifest.next" "$CASE_AC_DIR/.release-please-manifest.json"
+cp "$CASE_AC_DIR/.release-please-manifest.json" "$CASE_AC_DIR/manifest.before"
+expect_status "case_ad: sorter failure aborts generator" 1 'semver-sort.sh: invalid version: "not-a-version"' run_generator "$CASE_AC_DIR"
+cmp "$CASE_AC_DIR/release-please-config.json" "$CASE_AC_DIR/config.before"
+cmp "$CASE_AC_DIR/.release-please-manifest.json" "$CASE_AC_DIR/manifest.before"
 
 # Why: case w: a checkout without the newest tag must not lower the recorded version.
 rm "$CASE_Q_DIR/tools/release-as.txt"

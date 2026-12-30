@@ -212,6 +212,7 @@ pr-template-check: ## PR template module boxes match the top-level module direct
 
 .PHONY: release-scripts-check
 release-scripts-check: ## Release manifest, tagging, notes, publishing and tool pin scripts: planted cases, then the manifest
+	bash tools/semver-sort_test.sh
 	bash tools/module-tag_test.sh
 	bash tools/testlib_test.sh
 	bash tools/pin-literals_test.sh

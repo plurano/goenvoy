@@ -25,14 +25,14 @@ mapfile -t MODS < <(git ls-files -- '*go.mod' ':(exclude)tools/go/*' | while IFS
 declare -A FORCED=()
 
 # is_lower <a> <b>: true when version a comes before version b.
-# Why: sort -V puts `~` before the end of a version, so 2.9.0-rc.1 is lower than 2.9.0.
 is_lower() {
-  local tilde='~' # Why: a bare ~ in the replacement expands to the home directory.
-  local a="${1/-/$tilde}" b="${2/-/$tilde}"
-  [ "$a" != "$b" ] && [ "$(printf '%s\n' "$a" "$b" | LC_ALL=C sort -V | sed -n '1p')" = "$a" ]
+  local a="${1#v}" b="${2#v}" sorted
+  # Why: callers use conditionals, which disable errexit inside this function.
+  sorted=$(printf '%s\n' "$1" "$2" | bash tools/semver-sort.sh) || exit 1
+  [ "${a%%+*}" != "${b%%+*}" ] && [ "${sorted%%$'\n'*}" = "$1" ]
 }
 
-# Why: reject invalid forced versions before creating either output file.
+# validate_forced_version: reject invalid forced versions before creating either output file.
 validate_forced_version() {
   local mod="$1" ver="$2" rest="$3" path latest newest major
   if [ -n "$rest" ] || ! [[ $ver =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
