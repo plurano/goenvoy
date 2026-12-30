@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -66,6 +67,16 @@ type spanPart struct {
 // lineMapper resolves a syntax.Word position in parsed shell code to a 1-based Markdown line number.
 type lineMapper func(*syntax.Word) int
 
+// fallbackLookahead bounds the additional lines parsed after an incomplete logical command.
+const fallbackLookahead = 64
+
+// fallbackParser holds the lines of one block for bounded line parsing.
+type fallbackParser struct {
+	lines  []string
+	parser *syntax.Parser
+	shell  bool
+}
+
 // makeTimeout bounds the make database dump execution.
 const makeTimeout = 60 * time.Second
 
@@ -77,6 +88,12 @@ const maxMakeStderr = 512
 
 // makeListGoal names the stdin goal with an empty recipe so no Makefile recipe runs.
 const makeListGoal = "guiderefs-list-targets"
+
+// probeName matches the target names that a probe rule can hold without quoting.
+var probeName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./+@,-]*$`)
+
+// ruleConflict matches make's refusal of a double-colon rule for a name that has a rule with one colon.
+var ruleConflict = regexp.MustCompile("target file [`'](.+)' has both : and :: entries")
 
 // makeEntry holds the properties parsed from one entry in GNU Make's # Files database section.
 type makeEntry struct {
@@ -97,8 +114,11 @@ func makeTargets(ctx context.Context, dir string, files []string) (map[string]bo
 	if err != nil {
 		return nil, err
 	}
-	targets, err := parseMakeDatabase(db)
+	targets, unclear, err := parseMakeDatabase(db)
 	if err != nil {
+		return nil, err
+	}
+	if err := addEmptyRules(ctx, dir, targets, unclear); err != nil {
 		return nil, err
 	}
 	if len(targets) == 0 {
@@ -107,25 +127,53 @@ func makeTargets(ctx context.Context, dir string, files []string) (map[string]bo
 	return targets, nil
 }
 
+// addEmptyRules adds the names of unclear that have a rule to targets; make refuses a double-colon rule for such a name and accepts it for one that only .PHONY lists.
+func addEmptyRules(ctx context.Context, dir string, targets map[string]bool, unclear []string) error {
+	unclear = slices.DeleteFunc(slices.Clone(unclear), func(name string) bool { return !probeName.MatchString(name) })
+	for range unclear {
+		var rules strings.Builder
+		for _, name := range unclear {
+			rules.WriteString(name + ":: ;\n")
+		}
+		_, stderr, err := runMake(ctx, dir, rules.String())
+		if err == nil {
+			return nil
+		}
+		match := ruleConflict.FindStringSubmatch(stderr)
+		if match == nil || !slices.Contains(unclear, match[1]) {
+			return err
+		}
+		targets[match[1]] = true
+		unclear = slices.DeleteFunc(unclear, func(name string) bool { return name == match[1] })
+	}
+	return nil
+}
+
 // runMakeDatabase runs GNU Make in dir to print its rule database; only $(shell) calls and rules that remake an included file still run.
 func runMakeDatabase(ctx context.Context, dir string) (string, error) {
+	db, _, err := runMake(ctx, dir, "")
+	return db, err
+}
+
+// runMake runs GNU Make in dir with rules read after the root Makefile and returns its output and error output.
+func runMake(ctx context.Context, dir, rules string) (stdout, stderrText string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, makeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "make", "-pRrnq", "-f", "Makefile", "-f", "-", makeListGoal)
 	cmd.Dir = dir
 	cmd.Env = makeEnv(os.Environ())
-	cmd.Stdin = strings.NewReader(makeListGoal + ": ;\n")
+	cmd.Stdin = strings.NewReader(makeListGoal + ": ;\n" + rules)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = makeWaitDelay
 	out, err := cmd.Output()
 	if err != nil {
 		if msg := makeStderrText(stderr.String()); msg != "" {
-			return "", fmt.Errorf("make: %w: %s", err, msg)
+			return "", stderr.String(), fmt.Errorf("make: %w: %s", err, msg)
 		}
-		return "", fmt.Errorf("make: %w", err)
+		return "", stderr.String(), fmt.Errorf("make: %w", err)
 	}
-	return string(out), nil
+	return string(out), stderr.String(), nil
 }
 
 // makeEnv strips inherited make and locale variables from environ and appends LC_ALL=C.
@@ -156,28 +204,35 @@ func makeStderrText(text string) string {
 	return text[:min(len(text), maxMakeStderr)]
 }
 
-// parseMakeDatabase extracts defined rule target names from the # Files section of GNU Make's database output.
-func parseMakeDatabase(db string) (map[string]bool, error) {
+// parseMakeDatabase extracts defined rule target names from the # Files section of GNU Make's database output, and the names whose entry fits both an empty rule and a bare .PHONY listing.
+func parseMakeDatabase(db string) (targets map[string]bool, unclear []string, err error) {
 	lines := strings.Split(strings.ReplaceAll(db, "\r\n", "\n"), "\n")
 	start := findFilesSection(lines)
 	if start < 0 {
-		return nil, errors.New("make database lacks # Files section")
+		return nil, nil, errors.New("make database lacks # Files section")
 	}
-	targets := make(map[string]bool)
+	targets = make(map[string]bool)
+	record := func(entry *makeEntry) {
+		if name, ok := entry.targetName(); ok {
+			targets[name] = true
+		} else if entry.isUnclear() {
+			unclear = append(unclear, entry.name)
+		}
+	}
 	var entry makeEntry
 	for _, line := range lines[start:] {
 		if strings.HasPrefix(line, "# files hash-table stats") {
-			recordMakeEntry(targets, &entry)
-			return targets, nil
+			record(&entry)
+			return targets, unclear, nil
 		}
 		if line == "" {
-			recordMakeEntry(targets, &entry)
+			record(&entry)
 			entry = makeEntry{}
 			continue
 		}
 		entry.addLine(line)
 	}
-	return nil, errors.New("make database lacks # files hash-table stats footer")
+	return nil, nil, errors.New("make database lacks # files hash-table stats footer")
 }
 
 // findFilesSection returns the line index right after "# Files", or -1 when that header is absent.
@@ -188,13 +243,6 @@ func findFilesSection(lines []string) int {
 		}
 	}
 	return -1
-}
-
-// recordMakeEntry adds entry's target name to targets when entry describes a defined rule target.
-func recordMakeEntry(targets map[string]bool, entry *makeEntry) {
-	if name, ok := entry.targetName(); ok {
-		targets[name] = true
-	}
 }
 
 // addLine updates e with one non-empty line from a # Files database entry.
@@ -240,13 +288,15 @@ func (e *makeEntry) addComment(line string) {
 
 // targetName returns the defined target name of e and whether e counts as a Makefile rule target.
 func (e *makeEntry) targetName() (string, bool) {
-	if !e.hasName || e.notTarget || isIgnoredMakeTarget(e.name) {
-		return "", false
-	}
-	if e.isPhony && !e.hasPrereqs && !e.hasRecipe {
+	if !e.hasName || e.notTarget || isIgnoredMakeTarget(e.name) || e.isUnclear() {
 		return "", false
 	}
 	return e.name, true
+}
+
+// isUnclear reports whether e fits both a .PHONY target with an empty rule and a name that only .PHONY lists.
+func (e *makeEntry) isUnclear() bool {
+	return e.hasName && !e.notTarget && e.isPhony && !e.hasPrereqs && !e.hasRecipe
 }
 
 // isIgnoredMakeTarget reports whether name is a synthetic or meta target in GNU Make's database.
@@ -347,7 +397,7 @@ func blockMakeTargets(segments *text.Segments, source []byte, lineStarts []int, 
 			}, &dirChanged)
 		}
 	}
-	return fallbackLineTargets(lines, lineNums, shParser)
+	return fallbackLineTargets(lines, lineNums, shParser, shell)
 }
 
 // hasMultilineQuote reports whether a bounded parsed shell file holds a quote spanning source lines.
@@ -368,30 +418,125 @@ func hasMultilineQuote(file *syntax.File, maxNodes int) bool {
 	return false
 }
 
-// fallbackLineTargets groups backslash-continued lines of a failed block and collects targets until a directory change.
-func fallbackLineTargets(lines []string, lineNums []int, shParser *syntax.Parser) []targetRef {
+// fallbackLineTargets groups logical commands and bounded data regions of a failed block until a directory change.
+func fallbackLineTargets(lines []string, lineNums []int, shParser *syntax.Parser, shell bool) []targetRef {
 	var refs []targetRef
 	dirChanged := false
+	reader := fallbackParser{lines: lines, parser: shParser, shell: shell}
 	start := 0
 	for range lines {
 		if start >= len(lines) {
 			break
 		}
 		end := logicalCommandEnd(lines, start)
-		joined := strings.Join(lines[start:end], "\n")
-		cmdLines := lineNums[start:end]
-		start = end
-		file, err := shParser.Parse(strings.NewReader(joined), "")
-		if err != nil {
+		file, next := reader.parse(start, end)
+		if file == nil {
 			// Why: a command such as `(cd web` moves the commands after it although it does not parse.
-			dirChanged = dirChanged || dirCommand.MatchString(joined)
+			dirChanged = dirChanged || dirCommand.MatchString(strings.Join(lines[start:end], "\n"))
+			start = next
 			continue
 		}
+		cmdLines := lineNums[start:next]
+		start = next
 		refs = append(refs, collectFileTargets(file, func(word *syntax.Word) int {
 			return blockWordLine(word, cmdLines)
 		}, &dirChanged)...)
 	}
 	return refs
+}
+
+// parse returns the file of one logical command, nil when it does not parse, and the index of the next unread line.
+func (p fallbackParser) parse(start, end int) (*syntax.File, int) {
+	code := strings.Join(p.lines[start:end], "\n")
+	file, err := p.parser.Parse(strings.NewReader(code), "")
+	var open *syntax.Redirect
+	if !syntax.IsIncomplete(err) {
+		if err != nil {
+			return nil, end
+		}
+		open = openHeredoc(file, len(code)*4+8)
+		if open == nil {
+			return file, end
+		}
+	}
+	joined, next := p.extend(start, end, open)
+	if next == end && err == nil {
+		return file, end
+	}
+	return joined, next
+}
+
+// extend reads one command of at most fallbackLookahead further lines and rejects multiline prose quotes in blocks not marked as shell.
+func (p fallbackParser) extend(start, end int, open *syntax.Redirect) (*syntax.File, int) {
+	reader := &lineReader{lines: p.lines[start:min(len(p.lines), end+fallbackLookahead)]}
+	file := p.firstCommand(reader)
+	if file != nil {
+		maxNodes := reader.size*4 + 8
+		open = openHeredoc(file, maxNodes)
+		if open == nil && !p.shell && hasMultilineQuote(file, maxNodes) {
+			return nil, end
+		}
+	}
+	if open != nil {
+		// Why: the shell reads the lines after an open here-document as data, not as commands.
+		return nil, len(p.lines)
+	}
+	if file == nil {
+		return nil, end
+	}
+	return file, start + reader.next
+}
+
+// firstCommand returns the statements up to the first line end that completes them, nil when none does.
+func (p fallbackParser) firstCommand(reader io.Reader) *syntax.File {
+	for stmts, err := range p.parser.InteractiveSeq(reader) {
+		if err != nil {
+			return nil
+		}
+		if !p.parser.Incomplete() {
+			return &syntax.File{Stmts: stmts}
+		}
+	}
+	return nil
+}
+
+// lineReader hands out one line per Read, so that a parser stops at the line that completes a command.
+type lineReader struct {
+	lines []string
+	rest  string
+	next  int
+	size  int
+}
+
+// Read copies the rest of the current line, or the next line with its newline.
+func (r *lineReader) Read(buf []byte) (int, error) {
+	if r.rest == "" {
+		if r.next >= len(r.lines) {
+			return 0, io.EOF
+		}
+		r.rest = r.lines[r.next] + "\n"
+		r.next++
+		r.size += len(r.rest)
+	}
+	n := copy(buf, r.rest)
+	r.rest = r.rest[n:]
+	return n, nil
+}
+
+// openHeredoc returns the first here-document without a closing word in a bounded parsed file.
+func openHeredoc(file *syntax.File, maxNodes int) *syntax.Redirect {
+	visited := 0
+	for node := range syntax.Preorder(file) {
+		if visited >= maxNodes {
+			break
+		}
+		visited++
+		redirect, ok := node.(*syntax.Redirect)
+		if ok && (redirect.Op == syntax.Hdoc || redirect.Op == syntax.DashHdoc) && !redirect.ClosePos.IsValid() {
+			return redirect
+		}
+	}
+	return nil
 }
 
 // logicalCommandEnd returns the exclusive ending line index of the logical command starting at start.
@@ -661,7 +806,8 @@ func stepMakeArg(arg *syntax.Word, pending pendingKind, lineOf lineMapper) (targ
 	}
 	val, static := staticWord(arg)
 	if !static {
-		return targetRef{}, false, pendingNone, isDynamicOptionOperand(arg)
+		nextPending, ok := dynamicOptionOperand(arg)
+		return targetRef{}, false, nextPending, ok
 	}
 	if strings.HasPrefix(val, "-") {
 		nextPending, ok := parseMakeFlag(val)
@@ -706,6 +852,16 @@ func staticWordPrefix(word *syntax.Word) string {
 		}
 	}
 	return prefix.String()
+}
+
+// dynamicOptionOperand preserves optional operand states and refuses a possibly empty required attached operand.
+func dynamicOptionOperand(word *syntax.Word) (pendingKind, bool) {
+	if !isDynamicOptionOperand(word) {
+		return pendingNone, false
+	}
+	// Why: a long option reaches the default case, because its operand is attached with "=".
+	pending, _ := parseShortFlag(staticWordPrefix(word))
+	return pending, pending != pendingRequired
 }
 
 // isDynamicOptionOperand reports whether a dynamic word is an allowed option with an attached dynamic operand.
