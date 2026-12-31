@@ -955,6 +955,24 @@ type customTransportTestCase struct {
 	wantIs       error
 }
 
+// assertRedactedURLError checks that uerr carries apikey=REDACTED and omits raw and escaped keys.
+func assertRedactedURLError(t *testing.T, uerr *url.Error, key string) {
+	t.Helper()
+	if !strings.Contains(uerr.URL, "apikey=REDACTED") {
+		t.Errorf("uerr.URL missing apikey=REDACTED: %q", uerr.URL)
+	}
+	uerrStr := uerr.Error()
+	if !strings.Contains(uerrStr, "apikey=REDACTED") {
+		t.Errorf("uerr.Error() missing apikey=REDACTED: %q", uerrStr)
+	}
+	if strings.Contains(uerrStr, key) {
+		t.Errorf("uerr.Error() leaked raw key: %q", uerrStr)
+	}
+	if strings.Contains(uerrStr, url.QueryEscape(key)) {
+		t.Errorf("uerr.Error() leaked escaped key: %q", uerrStr)
+	}
+}
+
 // runCustomTransportErrorCase executes a custom transport error case and verifies redaction.
 func runCustomTransportErrorCase(t *testing.T, tc customTransportTestCase, key string) {
 	t.Helper()
@@ -974,16 +992,7 @@ func runCustomTransportErrorCase(t *testing.T, tc customTransportTestCase, key s
 	if !errors.As(err, &uerr) {
 		t.Fatalf("expected *url.Error, got %T", err)
 	}
-	if !strings.Contains(uerr.URL, "apikey=REDACTED") {
-		t.Errorf("uerr.URL missing apikey=REDACTED: %q", uerr.URL)
-	}
-	uerrStr := uerr.Error()
-	if strings.Contains(uerrStr, key) {
-		t.Errorf("uerr.Error() leaked raw key: %q", uerrStr)
-	}
-	if strings.Contains(uerrStr, url.QueryEscape(key)) {
-		t.Errorf("uerr.Error() leaked escaped key: %q", uerrStr)
-	}
+	assertRedactedURLError(t, uerr, key)
 	if tc.checkTimeout && !uerr.Timeout() {
 		t.Errorf("uerr.Timeout() = false, want true")
 	}
@@ -1142,10 +1151,14 @@ func TestAPIErrorBodyRedactsAPIKey(t *testing.T) {
 	if apiErr.StatusCode != http.StatusInternalServerError {
 		t.Errorf("StatusCode = %d, want 500", apiErr.StatusCode)
 	}
-	if want := "bad request /api/v2.0/indexers?apikey=REDACTED&configured=true key=REDACTED"; apiErr.Body != want {
-		t.Errorf("apiErr.Body = %q, want %q", apiErr.Body, want)
+	const wantBody = "bad request /api/v2.0/indexers?apikey=REDACTED&configured=true key=REDACTED"
+	if apiErr.Body != wantBody {
+		t.Errorf("apiErr.Body = %q, want %q", apiErr.Body, wantBody)
 	}
 	errMsg := err.Error()
+	if wantErr := "jackett: HTTP 500: " + wantBody; errMsg != wantErr {
+		t.Errorf("err.Error() = %q, want %q", errMsg, wantErr)
+	}
 	if strings.Contains(errMsg, secretKey) {
 		t.Errorf("err.Error() leaked raw key: %q", errMsg)
 	}

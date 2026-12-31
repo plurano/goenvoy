@@ -1,5 +1,6 @@
+// Deprecated: use github.com/plurano/goenvoy/metadata/anime/anidb instead.
 module github.com/golusoris/goenvoy/metadata/anime/anidb
 
 go 1.26.12
 
-require github.com/golusoris/goenvoy/metadata v1.4.5
+require github.com/golusoris/goenvoy/metadata v1.4.7

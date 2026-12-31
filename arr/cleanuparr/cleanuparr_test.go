@@ -1170,6 +1170,9 @@ func TestGetArrConfig_Success(t *testing.T) {
 			if err != nil {
 				t.Fatalf("json.Marshal failed: %v", err)
 			}
+			if !strings.Contains(string(marshaled), tt.instName) {
+				t.Fatalf("marshaled config missing instance name %q: %s", tt.instName, string(marshaled))
+			}
 			if strings.Contains(string(marshaled), secretAPIKeyToLeak) {
 				t.Fatalf("security violation: secret apiKey found in decoded struct JSON: %s", string(marshaled))
 			}

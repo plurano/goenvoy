@@ -1,42 +1,20 @@
 <!-- markdownlint-disable MD013 MD023 MD033 MD036 MD041 -->
-<!-- A centred header needs inline HTML, a banner image, indented headings and
-     badge lines past 80 columns, so those five rules are off for this file.
-     Same directive style as docs/adr/0000-template.md. The prose below still
-     wraps at 80. -->
-<div align="center">
+<img src="docs/assets/goenvoy-readme-banner.svg" alt="goenvoy — pure-stdlib Go client libraries for media automation, metadata, and download APIs" height="120" />
 
-  <img src="docs/assets/goenvoy-readme-banner.svg" alt="goenvoy — pure-stdlib Go client libraries for media automation, metadata, and download APIs" height="120" />
+# goenvoy
 
-  <!-- README-STANDARD badge block: one group, fixed order (docs/README-STANDARD.md) -->
-  <!-- 1 release/version -->
-  [![Release](https://img.shields.io/badge/Release-Releases-3b82f6?style=for-the-badge&labelColor=111a35)](https://github.com/plurano/goenvoy/releases)
-  [![Go](https://img.shields.io/badge/Go-1.26+-06b6d4?style=for-the-badge&logo=go&logoColor=white&labelColor=111a35)](https://go.dev)
-  <!-- 3 security/scorecard -->
-  [![OpenSSF Scorecard](https://img.shields.io/badge/OpenSSF-Scorecard-06b6d4?style=for-the-badge&labelColor=111a35)](https://scorecard.dev/viewer/?uri=github.com/plurano/goenvoy)
-  [![OpenSSF Best Practices](https://img.shields.io/badge/OpenSSF-Best_Practices-06b6d4?style=for-the-badge&labelColor=111a35)](https://www.bestpractices.dev/projects/15901)
-  [![Codacy](https://img.shields.io/badge/Codacy-dashboard-06b6d4?style=for-the-badge&labelColor=111a35&logo=codacy&logoColor=white)](https://app.codacy.com/gh/plurano/goenvoy/dashboard)
-  [![CodeRabbit](https://img.shields.io/badge/Reviews-CodeRabbit-8b5cf6?style=for-the-badge&logo=coderabbit&logoColor=white&labelColor=111a35)](https://coderabbit.ai)
-  <!-- 4 standards -->
-  [![HISS-21](https://img.shields.io/badge/Standards-HISS--21-06b6d4?style=for-the-badge&logo=nasa&labelColor=111a35)](AGENTS.md)
-  [![Power of 10](https://img.shields.io/badge/NASA_JPL-Power_of_10-3b82f6?style=for-the-badge&logo=nasa&labelColor=111a35)](docs/principles.md)
-  [![Conventional Commits](https://img.shields.io/badge/Commits-Conventional-8b5cf6?style=for-the-badge&logo=conventionalcommits&logoColor=white&labelColor=111a35)](CONTRIBUTING.md)
-  <!-- 5 licence -->
-  [![License](https://img.shields.io/badge/License-MIT-3b82f6?style=for-the-badge&labelColor=111a35)](LICENSE)
-  <!-- 6 support -->
-  [![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub-8b5cf6?style=for-the-badge&logo=githubsponsors&logoColor=white&labelColor=111a35)](https://github.com/sponsors/lusoris)
-  [![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-8b5cf6?style=for-the-badge&logo=kofi&logoColor=white&labelColor=111a35)](https://ko-fi.com/lusoris)
-  [![Discord](https://img.shields.io/badge/Discord-join-8b5cf6?style=for-the-badge&labelColor=111a35&logo=discord&logoColor=white)](https://discord.gg/xrNmh56vb7)
+Use Go’s standard library to talk to media servers, metadata providers and
+download clients.
 
-  **Pure-stdlib Go client libraries for media automation, metadata, and download APIs**
+[![Release](https://img.shields.io/badge/Release-Releases-3b82f6?style=for-the-badge&labelColor=111a35)](https://github.com/plurano/goenvoy/releases)
+[![Go](https://img.shields.io/badge/Go-1.26+-06b6d4?style=for-the-badge&logo=go&logoColor=white&labelColor=111a35)](https://go.dev)
+[![License](https://img.shields.io/badge/License-MIT-3b82f6?style=for-the-badge&labelColor=111a35)](LICENSE)
 
-  *71 modules covering 63+ services in a multi-module monorepo with zero external dependencies*
+**[Install a client](#install)** · [Browse the guides](https://plurano.github.io/goenvoy/)
+· [Find a service](#at-a-glance)
 
-</div>
-
-goenvoy is a collection of Go client libraries for media automation, metadata,
-and download service APIs — 71 modules covering 63+ services. Designed as a
-multi-module monorepo, it allows importing only what you need, from a single
-library to an entire category, using only Go's standard library.
+Choose from 71 modules covering 63+ services. Each client is a separate Go
+module, so you can install the Sonarr client without pulling in the others.
 
 The name **goenvoy** combines **Go** and **envoy** — a messenger sent to deal
 with another party on someone's behalf, which is the role each module plays for
@@ -69,16 +47,16 @@ one service API. It is pronounced "go-EN-voy" (/ɡoʊ ˈɛnvɔɪ/).
 
 ### Install
 
-Import a specific service library:
+In a Go module, install the Sonarr client used in the example below.
 
-```go
+```sh
 go get github.com/golusoris/goenvoy/arr/sonarr
 ```
 
-Or import shared category types:
+For the shared types alone, install the v2 module.
 
-```go
-go get github.com/golusoris/goenvoy/arr
+```sh
+go get github.com/golusoris/goenvoy/arr/v2
 ```
 
 ### Usage
@@ -251,6 +229,10 @@ make fmt-all
 
 ## Support
 
+[![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub-8b5cf6?style=for-the-badge&logo=githubsponsors&logoColor=white&labelColor=111a35)](https://github.com/sponsors/lusoris)
+[![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-8b5cf6?style=for-the-badge&logo=kofi&logoColor=white&labelColor=111a35)](https://ko-fi.com/lusoris)
+[![Discord](https://img.shields.io/badge/Discord-join-8b5cf6?style=for-the-badge&labelColor=111a35&logo=discord&logoColor=white)](https://discord.gg/xrNmh56vb7)
+
 If goenvoy saves you time, you can support maintenance through
 [GitHub Sponsors](https://github.com/sponsors/lusoris) or
 [Ko-fi](https://ko-fi.com/lusoris).
@@ -273,6 +255,14 @@ goenvoy is an original multi-module Go library collection released under the
 are tracked in [docs/upstream/](docs/upstream/).
 
 ## Standards and governance
+
+[![OpenSSF Scorecard](https://img.shields.io/badge/OpenSSF-Scorecard-06b6d4?style=for-the-badge&labelColor=111a35)](https://scorecard.dev/viewer/?uri=github.com/plurano/goenvoy)
+[![OpenSSF Best Practices](https://img.shields.io/badge/OpenSSF-Best_Practices-06b6d4?style=for-the-badge&labelColor=111a35)](https://www.bestpractices.dev/projects/15901)
+[![Codacy](https://img.shields.io/badge/Codacy-dashboard-06b6d4?style=for-the-badge&labelColor=111a35&logo=codacy&logoColor=white)](https://app.codacy.com/gh/plurano/goenvoy/dashboard)
+[![CodeRabbit](https://img.shields.io/badge/Reviews-CodeRabbit-8b5cf6?style=for-the-badge&logo=coderabbit&logoColor=white&labelColor=111a35)](https://coderabbit.ai)
+[![HISS-21](https://img.shields.io/badge/Standards-HISS--21-06b6d4?style=for-the-badge&logo=nasa&labelColor=111a35)](AGENTS.md)
+[![Power of 10](https://img.shields.io/badge/NASA_JPL-Power_of_10-3b82f6?style=for-the-badge&logo=nasa&labelColor=111a35)](docs/principles.md)
+[![Conventional Commits](https://img.shields.io/badge/Commits-Conventional-8b5cf6?style=for-the-badge&logo=conventionalcommits&logoColor=white&labelColor=111a35)](CONTRIBUTING.md)
 
 - Pure stdlib ([ADR-0001](docs/adr/0001-pure-stdlib.md)), enforced in CI by
   `depguard`.

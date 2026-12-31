@@ -104,6 +104,9 @@ func TestDoRequestCreateRequestRedactsAPIKey(t *testing.T) {
 	if !strings.HasPrefix(errMsg, "jackett: create request: ") {
 		t.Errorf("err.Error() = %q, want prefix %q", errMsg, "jackett: create request: ")
 	}
+	if !strings.Contains(errMsg, "http://[::1%zz]/x") {
+		t.Errorf("err.Error() = %q, want redacted URL path", errMsg)
+	}
 	if strings.Contains(errMsg, key) {
 		t.Errorf("err.Error() leaked raw key: %q", errMsg)
 	}

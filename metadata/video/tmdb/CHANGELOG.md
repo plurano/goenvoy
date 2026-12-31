@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.3.11](https://github.com/plurano/goenvoy/compare/metadata/video/tmdb/v1.3.10...metadata/video/tmdb/v1.3.11) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** update goenvoy modules ([#588](https://github.com/plurano/goenvoy/issues/588)) ([35559a3](https://github.com/plurano/goenvoy/commit/35559a3b62b7ebd62602b76e6497fcec0e004d6a))
+
+## [1.3.10](https://github.com/plurano/goenvoy/compare/metadata/video/tmdb/v1.3.9...metadata/video/tmdb/v1.3.10) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** update goenvoy modules ([#511](https://github.com/plurano/goenvoy/issues/511)) ([d751486](https://github.com/plurano/goenvoy/commit/d751486bfb8a18bcdce5d6958faadc7b1c946108))
+* mark the old module paths deprecated ([#576](https://github.com/plurano/goenvoy/issues/576)) ([e58c7b6](https://github.com/plurano/goenvoy/commit/e58c7b62c9bf92ba51bb8068353a2033ed82ad30))
+
 ## [1.3.9](https://github.com/plurano/goenvoy/compare/metadata/video/tmdb/v1.3.8...metadata/video/tmdb/v1.3.9) (2026-12-22)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.4](https://github.com/plurano/goenvoy/compare/mediaserver/v1.3.3...mediaserver/v1.3.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* mark the old module paths deprecated ([#576](https://github.com/plurano/goenvoy/issues/576)) ([e58c7b6](https://github.com/plurano/goenvoy/commit/e58c7b62c9bf92ba51bb8068353a2033ed82ad30))
+
 ## [1.3.3](https://github.com/plurano/goenvoy/compare/mediaserver/v1.3.2...mediaserver/v1.3.3) (2026-12-22)
 
 

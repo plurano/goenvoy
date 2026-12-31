@@ -531,35 +531,3 @@ func (c *Client) InitiateQuickConnect(ctx context.Context) (*QuickConnectResult,
 	}
 	return &result, nil
 }
-
-// GetQuickConnectState checks the state of an initiated Quick Connect session.
-func (c *Client) GetQuickConnectState(ctx context.Context, secret string) (*QuickConnectResult, error) {
-	if strings.TrimSpace(secret) == "" {
-		return nil, fmt.Errorf("jellyfin: get quick connect state: %w", ErrEmptySecret)
-	}
-	data, err := c.get(ctx, "/QuickConnect/Connect", url.Values{"secret": {secret}})
-	if err != nil {
-		return nil, err
-	}
-	var result QuickConnectResult
-	if err := json.Unmarshal(data, &result); err != nil {
-		return nil, fmt.Errorf("jellyfin: decode quick connect result: %w", err)
-	}
-	return &result, nil
-}
-
-// AuthorizeQuickConnect authorizes an active Quick Connect session.
-func (c *Client) AuthorizeQuickConnect(ctx context.Context, code, userID string) (bool, error) {
-	if strings.TrimSpace(code) == "" {
-		return false, fmt.Errorf("jellyfin: authorize quick connect: %w", ErrEmptyCode)
-	}
-	q := url.Values{"code": {code}}
-	if userID != "" {
-		q.Set("userId", userID)
-	}
-	var authorized bool
-	if err := c.doRequest(ctx, http.MethodPost, "/QuickConnect/Authorize?"+q.Encode(), nil, &authorized); err != nil {
-		return false, err
-	}
-	return authorized, nil
-}
