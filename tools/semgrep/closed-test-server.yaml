@@ -78,21 +78,46 @@ rules:
     languages: [go]
     # Why: rule closed-test-server does not follow package-level variables.
     patterns:
-      - pattern-either:
-          - pattern: httptest.NewServer(...)
-          - pattern: httptest.NewTLSServer(...)
-          - pattern: httptest.NewUnstartedServer(...)
-          - pattern: "var $V *httptest.Server"
-          - pattern: "var $V []*httptest.Server"
-          - pattern: "var $V map[$K]*httptest.Server"
-          - pattern: "var $V [$N]*httptest.Server"
-          - pattern: "var $V *httptest.Server = $E"
-          - pattern: "var $V []*httptest.Server = $E"
-          - pattern: "var $V map[$K]*httptest.Server = $E"
-          - pattern: "var $V [$N]*httptest.Server = $E"
-          # Why: Semgrep matches a slice and a map literal with this pattern too
-          - pattern: "[$N]*httptest.Server{...}"
-          - pattern: "make([]*httptest.Server, ...)"
-          - pattern: "make(map[$K]*httptest.Server, ...)"
       - pattern-not-inside: func $F(...) { ... }
-      - pattern-not-inside: func(...) { ... }
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: httptest.NewServer(...)
+                  - pattern: httptest.NewTLSServer(...)
+                  - pattern: httptest.NewUnstartedServer(...)
+                  - pattern: "var $V *httptest.Server"
+                  - pattern: "var $V []*httptest.Server"
+                  - pattern: "var $V map[$K]*httptest.Server"
+                  - pattern: "var $V [$N]*httptest.Server"
+                  - pattern: "var $V *httptest.Server = $E"
+                  - pattern: "var $V []*httptest.Server = $E"
+                  - pattern: "var $V map[$K]*httptest.Server = $E"
+                  - pattern: "var $V [$N]*httptest.Server = $E"
+                  # Why: Semgrep matches a slice and a map literal with this pattern too
+                  - pattern: "[$N]*httptest.Server{...}"
+                  - pattern: "make([]*httptest.Server, ...)"
+                  - pattern: "make(map[$K]*httptest.Server, ...)"
+              - pattern-not-inside: func(...) { ... }
+          # Why: a literal called on the spot runs when the package starts; a stored, passed or returned one waits for its call
+          - patterns:
+              - pattern-either:
+                  - pattern: httptest.NewServer(...)
+                  - pattern: httptest.NewTLSServer(...)
+                  - pattern: httptest.NewUnstartedServer(...)
+                  - pattern: "[$N]*httptest.Server{...}"
+                  - pattern: "make([]*httptest.Server, ...)"
+                  - pattern: "make(map[$K]*httptest.Server, ...)"
+              - pattern-inside: func(...) { ... }(...)
+              - pattern-not-inside: "$W = func(...) { ... }"
+              - pattern-not-inside: "$G(..., func(...) { ... }, ...)"
+              - pattern-not-inside: return func(...) { ... }
+          # Why: a returned literal runs at once when its call follows directly
+          - patterns:
+              - pattern-either:
+                  - pattern: httptest.NewServer(...)
+                  - pattern: httptest.NewTLSServer(...)
+                  - pattern: httptest.NewUnstartedServer(...)
+                  - pattern: "[$N]*httptest.Server{...}"
+                  - pattern: "make([]*httptest.Server, ...)"
+                  - pattern: "make(map[$K]*httptest.Server, ...)"
+              - pattern-inside: func(...) { ... }(...)(...)

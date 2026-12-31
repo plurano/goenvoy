@@ -492,6 +492,160 @@ var packageLiteralServer = func() *httptest.Server {
 	return httptest.NewServer(nil)
 }
 
+// packageCalledServer returns a server from a literal called during initialization.
+var packageCalledServer = func() *httptest.Server {
+	// ruleid: package-level-test-server
+	return httptest.NewServer(nil)
+}()
+
+// packageCalledTLSServer returns a TLS server from a literal called during initialization.
+var packageCalledTLSServer = func() *httptest.Server {
+	// ruleid: package-level-test-server
+	return httptest.NewTLSServer(nil)
+}()
+
+// packageCalledUnstartedServer constructs a local server with a literal's handler argument.
+var packageCalledUnstartedServer = func(h http.Handler) *httptest.Server {
+	// srv holds the unstarted server returned during initialization.
+	// ruleid: package-level-test-server
+	srv := httptest.NewUnstartedServer(h)
+	return srv
+}(http.NotFoundHandler())
+
+// packageCalledServerURL holds the URL of a server constructed during initialization.
+var packageCalledServerURL = func() string {
+	// ruleid: package-level-test-server
+	return httptest.NewServer(nil).URL
+}()
+
+// packageCalledServerArgument passes a called literal's server to another function.
+var packageCalledServerArgument = func(srv *httptest.Server) *httptest.Server { return srv }(
+	func() *httptest.Server {
+		// ruleid: package-level-test-server
+		return httptest.NewServer(nil)
+	}(),
+)
+
+// packageNestedCalledServer constructs a server inside two immediately called literals.
+var packageNestedCalledServer = func() *httptest.Server {
+	return func() *httptest.Server {
+		// ruleid: package-level-test-server
+		return httptest.NewServer(nil)
+	}()
+}()
+
+// packageCalledReturnedServer calls a returned literal directly during initialization.
+var packageCalledReturnedServer = func() func() *httptest.Server {
+	return func() *httptest.Server {
+		// ruleid: package-level-test-server
+		return httptest.NewServer(nil)
+	}
+}()()
+
+// packageCalledReturnedForms opens or collects servers in a returned literal that is called directly.
+var packageCalledReturnedForms = func() func() int {
+	return func() int {
+		// ruleid: package-level-test-server
+		tlsServer := httptest.NewTLSServer(nil)
+		// ruleid: package-level-test-server
+		unstarted := httptest.NewUnstartedServer(nil)
+		// ruleid: package-level-test-server
+		list := [2]*httptest.Server{tlsServer, unstarted}
+		// ruleid: package-level-test-server
+		made := make([]*httptest.Server, len(list))
+		// ruleid: package-level-test-server
+		byName := make(map[string]*httptest.Server, len(made))
+		return len(byName)
+	}
+}()()
+
+// packageCalledServerSlice returns a server slice literal during initialization.
+var packageCalledServerSlice = func() []*httptest.Server {
+	// ruleid: package-level-test-server
+	return []*httptest.Server{nil}
+}()
+
+// packageCalledServerArray returns a server array literal during initialization.
+var packageCalledServerArray = func() [2]*httptest.Server {
+	// ruleid: package-level-test-server
+	return [2]*httptest.Server{}
+}()
+
+// packageCalledMadeSlice makes a server slice during initialization.
+var packageCalledMadeSlice = func() []*httptest.Server {
+	// ruleid: package-level-test-server
+	return make([]*httptest.Server, 1)
+}()
+
+// packageCalledMadeMap makes a server map during initialization.
+var packageCalledMadeMap = func() map[string]*httptest.Server {
+	// ruleid: package-level-test-server
+	return make(map[string]*httptest.Server)
+}()
+
+// packageFactoryList holds a factory in a list without calling it.
+var packageFactoryList = []func() *httptest.Server{
+	func() *httptest.Server {
+		// ok: package-level-test-server
+		return httptest.NewServer(nil)
+	},
+}
+
+// packageStoredNestedLiteral holds a factory whose nested call waits for the factory.
+var packageStoredNestedLiteral = func() *httptest.Server {
+	return func() *httptest.Server {
+		// ok: package-level-test-server
+		return httptest.NewServer(nil)
+	}()
+}
+
+// packageReturnedLiteral stores a returned literal without calling it.
+var packageReturnedLiteral = func() func() *httptest.Server {
+	return func() *httptest.Server {
+		// ok: package-level-test-server
+		return httptest.NewServer(nil)
+	}
+}()
+
+// packageAssignedLiteral assigns a factory inside a called literal without calling the factory.
+var packageAssignedLiteral = func() func() *httptest.Server {
+	// factory holds a function assigned after its declaration.
+	var factory func() *httptest.Server
+	factory = func() *httptest.Server {
+		// ok: package-level-test-server
+		return httptest.NewServer(nil)
+	}
+	return factory
+}()
+
+// packageShortAssignedLiteral declares a factory inside a called literal without calling the factory.
+var packageShortAssignedLiteral = func() func() *httptest.Server {
+	// factory holds a function declared with a short assignment.
+	factory := func() *httptest.Server {
+		// ok: package-level-test-server
+		return httptest.NewServer(nil)
+	}
+	return factory
+}()
+
+// packagePassedLiteral passes a factory inside a called literal without calling the factory.
+var packagePassedLiteral = func() func() *httptest.Server {
+	return func(factory func() *httptest.Server) func() *httptest.Server { return factory }(
+		func() *httptest.Server {
+			// ok: package-level-test-server
+			return httptest.NewServer(nil)
+		},
+	)
+}()
+
+// packageFunctionCalledLiteral calls a literal inside a normal function.
+func packageFunctionCalledLiteral() *httptest.Server {
+	return func() *httptest.Server {
+		// ok: package-level-test-server
+		return httptest.NewServer(nil)
+	}()
+}
+
 // packageLocalServer exercises a constructor and typed declaration inside a function.
 func packageLocalServer() {
 	// ok: package-level-test-server
