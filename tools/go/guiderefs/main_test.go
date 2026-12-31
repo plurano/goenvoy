@@ -165,6 +165,18 @@ func TestMakeDatabaseRun(t *testing.T) {
 			t.Fatalf("stat RAN after run: err = %v, want os.ErrNotExist", err)
 		}
 	})
+	t.Run("section_text_in_recipe", func(t *testing.T) {
+		t.Parallel()
+		makefile := "first:\n\t@printf x \\\n# files hash-table stats:\n\nbuild:\n\t@printf y \\\n# Files\n\nlast:\n\t@:\n"
+		dir := repo(t, withMakefileAndDoc(makefile, "`make first build last nope`"), nil)
+		assertRun(t, []string{"-root", dir}, "1 finding(s)", []string{"make target nope is not defined"})
+	})
+	t.Run("header_text_in_pattern_recipe", func(t *testing.T) {
+		t.Parallel()
+		makefile := "build:\n\t@:\nx/%.o:\n\t@printf x \\\n# Files\n\nlast:\n\t@:\n"
+		dir := repo(t, withMakefileAndDoc(makefile, "`make build last nope`"), nil)
+		assertRun(t, []string{"-root", dir}, "1 finding(s)", []string{"make target nope is not defined"})
+	})
 	t.Run("broken_makefile", func(t *testing.T) {
 		t.Parallel()
 		dir := repo(t, withMakefileAndDoc("ifeq (\nbuild:\n\t@echo ok\n", "`make nope`"), nil)
@@ -297,6 +309,16 @@ func parseRecipeTextCases() []parseDBCase {
 			name: "last_database_counts",
 			db:   "# Files\n\nold:\n#  recipe to execute (from 'Makefile', line 1):\n\t@:\n\n# files hash-table stats:\n# Files\n\nnew:\n#  recipe to execute (from 'gen.mk', line 1):\n\t@:\n\n# files hash-table stats:\n",
 			want: []string{"new"},
+		},
+		{
+			name: "header_text_in_recipe",
+			db:   "# Files\n\nbuild:\n#  recipe to execute (from 'Makefile', line 2):\n\t@printf x \\\n# Files\n\nother:\n#  recipe to execute (from 'Makefile', line 6):\n\t@:\n\n# files hash-table stats:\n",
+			want: []string{"build", "other"},
+		},
+		{
+			name: "footer_text_in_recipe",
+			db:   "# Files\n\nbuild:\n#  recipe to execute (from 'Makefile', line 2):\n\t@printf x \\\n# files hash-table stats:\n\nother:\n#  recipe to execute (from 'Makefile', line 6):\n\t@:\n\n# files hash-table stats:\n",
+			want: []string{"build", "other"},
 		},
 		{
 			name: "colon_in_target",
@@ -882,6 +904,23 @@ func TestFallbackQuoteGrowth(t *testing.T) {
 			)
 		})
 	}
+}
+
+// TestPlaceholderGrowth checks proportional work for one make command with many redirections.
+func TestPlaceholderGrowth(t *testing.T) {
+	t.Parallel()
+	const shortPairs = 1024
+	const longPairs = 16 * shortPairs
+	short := []byte("```sh\nmake nope" + strings.Repeat(" <in >out", shortPairs) + "\n```")
+	long := []byte("```sh\nmake nope" + strings.Repeat(" <in >out", longPairs) + "\n```")
+	want := []targetRef{{name: "nope", line: 2}}
+	if got := markdownMakeTargets(long); !slices.Equal(got, want) {
+		t.Fatalf("markdownMakeTargets = %v, want %v", got, want)
+	}
+	assertProportional(t, len(short), len(long),
+		func() { _ = markdownMakeTargets(short) },
+		func() { _ = markdownMakeTargets(long) },
+	)
 }
 
 // TestLedgerPathLongLine checks that one very long line of folder names costs time in proportion to its length.

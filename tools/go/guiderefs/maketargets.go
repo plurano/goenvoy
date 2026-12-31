@@ -223,8 +223,9 @@ func parseMakeDatabase(db string) (targets map[string]bool, unclear []string, er
 		}
 	}
 	var entry makeEntry
-	for _, line := range lines[start:] {
-		if strings.HasPrefix(line, "# files hash-table stats") {
+	entries := lines[start:]
+	for i, line := range entries {
+		if strings.HasPrefix(line, "# files hash-table stats") && !continuesRecipe(entries, i) {
 			record(&entry)
 			return targets, unclear, nil
 		}
@@ -241,11 +242,16 @@ func parseMakeDatabase(db string) (targets map[string]bool, unclear []string, er
 // findFilesSection returns the line index right after the last "# Files", or -1 when that header is absent; make prints one database per restart after it remade an included file, and only the last one is complete.
 func findFilesSection(lines []string) int {
 	for i, line := range slices.Backward(lines) {
-		if line == "# Files" {
+		if line == "# Files" && !continuesRecipe(lines, i) {
 			return i + 1
 		}
 	}
 	return -1
+}
+
+// continuesRecipe reports whether line i continues a recipe line that ends in a backslash; make prints that text unchanged, so it can read like a section mark.
+func continuesRecipe(lines []string, i int) bool {
+	return i > 0 && strings.HasSuffix(lines[i-1], `\`)
 }
 
 // addLine updates e with one non-empty line from a # Files database entry.
@@ -709,19 +715,18 @@ func holdsPlaceholder(stmt *syntax.Stmt, args []*syntax.Word) bool {
 	for _, r := range stmt.Redirs {
 		words = append(words, r.Word)
 	}
+	wordEnds := make(map[uint]bool, len(words))
+	for _, w := range words {
+		wordEnds[w.End().Offset()] = true
+	}
 	opened := false
 	for _, r := range stmt.Redirs {
-		if opened && strings.HasPrefix(r.Op.String(), ">") && touchesWordEnd(r, words) {
+		if opened && strings.HasPrefix(r.Op.String(), ">") && wordEnds[r.OpPos.Offset()] {
 			return true
 		}
 		opened = r.Op == syntax.RdrIn && r.OpPos.Offset()+1 == r.Word.Pos().Offset()
 	}
 	return false
-}
-
-// touchesWordEnd reports whether the operator of r starts right where one of words ends.
-func touchesWordEnd(r *syntax.Redirect, words []*syntax.Word) bool {
-	return slices.ContainsFunc(words, func(w *syntax.Word) bool { return w.End().Offset() == r.OpPos.Offset() })
 }
 
 // staticWord resolves word when it consists only of literals, single quotes, and double quotes around literals.
