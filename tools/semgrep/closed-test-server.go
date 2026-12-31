@@ -1046,3 +1046,146 @@ func cleanupSlicedServers(t *testing.T, servers []*httptest.Server) {
 		servers[1:][0].Close()
 	})
 }
+
+// closeSlicedAppendedServers closes a server through every slice form of a slice that append built.
+func closeSlicedAppendedServers(a, b, c int) {
+	srv := httptest.NewServer(nil)
+	servers := append([]*httptest.Server{}, srv)
+	// ruleid: closed-test-server
+	servers[a:b][0].Close()
+	// ruleid: closed-test-server
+	servers[a:][0].Close()
+	// ruleid: closed-test-server
+	servers[:b][0].Close()
+	// ruleid: closed-test-server
+	servers[:][0].Close()
+	// ruleid: closed-test-server
+	servers[a:b:c][0].Close()
+	// ruleid: closed-test-server
+	servers[:b:c][0].Close()
+}
+
+// closeSlicedAppendedServersOf closes a server after append to a typed slice and to a converted nil.
+func closeSlicedAppendedServersOf(srv *httptest.Server, base []*httptest.Server) {
+	servers := append(base, srv)
+	// ruleid: closed-test-server
+	servers[:1][0].Close()
+	fresh := append([]*httptest.Server(nil), srv)
+	// ruleid: closed-test-server
+	fresh[:1][0].Close()
+}
+
+// closeSlicedAppendedListeners closes a local listener through every slice form of a slice that append built.
+func closeSlicedAppendedListeners(a, b, c int) {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	listeners := append([]net.Listener{}, ln)
+	// ruleid: closed-test-server
+	listeners[a:b][0].Close()
+	// ruleid: closed-test-server
+	listeners[a:][0].Close()
+	// ruleid: closed-test-server
+	listeners[:b][0].Close()
+	// ruleid: closed-test-server
+	listeners[:][0].Close()
+	// ruleid: closed-test-server
+	listeners[a:b:c][0].Close()
+	// ruleid: closed-test-server
+	listeners[:b:c][0].Close()
+}
+
+// closeSlicedAppendedListenersOf closes a local listener after append to a typed slice and to a converted nil.
+func closeSlicedAppendedListenersOf() {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	base := []net.Listener{}
+	listeners := append(base, ln)
+	// ruleid: closed-test-server
+	listeners[:1][0].Close()
+	fresh := append([]net.Listener(nil), ln)
+	// ruleid: closed-test-server
+	fresh[:1][0].Close()
+}
+
+// closeSlicedListenersFilledOtherwise closes local listeners in slices and arrays that were filled in other ways.
+func closeSlicedListenersFilledOtherwise() {
+	var ln net.Listener
+	ln, _ = net.Listen("tcp", "127.0.0.1:0")
+	var declared = []net.Listener{ln}
+	// ruleid: closed-test-server
+	declared[:1][0].Close()
+	alias := ln
+	aliased := []net.Listener{alias}
+	// ruleid: closed-test-server
+	aliased[:1][0].Close()
+	made := make([]net.Listener, 1)
+	made[0] = ln
+	// ruleid: closed-test-server
+	made[:1][0].Close()
+	array := [2]net.Listener{ln}
+	// ruleid: closed-test-server
+	array[:1][0].Close()
+}
+
+// closeSlicedLoopListeners closes listeners that a loop opened and stored.
+func closeSlicedLoopListeners(t *testing.T) {
+	var listeners []net.Listener
+	for range 2 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		listeners = append(listeners, ln)
+	}
+	t.Cleanup(func() {
+		// ok: closed-test-server
+		listeners[1:][0].Close()
+	})
+	for _, l := range listeners[1:] {
+		// ruleid: closed-test-server
+		l.Close()
+	}
+}
+
+// closeWrappedListenerUnnamed closes a TLS listener that was never stored in a variable of its own.
+func closeWrappedListenerUnnamed(cfg *tls.Config) {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	// ruleid: closed-test-server
+	tls.NewListener(ln, cfg).Close()
+	listeners := []net.Listener{tls.NewListener(ln, cfg)}
+	// ruleid: closed-test-server
+	listeners[0].Close()
+}
+
+// closeSlicedFilesBesideListener closes appended and given files in a function that opens a listener.
+func closeSlicedFilesBesideListener(files []*os.File, extra *os.File) error {
+	_, err := net.Listen("tcp", "127.0.0.1:0")
+	// ok: closed-test-server
+	err = errors.Join(err, files[1:][0].Close())
+	more := append(files, extra)
+	// ok: closed-test-server
+	return errors.Join(err, more[1:][0].Close())
+}
+
+// closeSlicedAppendedGivenListeners closes a given listener that append put into a slice.
+func closeSlicedAppendedGivenListeners(other net.Listener) error {
+	listeners := append([]net.Listener{}, other)
+	// ok: closed-test-server
+	return listeners[:1][0].Close()
+}
+
+// closeSlicedParameterBesideListener shows a known false alarm: the closed listener was opened by the caller.
+func closeSlicedParameterBesideListener(t *testing.T, listeners []net.Listener) {
+	if _, err := net.Listen("tcp", "127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	// ruleid: closed-test-server
+	listeners[1:][0].Close()
+}
+
+// closeSlicedTwice shows a known limit: Semgrep loses the listener when a cut slice is cut again.
+func closeSlicedTwice() {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	first := append([]net.Listener{}, ln)[:1]
+	second := first[:1]
+	// todoruleid: closed-test-server
+	second[0].Close()
+}

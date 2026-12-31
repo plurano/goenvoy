@@ -11,9 +11,11 @@ rules:
       - pattern: $L = append($M, ..., $X, ...)
         from: $X
         to: $L
-      - pattern: $L = tls.NewListener($X, ...)
+      - patterns:
+          - pattern: $E
+          - pattern: tls.NewListener($X, ...)
         from: $X
-        to: $L
+        to: $E
       - patterns:
           - pattern: $E
           - pattern: append($M, ...)
@@ -73,15 +75,38 @@ rules:
               - pattern: "$M[$A:$B:$C]"
               - pattern: "$M[:$B:$C]"
           - pattern-inside: |
-              $L, $ERR := net.Listen(...)
+              $M = append(($S : []*httptest.Server), ...)
               ...
+      - patterns:
           - pattern-either:
-              - pattern-inside: |
-                  $M := []net.Listener{..., $L, ...}
-                  ...
-              - pattern-inside: |
-                  $M = append(..., $L, ...)
-                  ...
+              - pattern: "$M[$A:$B]"
+              - pattern: "$M[$A:]"
+              - pattern: "$M[:$B]"
+              - pattern: "$M[:]"
+              - pattern: "$M[$A:$B:$C]"
+              - pattern: "$M[:$B:$C]"
+          - pattern-inside: func $F(...) { $...BODY }
+          - metavariable-pattern:
+              metavariable: $...BODY
+              pattern: net.Listen(...)
+          - metavariable-pattern:
+              metavariable: $M
+              pattern: "($S : []net.Listener)"
+      - patterns:
+          - pattern-either:
+              - pattern: "$M[$A:$B]"
+              - pattern: "$M[$A:]"
+              - pattern: "$M[:$B]"
+              - pattern: "$M[:]"
+              - pattern: "$M[$A:$B:$C]"
+              - pattern: "$M[:$B:$C]"
+          - pattern-inside: func $F(...) { $...BODY }
+          - metavariable-pattern:
+              metavariable: $...BODY
+              pattern: net.Listen(...)
+          - pattern-inside: |
+              $M = append(($S : []net.Listener), ...)
+              ...
     pattern-sinks:
       - patterns:
           - pattern: $X.Close()
