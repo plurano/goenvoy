@@ -27,4 +27,4 @@
 - Sessions (`GET /api/sessions`, admin only, 404 otherwise; `server/controllers/SessionController.js`): 0-based `page`, `itemsPerPage` (server default 10), `sort` (server default `updatedAt`), `desc=1`, `user`. Rows = all users, playing + finished.
   - `GetSessions` = server default page: <= 10 rows, least recently updated first. Signature kept for callers.
   - `GetSessionsPage` = one page + total + page count.
-  - `GetAllSessions` = every page, 100 rows each, <= 1000 pages, `sort=createdAt`: `updatedAt` moves while a session plays, rows would jump pages. Duplicate IDs dropped. Repeated page, short total or bound hit -> `ErrIncompleteSessions`, never a partial list without error.
+  - `GetAllSessions` = every page, 100 rows each, <= 1000 pages, `sort=createdAt`: `updatedAt` moves while a session plays, rows would jump pages. Duplicate IDs dropped. Repeated page, falling total, short total or bound hit -> `ErrIncompleteSessions`, no rows. Limit: deletion + new session between two pages keep total -> 1 row can be missing, no error.

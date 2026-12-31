@@ -477,11 +477,13 @@ func (c *Client) GetSessionsPage(ctx context.Context, opts *SessionsOptions) (*S
 }
 
 // GetAllSessions reads the listening sessions of all users page by page, the oldest first (admin only).
-// It returns an error that wraps [ErrIncompleteSessions] when the server repeats a page, when the sessions
-// read are fewer than the total the server reports, or when more pages remain after 1000 pages of 100 sessions.
-// A session deleted during the read can hide another one; the total does not always show that.
+// It returns an error that wraps [ErrIncompleteSessions] when the server repeats a page, when the total
+// drops during the read, when the sessions read are fewer than the total, or when more pages remain after 1000
+// pages of 100 sessions. The total does not show a deletion when a new session arrives before the next page;
+// one session can then be missing from the result without an error.
 func (c *Client) GetAllSessions(ctx context.Context) ([]PlaybackSession, error) {
 	var all []PlaybackSession
+	total := 0
 	seen := make(map[string]struct{})
 	for page := range allSessionsMaxPages {
 		// Why: createdAt stays the same, while a session that is playing changes updatedAt and would move between pages.
@@ -491,9 +493,10 @@ func (c *Client) GetAllSessions(ctx context.Context) ([]PlaybackSession, error) 
 		}
 		known := len(all)
 		all = appendNewSessions(all, seen, resp.Sessions)
-		if len(resp.Sessions) > 0 && len(all) == known {
-			return nil, fmt.Errorf("audiobookshelf: get all sessions: page %d holds no new session: %w", page, ErrIncompleteSessions)
+		if err := checkSessionsPage(resp, page, len(all)-known, total); err != nil {
+			return nil, err
 		}
+		total = resp.Total
 		if len(resp.Sessions) > 0 && page+1 < resp.NumPages {
 			continue
 		}
@@ -503,6 +506,19 @@ func (c *Client) GetAllSessions(ctx context.Context) ([]PlaybackSession, error) 
 		return all, nil
 	}
 	return nil, fmt.Errorf("audiobookshelf: get all sessions: more than %d pages: %w", allSessionsMaxPages, ErrIncompleteSessions)
+}
+
+// checkSessionsPage returns an error when resp shows that the read cannot be complete: added is the number of
+// sessions that no earlier page held, total is the total of the page before.
+func checkSessionsPage(resp *SessionsPage, page, added, total int) error {
+	// Why: a deletion moves the later sessions one place forward, so one of them is on neither page.
+	if resp.Total < total {
+		return fmt.Errorf("audiobookshelf: get all sessions: total fell from %d to %d: %w", total, resp.Total, ErrIncompleteSessions)
+	}
+	if len(resp.Sessions) > 0 && added == 0 {
+		return fmt.Errorf("audiobookshelf: get all sessions: page %d holds no new session: %w", page, ErrIncompleteSessions)
+	}
+	return nil
 }
 
 // appendNewSessions appends the sessions of page whose ID is not in seen yet, and records them there.

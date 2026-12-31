@@ -209,6 +209,10 @@ func TestGetAllSessionsPages(t *testing.T) {
 				payload["numPages"] = 2
 			}
 		}, 101},
+		{"the last page is the last one the bound allows", func(page int, payload map[string]any) {
+			payload["total"], payload["numPages"] = 1000, 1000
+			payload["sessions"] = sessionRows(page, page+1)
+		}, 1000},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -267,6 +271,14 @@ func TestGetAllSessionsIncomplete(t *testing.T) {
 				payload["sessions"] = sessionRows(100, 101)
 			}
 		}, "audiobookshelf: get all sessions: read 101 of 150: not every session was read"},
+		{"a session is deleted during the read", 0, func(page int, payload map[string]any) {
+			payload["total"], payload["numPages"] = 150-page, 2
+			payload["sessions"] = sessionRows(page*101, 100+page*50)
+		}, "audiobookshelf: get all sessions: total fell from 150 to 149: not every session was read"},
+		{"a deletion leaves the last page empty", 0, func(page int, payload map[string]any) {
+			payload["total"], payload["numPages"] = 101-page, 2-page
+			payload["sessions"] = sessionRows(page*101, 100+page)
+		}, "audiobookshelf: get all sessions: total fell from 101 to 100: not every session was read"},
 		{"more pages than the bound", 0, func(page int, payload map[string]any) {
 			payload["total"], payload["numPages"] = page+2, page+2
 			payload["sessions"] = sessionRows(page, page+1)
