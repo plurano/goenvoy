@@ -106,13 +106,30 @@ release_message() {
   if [[ "$block" == *[a-zA-Z]* ]]; then printf '%s\n' "$block"; else printf '%s\n' "$TITLE"; fi
 }
 
-# is_breaking MESSAGE: true when a subject, also one of a nested commit, carries
-# "!", a line starts a BREAKING CHANGE footer, or BREAKING-CHANGE: stands
-# anywhere, as release-please reads it.
+# breaking_text TEXT: true when the subject of one commit message carries "!", a
+# line starts a BREAKING CHANGE footer, or BREAKING-CHANGE: stands anywhere
+# below the first line, as release-please reads it.
+breaking_text() {
+  # Why: [[:space:]] holds Unicode spaces that release-please takes as part of a type.
+  local subject=$'[^ \t\v\f\n():!]+(\\([^()]*\\))?!:' footer='BREAKING[ -]CHANGE(:| #)'
+  local start=$'(^|\n)[[:space:]]*' below=''
+  if [[ "$1" =~ ^[[:space:]]*[^[:space:]][^$'\n']*$'\n'(.*)$ ]]; then below="${BASH_REMATCH[1]}"; fi
+  [[ "$below" == *BREAKING-CHANGE:* || "$1" =~ $start($subject|$footer) ]]
+}
+
+# is_breaking MESSAGE: true when a nested commit of MESSAGE is breaking, or the
+# text left when release-please takes the nested commits out.
 is_breaking() {
-  local subject='[^[:space:]():!]+(\([^()]*\))?!:' footer='BREAKING[ -]CHANGE(:| #)'
-  local start=$'(^|\n|BEGIN_NESTED_COMMIT)[[:space:]]*'
-  [[ "$1" == *BREAKING-CHANGE:* || "$1" =~ $start($subject|$footer) ]]
+  # Why: release-please ends a line at a lone carriage return too.
+  local rest="${1//$'\r'/$'\n'}" outer part
+  outer="${rest%%BEGIN_NESTED_COMMIT*}"
+  while [[ "$rest" == *BEGIN_NESTED_COMMIT* ]]; do
+    rest="${rest#*BEGIN_NESTED_COMMIT}"
+    part="${rest%%BEGIN_NESTED_COMMIT*}"
+    if breaking_text "${part%%END_NESTED_COMMIT*}"; then return 0; fi
+    if [[ "$part" == *END_NESTED_COMMIT* ]]; then outer+="${part#*END_NESTED_COMMIT}"; fi
+  done
+  breaking_text "$outer"
 }
 
 # changed_modules: prints each manifest path that owns a changed file; the

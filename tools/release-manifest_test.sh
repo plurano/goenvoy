@@ -77,6 +77,8 @@ title_case() {
 OVERRIDE='Text\r\n\r\nBEGIN_COMMIT_OVERRIDE\r\nfix(two): keep it\r\n\r\nMigration: none\r\nEND_COMMIT_OVERRIDE\r\n'
 expect_output plain-title 'release title: not breaking' title_case 'fix(two): x!: y' '' b/two/x.go
 expect_output prose-footer-words 'release title: not breaking' title_case 'fix: a' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nThis is no BREAKING CHANGE: it only adds!: a field\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_output footer-in-title 'release title: not breaking' title_case 'fix: BREAKING-CHANGE: a' '' b/two/x.go
+expect_output footer-in-override-subject 'release title: not breaking' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\r\n\r\nfix: BREAKING-CHANGE: a\r\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_output override 'release title: not breaking' title_case 'fix(two)!: x' "$OVERRIDE" b/two/x.go
 expect_output next-major 'release title: breaking, 1 changed modules can take it' title_case 'fix!: x' '' c/next/x.go
 expect_output below-one 'release title: breaking, 1 changed modules can take it' title_case 'fix!: x' '' d/zero/x.go
@@ -90,11 +92,23 @@ expect_refusal one-of-two '1 of 2 changed modules' title_case 'feat!: x' '' c/ne
 expect_refusal breaking-override 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nfeat(two)!: b\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal footer-override 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nBREAKING CHANGE: b\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal footer-in-prose 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nSo no BREAKING-CHANGE: entry applies.\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal footer-after-return 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\r\rSo no BREAKING-CHANGE: b\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal subject-after-return 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\rfeat!: b\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal footer-number-sign 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nBREAKING CHANGE #1\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal footer-hyphen-number-sign 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nBREAKING-CHANGE #1\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal nested-commit 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a BEGIN_NESTED_COMMIT feat!: b END_NESTED_COMMIT\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal line-separator-in-type 'releases 3.0.0' title_case $'fix\u2028a!: x' '' b/two/x.go
+expect_refusal subject-after-nested 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nBEGIN_NESTED_COMMIT\nfix: a\nEND_NESTED_COMMIT feat!: b\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal footer-around-nested 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nBREAKING BEGIN_NESTED_COMMIT fix: b END_NESTED_COMMITCHANGE: c\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_output footer-in-nested-subject 'release title: not breaking' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\nBEGIN_NESTED_COMMIT fix: BREAKING-CHANGE: b END_NESTED_COMMIT\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal other-type 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nbuild-x2(two)!: a\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal no-break-space-override 'releases 3.0.0' title_case 'fix!: x' 'BEGIN_COMMIT_OVERRIDE\n\xc2\xa0\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal empty-override 'releases 3.0.0' title_case 'fix!: x' 'BEGIN_COMMIT_OVERRIDE\r\n\r\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal first-override-counts 'releases 3.0.0' title_case 'fix!: x' 'BEGIN_COMMIT_OVERRIDE\nBEGIN_COMMIT_OVERRIDE\nfix: a\nEND_COMMIT_OVERRIDE' b/two/x.go
+plant titled g/odd 2 example.test/g/odd/v2
+expect_refusal odd-version 'g/odd: version 2 is not X.Y.Z' title_case 'fix!: x' '' g/odd/x.go
+echo '{"packages":{}}' > "$WORK/empty/release-please-config.json"
+expect_refusal no-modules 'lists no module' "${SUT[@]}" title 'fix!: x' "$WORK/body.md" "$WORK/changed" "$WORK/empty"
 : > "$WORK/changed"
 expect_refusal no-changed-files 'lists no changed file' "${SUT[@]}" title 'fix!: x' "$WORK/body.md" "$WORK/changed" "$TITLED"
 expect_refusal unread-body 'cannot read' "${SUT[@]}" title 'fix!: x' "$WORK/absent" "$WORK/changed" "$TITLED"
