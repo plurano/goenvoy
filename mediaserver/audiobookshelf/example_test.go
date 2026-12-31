@@ -174,3 +174,33 @@ func ExampleClient_GetStatus() {
 	}
 	fmt.Printf("Initialized: %v\n", status.IsInit)
 }
+
+func ExampleClient_GetSessionsPage() {
+	client, err := audiobookshelf.New("http://localhost:13378", "your-token")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	page, err := client.GetSessionsPage(context.Background(), &audiobookshelf.SessionsOptions{
+		ItemsPerPage: 25,
+		Sort:         "updatedAt",
+		Desc:         true,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("%d of %d sessions, page %d of %d\n", len(page.Sessions), page.Total, page.Page+1, page.NumPages)
+}
+
+func ExampleClient_GetAllSessions() {
+	client, err := audiobookshelf.New("http://localhost:13378", "your-token")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	sessions, err := client.GetAllSessions(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("Sessions: %d\n", len(sessions))
+}

@@ -17,6 +17,9 @@ import (
 const (
 	defaultTimeout   = 30 * time.Second
 	defaultUserAgent = "goenvoy/0.0.1"
+
+	allSessionsPageSize = 100
+	allSessionsMaxPages = 1000
 )
 
 var (
@@ -32,6 +35,8 @@ var (
 	ErrEmptyEpisodes = errors.New("episodes must not be empty")
 	// ErrInvalidPodcastRequest is returned when a CreatePodcastRequest is nil or missing required fields.
 	ErrInvalidPodcastRequest = errors.New("podcast request requires libraryId, folderId, and path")
+	// ErrIncompleteSessions is returned when [Client.GetAllSessions] could not read every session.
+	ErrIncompleteSessions = errors.New("not every session was read")
 )
 
 // Option configures a [Client].
@@ -420,19 +425,96 @@ func (c *Client) GetCollections(ctx context.Context, libraryID string) ([]Collec
 
 // Sessions.
 
-// GetSessions returns active listening sessions.
+// GetSessions returns the page of listening sessions the server sends when no page is requested (admin only).
+// These are at most 10 sessions of all users, finished ones included, the least recently updated first.
+// Use [Client.GetAllSessions] for every session, or [Client.GetSessionsPage] for a chosen page
+// (server/controllers/SessionController.js, getAllWithUserData).
 func (c *Client) GetSessions(ctx context.Context) ([]PlaybackSession, error) {
-	data, err := c.get(ctx, "/sessions", nil)
+	resp, err := c.GetSessionsPage(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	var resp struct {
-		Sessions []PlaybackSession `json:"sessions"`
+	return resp.Sessions, nil
+}
+
+// values encodes the options as query parameters and leaves out every field at its zero value.
+func (o *SessionsOptions) values() url.Values {
+	if o == nil {
+		return nil
 	}
+	p := url.Values{}
+	if o.Page > 0 {
+		p.Set("page", strconv.Itoa(o.Page))
+	}
+	if o.ItemsPerPage > 0 {
+		p.Set("itemsPerPage", strconv.Itoa(o.ItemsPerPage))
+	}
+	if o.Sort != "" {
+		p.Set("sort", o.Sort)
+	}
+	if o.Desc {
+		p.Set("desc", "1")
+	}
+	if o.UserID != "" {
+		p.Set("user", o.UserID)
+	}
+	return p
+}
+
+// GetSessionsPage returns one page of listening sessions with the total and the page count (admin only).
+// Without options the server sends the first 10 sessions, the least recently updated first
+// (server/controllers/SessionController.js, getAllWithUserData).
+func (c *Client) GetSessionsPage(ctx context.Context, opts *SessionsOptions) (*SessionsPage, error) {
+	data, err := c.get(ctx, "/sessions", opts.values())
+	if err != nil {
+		return nil, err
+	}
+	var resp SessionsPage
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, fmt.Errorf("audiobookshelf: decode sessions: %w", err)
 	}
-	return resp.Sessions, nil
+	return &resp, nil
+}
+
+// GetAllSessions reads the listening sessions of all users page by page, the oldest first (admin only).
+// It returns an error that wraps [ErrIncompleteSessions] when the server repeats a page, when the sessions
+// read are fewer than the total the server reports, or when more pages remain after 1000 pages of 100 sessions.
+// A session deleted during the read can hide another one; the total does not always show that.
+func (c *Client) GetAllSessions(ctx context.Context) ([]PlaybackSession, error) {
+	var all []PlaybackSession
+	seen := make(map[string]struct{})
+	for page := range allSessionsMaxPages {
+		// Why: createdAt stays the same, while a session that is playing changes updatedAt and would move between pages.
+		resp, err := c.GetSessionsPage(ctx, &SessionsOptions{Page: page, ItemsPerPage: allSessionsPageSize, Sort: "createdAt"})
+		if err != nil {
+			return nil, err
+		}
+		known := len(all)
+		all = appendNewSessions(all, seen, resp.Sessions)
+		if len(resp.Sessions) > 0 && len(all) == known {
+			return nil, fmt.Errorf("audiobookshelf: get all sessions: page %d holds no new session: %w", page, ErrIncompleteSessions)
+		}
+		if len(resp.Sessions) > 0 && page+1 < resp.NumPages {
+			continue
+		}
+		if len(all) < resp.Total {
+			return nil, fmt.Errorf("audiobookshelf: get all sessions: read %d of %d: %w", len(all), resp.Total, ErrIncompleteSessions)
+		}
+		return all, nil
+	}
+	return nil, fmt.Errorf("audiobookshelf: get all sessions: more than %d pages: %w", allSessionsMaxPages, ErrIncompleteSessions)
+}
+
+// appendNewSessions appends the sessions of page whose ID is not in seen yet, and records them there.
+func appendNewSessions(all []PlaybackSession, seen map[string]struct{}, page []PlaybackSession) []PlaybackSession {
+	for i := range page {
+		if _, ok := seen[page[i].ID]; ok {
+			continue
+		}
+		seen[page[i].ID] = struct{}{}
+		all = append(all, page[i])
+	}
+	return all
 }
 
 // Server.
