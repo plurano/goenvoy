@@ -53,9 +53,6 @@ jobs:
       - name: Check that the changed modules can take a breaking title
         if: github.event_name != 'merge_group'
         # Why: release-please raises the major for "!", and a major the module path lacks stops every release.
-        env:
-          # Why: release-please skips Unicode spaces before a subject; the C locale does not know them.
-          LC_ALL: C.UTF-8
         run: |
           error_file="$RUNNER_TEMP/pr-title.err"
           title="$(jq -r '.pull_request.title // ""' "$GITHUB_EVENT_PATH")"

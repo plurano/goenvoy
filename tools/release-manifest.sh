@@ -92,8 +92,9 @@ check_path() {
   printf '%s\n' "$version"
 }
 
-# release_message: prints the commit message release-please reads for the pull
-# request: the first override block of the body when it holds text, else the title.
+# release_message: prints the text release-please may read as the commit message
+# of the pull request: the first override block of the body when it holds a
+# letter, else the title and what stands in the block.
 release_message() {
   local body block=''
   body="$(< "$BODY_FILE")"
@@ -102,19 +103,19 @@ release_message() {
     block="${block%%BEGIN_COMMIT_OVERRIDE*}"
     block="${block%%END_COMMIT_OVERRIDE*}"
   fi
-  # Why: release-please trims more than ASCII space, and a subject needs a letter.
-  if [[ "$block" == *[a-zA-Z]* ]]; then printf '%s\n' "$block"; else printf '%s\n' "$TITLE"; fi
+  # Why: release-please drops a block of blanks alone, and it knows more blanks than this shell.
+  if [[ "$block" != *[a-zA-Z]* ]]; then printf '%s\n' "$TITLE"; fi
+  printf '%s\n' "$block"
 }
 
-# breaking_text TEXT: true when the subject of one commit message carries "!", a
-# line starts a BREAKING CHANGE footer, or BREAKING-CHANGE: stands anywhere
-# below the first line, as release-please reads it.
+# breaking_text TEXT: true when TEXT holds "!" before a colon or number sign, a
+# first line that starts with BREAKING CHANGE, or those words on a later line.
+# Why: this refuses more than release-please does; a copy of its grammar kept
+# accepting messages that release-please reads as breaking.
 breaking_text() {
-  # Why: [[:space:]] holds Unicode spaces that release-please takes as part of a type.
-  local subject=$'[^ \t\v\f\n():!]+(\\([^()]*\\))?!:' footer='BREAKING[ -]CHANGE(:| #)'
-  local start=$'(^|\n)[[:space:]]*' below=''
-  if [[ "$1" =~ ^[[:space:]]*[^[:space:]][^$'\n']*$'\n'(.*)$ ]]; then below="${BASH_REMATCH[1]}"; fi
-  [[ "$below" == *BREAKING-CHANGE:* || "$1" =~ $start($subject|$footer) ]]
+  local mark=$'![ \t\v\f\n]*[:#]' words=$'BREAKING[ \t\v\f\n#-]*CHANGE' below=''
+  if [[ "$1" =~ ^[$' \t\v\f\n']*[^$' \t\v\f\n'][^$'\n']*$'\n'(.*)$ ]]; then below="${BASH_REMATCH[1]}"; fi
+  [[ "$1" =~ $mark || "$1" =~ ^[^a-zA-Z0-9]*$words || "$below" =~ $words ]]
 }
 
 # is_breaking MESSAGE: true when a nested commit of MESSAGE is breaking, or the
@@ -169,13 +170,13 @@ check_breaking() {
   fi
   major="${BASH_REMATCH[1]}"
   if [ "$major" -eq 0 ]; then return 0; fi
-  if jq -e --arg p "$path" '.packages[$p]["release-as"] | strings' "$CONFIG" > /dev/null; then return 0; fi
+  if jq -e --arg p "$path" '.packages[$p]["release-as"] | strings | select(. != "")' "$CONFIG" > /dev/null; then return 0; fi
   # Why: a module deleted by the pull request has no go.mod and gets no release.
   if [ ! -f "$ROOT/$path/go.mod" ]; then return 0; fi
   module="$(awk '$1 == "module" { print $2; exit }' "$ROOT/$path/go.mod")"
   major=$((major + 1))
   if [[ "$module" == */v"$major" ]]; then return 0; fi
-  echo "error: $path: a breaking title releases $major.0.0, but the module path is $module; end the path in /v$major, or put a subject without \"!\" between BEGIN_COMMIT_OVERRIDE and END_COMMIT_OVERRIDE in the pull request text" >&2
+  echo "error: $path: a breaking title releases $major.0.0, but the module path is $module; end the path in /v$major, or put a message without \"!:\" and BREAKING CHANGE between BEGIN_COMMIT_OVERRIDE and END_COMMIT_OVERRIDE in the pull request text" >&2
   return 1
 }
 

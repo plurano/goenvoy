@@ -34,7 +34,7 @@ Migration:
 
 The `Migration:` block is **required** for breaking changes. CI (`apidiff`) fails without it.
 
-A breaking subject makes release-please raise the module to its next major version, and Go accepts that only for a module path ending in the same `/vN`. The `PR body` check therefore refuses a `!` title unless every changed module can take it. To ship the change without a new major version, keep the `!` title and put the released subject, without `!`, in the pull request text:
+A breaking subject makes release-please raise the module to its next major version, and Go accepts that only for a module path ending in the same `/vN`. The `PR body` check therefore refuses a `!` title unless every changed module can take it. To ship the change without a new major version, keep the `!` title and put the released subject, without `!`, in the pull request text. The check is stricter than release-please: in that text, a `!` before a colon or `#` counts as breaking anywhere, and so do the words `BREAKING CHANGE` below the first line.
 
 ```text
 BEGIN_COMMIT_OVERRIDE

@@ -64,7 +64,7 @@ plant titled c/next 2.0.1 example.test/c/next/v3
 plant titled d/zero 0.4.0 example.test/d/zero
 plant titled e/forced 2.0.1 example.test/e/forced/v2
 plant titled f/gone 1.0.0
-echo '{"packages":{"e/forced":{"release-as":"2.1.0"},"b/two":{}}}' > "$TITLED/release-please-config.json"
+echo '{"packages":{"e/forced":{"release-as":"2.1.0"},"b/two":{"release-as":""}}}' > "$TITLED/release-please-config.json"
 
 # title_case TITLE BODY FILE...: runs the title check on the planted modules.
 title_case() {
@@ -75,8 +75,8 @@ title_case() {
   "${SUT[@]}" title "$title" "$WORK/body.md" "$WORK/changed" "$TITLED"
 }
 OVERRIDE='Text\r\n\r\nBEGIN_COMMIT_OVERRIDE\r\nfix(two): keep it\r\n\r\nMigration: none\r\nEND_COMMIT_OVERRIDE\r\n'
-expect_output plain-title 'release title: not breaking' title_case 'fix(two): x!: y' '' b/two/x.go
-expect_output prose-footer-words 'release title: not breaking' title_case 'fix: a' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nThis is no BREAKING CHANGE: it only adds!: a field\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_output plain-title 'release title: not breaking' title_case 'fix(two): x! y (#7)' '' b/two/x.go
+expect_output prose-override 'release title: not breaking' title_case 'fix!: a' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nThis breaks nothing! It changes: a field (#7)\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_output footer-in-title 'release title: not breaking' title_case 'fix: BREAKING-CHANGE: a' '' b/two/x.go
 expect_output footer-in-override-subject 'release title: not breaking' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\r\n\r\nfix: BREAKING-CHANGE: a\r\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_output override 'release title: not breaking' title_case 'fix(two)!: x' "$OVERRIDE" b/two/x.go
@@ -101,6 +101,16 @@ expect_refusal line-separator-in-type 'releases 3.0.0' title_case $'fix\u2028a!:
 expect_refusal subject-after-nested 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nBEGIN_NESTED_COMMIT\nfix: a\nEND_NESTED_COMMIT feat!: b\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal footer-around-nested 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nBREAKING BEGIN_NESTED_COMMIT fix: b END_NESTED_COMMITCHANGE: c\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_output footer-in-nested-subject 'release title: not breaking' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\nBEGIN_NESTED_COMMIT fix: BREAKING-CHANGE: b END_NESTED_COMMIT\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal number-sign-title 'releases 3.0.0' title_case 'feat! #123 drop the field' '' b/two/x.go
+expect_refusal mark-in-scope-title 'releases 3.0.0' title_case 'fix(x)! #y): z' '' b/two/x.go
+expect_refusal footer-title 'releases 3.0.0' title_case 'BREAKING CHANGE: x' '' b/two/x.go
+expect_refusal number-sign-footer 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nfeat #!: b\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal mark-before-number-sign 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nRefs! #: b\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal footer-split-by-number-sign 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nBREAKING  #CHANGE: b\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal mark-split-from-colon 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nfeat! : b\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal override-without-letter 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\n1!: 2\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal byte-order-mark 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\n\xef\xbb\xbf feat!: a\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal byte-order-mark-footer 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\n\xef\xbb\xbf BREAKING CHANGE: a\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal other-type 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nbuild-x2(two)!: a\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal no-break-space-override 'releases 3.0.0' title_case 'fix!: x' 'BEGIN_COMMIT_OVERRIDE\n\xc2\xa0\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal empty-override 'releases 3.0.0' title_case 'fix!: x' 'BEGIN_COMMIT_OVERRIDE\r\n\r\nEND_COMMIT_OVERRIDE' b/two/x.go
