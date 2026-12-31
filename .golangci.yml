@@ -163,6 +163,7 @@ linters:
             - $gostd
             - golang.org/x/
             - github.com/golusoris/goenvoy/
+            - github.com/plurano/goenvoy/
             - github.com/yuin/goldmark$
             - github.com/yuin/goldmark/
             - mvdan.cc/sh/v3$
