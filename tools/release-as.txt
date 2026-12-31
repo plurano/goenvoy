@@ -1,0 +1,10 @@
+# Forced next versions, read by tools/gen-release-please.sh.
+# These modules change their path to github.com/plurano. Remove them once released.
+arr 2.8.0
+downloadclient/deluge 2.1.0
+downloadclient/nzbget 2.1.0
+downloadclient/qbit 2.2.0
+downloadclient/rtorrent 2.2.0
+downloadclient/sabnzbd 2.2.0
+downloadclient/transmission 2.1.0
+metadata 1.5.0

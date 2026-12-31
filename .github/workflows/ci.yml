@@ -92,6 +92,8 @@ jobs:
         with:
           persist-credentials: false
       # Why: the release scripts run only in release-please.yml and release.yml on ubuntu runners, so their planted cases run on ubuntu only (HISS-21 stated skip for macOS and Windows).
+      - name: SemVer sort orders versions and refuses invalid lines
+        run: bash tools/semver-sort_test.sh
       - name: Module tag lookup refuses its planted cases
         run: bash tools/module-tag_test.sh
       - name: Release manifest check refuses its planted cases
