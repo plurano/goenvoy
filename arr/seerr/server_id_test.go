@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/arr/seerr"
+	"github.com/plurano/goenvoy/arr/seerr"
 )
 
 func TestMediaRequestUnmarshalServerID(t *testing.T) {

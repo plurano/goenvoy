@@ -1,6 +1,5 @@
-// Deprecated: use github.com/plurano/goenvoy/arr/bazarr instead.
-module github.com/golusoris/goenvoy/arr/bazarr
+module github.com/plurano/goenvoy/arr/bazarr
 
 go 1.26.12
 
-require github.com/golusoris/goenvoy/arr/v2 v2.7.2
+require github.com/plurano/goenvoy/arr/v2 v2.8.0

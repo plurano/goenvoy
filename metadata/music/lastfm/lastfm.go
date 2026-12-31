@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 const defaultBaseURL = "https://ws.audioscrobbler.com/2.0/"

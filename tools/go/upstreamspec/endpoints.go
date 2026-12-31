@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/golusoris/goenvoy/tools/go/lintexceptions"
+	"github.com/plurano/goenvoy/tools/go/lintexceptions"
 )
 
 type operation struct {

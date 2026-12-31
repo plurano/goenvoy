@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/url"
 
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 // GetAllSeries returns every series configured in the instance in one GET /api/v3/series request.

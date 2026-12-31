@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/mediaserver/navidrome/v2"
+	"github.com/plurano/goenvoy/mediaserver/navidrome/v2"
 )
 
 // assertNoAuthInText checks one cause for the username, token and salt sent with the request.

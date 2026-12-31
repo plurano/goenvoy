@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 const defaultMetadataURL = "https://gamesdb.launchbox-app.com/Metadata.zip"

@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/video/tvmaze"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/video/tvmaze"
 )
 
 // minReached is the measured count of exported error-returning methods reaching the server.

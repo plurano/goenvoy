@@ -36,7 +36,7 @@
 #   ac) tag with STUB_COMMITS_FAIL=1 -> exit 1, zero logged writes, stderr has failed to fetch commit
 #   ad) tag with STUB_GOMOD_FAIL=1 -> exit 1, zero logged writes, stdout empty, stderr has failed to fetch mod1/go.mod for PR 10
 #   ae) relabel with STUB_GOMOD_FAIL=1, all tags present at the merge commit -> exit 1, zero logged writes, stderr has failed to fetch mod1/go.mod for PR 10
-#   af) tag: go.mod of mod1 at the merge commit declares module github.com/golusoris/goenvoy/mod1/v2 -> exit 1, zero logged writes, stderr has does not fit the module path
+#   af) tag: go.mod of mod1 at the merge commit declares module github.com/plurano/goenvoy/mod1/v2 -> exit 1, zero logged writes, stderr has does not fit the module path
 #   ag) tag: merge manifest adds key ../evil with version 1.0.0 -> exit 1, zero logged writes, zero go.mod reads in calls, stderr has is not a module folder
 #   ah) tag: pending PR merged into base develop -> [], no writes, zero compare calls
 #   ai) tag with STUB_COMPARE_STATUS=diverged -> exit 1, zero logged writes, stdout empty, stderr has is not in the history of main
@@ -271,19 +271,19 @@ TREES_DIR="$WORK/trees"
 REPO_DIR="$TREES_DIR/$SHA_MERGE"
 mkdir -p "$REPO_DIR/mod1" "$REPO_DIR/mod2" "$REPO_DIR/modv2/v2"
 cat > "$REPO_DIR/mod1/go.mod" <<'EOF'
-module github.com/golusoris/goenvoy/mod1
+module github.com/plurano/goenvoy/mod1
 
 go 1.26
 EOF
 
 cat > "$REPO_DIR/mod2/go.mod" <<'EOF'
-module github.com/golusoris/goenvoy/mod2
+module github.com/plurano/goenvoy/mod2
 
 go 1.26
 EOF
 
 cat > "$REPO_DIR/modv2/v2/go.mod" <<'EOF'
-module github.com/golusoris/goenvoy/modv2/v2
+module github.com/plurano/goenvoy/modv2/v2
 
 go 1.26
 EOF
@@ -706,13 +706,13 @@ echo "ok   case_o"
 # Case p: two changed paths whose C-locale order differs from natural-language order -> stdout tags in C-locale order
 mkdir -p "$REPO_DIR/metadata/game/steam" "$REPO_DIR/metadata/game/steamgriddb"
 cat > "$REPO_DIR/metadata/game/steam/go.mod" <<'EOF'
-module github.com/golusoris/goenvoy/metadata/game/steam
+module github.com/plurano/goenvoy/metadata/game/steam
 
 go 1.26
 EOF
 
 cat > "$REPO_DIR/metadata/game/steamgriddb/go.mod" <<'EOF'
-module github.com/golusoris/goenvoy/metadata/game/steamgriddb
+module github.com/plurano/goenvoy/metadata/game/steamgriddb
 
 go 1.26
 EOF
@@ -1163,9 +1163,9 @@ grep -q "failed to fetch mod1/go.mod for PR 10" "$ERR" || fail "case_ae" "stderr
 echo '[]' > "$MATCHING_REFS"
 echo "ok   case_ae"
 
-# Case af: tag: go.mod of mod1 at the merge commit declares module github.com/golusoris/goenvoy/mod1/v2 -> exit 1, zero logged writes, stderr has does not fit the module path
+# Case af: tag: go.mod of mod1 at the merge commit declares module github.com/plurano/goenvoy/mod1/v2 -> exit 1, zero logged writes, stderr has does not fit the module path
 cat > "$REPO_DIR/mod1/go.mod" <<'EOF'
-module github.com/golusoris/goenvoy/mod1/v2
+module github.com/plurano/goenvoy/mod1/v2
 
 go 1.26
 EOF
@@ -1174,7 +1174,7 @@ rc=0; run_tag tag || rc=$?
 [ "$(wc -l < "$LOG")" -eq 0 ] || fail "case_af" "want 0 writes"
 grep -q "does not fit the module path" "$ERR" || fail "case_af" "stderr missing 'does not fit the module path': $(cat "$ERR")"
 cat > "$REPO_DIR/mod1/go.mod" <<'EOF'
-module github.com/golusoris/goenvoy/mod1
+module github.com/plurano/goenvoy/mod1
 
 go 1.26
 EOF

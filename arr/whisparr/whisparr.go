@@ -3,7 +3,7 @@ package whisparr
 import (
 	"fmt"
 
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 // Client is a Whisparr v2 (Sonarr-based) API client.

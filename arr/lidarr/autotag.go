@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 // GetAutoTagging returns all auto tagging rules.

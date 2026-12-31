@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/mediaserver/stash/v2"
+	"github.com/plurano/goenvoy/mediaserver/stash/v2"
 )
 
 func newGQLServer(t *testing.T, wantKey, dataField string, response any) *httptest.Server {

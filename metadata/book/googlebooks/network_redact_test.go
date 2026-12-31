@@ -32,8 +32,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/book/googlebooks/v2"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/book/googlebooks/v2"
 )
 
 // roundTripFunc answers every request through f.

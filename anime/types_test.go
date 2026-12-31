@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/golusoris/goenvoy/anime"
+	"github.com/plurano/goenvoy/anime"
 )
 
 func TestSeriesJSON(t *testing.T) {

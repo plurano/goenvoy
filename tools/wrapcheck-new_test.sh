@@ -32,7 +32,7 @@ run_main_config() {
 
 # Why: write planted.go with an unwrapped helper return that predates the base, then the given lines.
 write_planted() {
-  printf '%s\n' 'package planted' '' 'import (' '	"fmt"' '' '	"github.com/golusoris/goenvoy/plantedhelper"' ')' '' \
+  printf '%s\n' 'package planted' '' 'import (' '	"fmt"' '' '	"github.com/plurano/goenvoy/plantedhelper"' ')' '' \
     '// Old returns the helper result; its unwrapped error predates the base.' \
     'func Old(name string) ([]byte, error) {' '	return plantedhelper.Read(name)' '}' '' \
     '// Wrapped keeps fmt in use.' 'func Wrapped() error { return fmt.Errorf("planted: %w", plantedhelper.ErrNone) }' \
@@ -45,7 +45,7 @@ cp "$REPO_ROOT/tools/go/genericwrap/main.go" "$REPO/tools/go/genericwrap/"
 cp "$REPO_ROOT/tools/go/internal/gitout/gitout.go" "$REPO/tools/go/internal/gitout/"
 cp "$REPO_ROOT/tools/go/go.mod" "$REPO_ROOT/tools/go/go.sum" "$REPO/tools/go/"
 cp "$REPO_ROOT/.golangci-wrapcheck.yml" "$REPO/"
-printf '%s\n' 'module github.com/golusoris/goenvoy/plantedhelper' '' 'go 1.21' > "$HELPER/go.mod"
+printf '%s\n' 'module github.com/plurano/goenvoy/plantedhelper' '' 'go 1.21' > "$HELPER/go.mod"
 printf '%s\n' '// Package plantedhelper stands in for a shared goenvoy helper module such as arr.' \
   'package plantedhelper' '' 'import "errors"' '' '// ErrNone is a sentinel error.' 'var ErrNone = errors.New("plantedhelper: none")' '' \
   '// Read fails the way a helper request fails.' \
@@ -57,8 +57,8 @@ printf '%s\n' '// Package plantedhelper stands in for a shared goenvoy helper mo
   '// Find fails the way a plain helper request fails.' \
   'func Find(name string) (*int, error) {' '	return nil, errors.New("plantedhelper: find " + name)' '}' > "$HELPER/helper.go"
 printf '%s\n' 'module example.com/planted' '' 'go 1.21' '' \
-  'require github.com/golusoris/goenvoy/plantedhelper v0.0.0' '' \
-  'replace github.com/golusoris/goenvoy/plantedhelper => ../plantedhelper' > "$MOD/go.mod"
+  'require github.com/plurano/goenvoy/plantedhelper v0.0.0' '' \
+  'replace github.com/plurano/goenvoy/plantedhelper => ../plantedhelper' > "$MOD/go.mod"
 write_planted
 fixture_git init -q --template=''
 fixture_git add -A
@@ -93,13 +93,13 @@ expect_pass "wrapcheck skips explicit type arguments (the gap genericwrap closes
 expect_refusal "unwrapped generic helper return on a changed line" "planted.go:19:2: error from plantedhelper.Get[...]" run_check base
 fixture_git checkout -q -- planted/planted.go
 
-printf '%s\n' 'package planted' '' 'import "github.com/golusoris/goenvoy/plantedhelper"' '' \
+printf '%s\n' 'package planted' '' 'import "github.com/plurano/goenvoy/plantedhelper"' '' \
   '// Fresh is in a file git does not track yet.' \
   'func Fresh(name string) ([]byte, error) {' '	return plantedhelper.Read(name)' '}' > "$MOD/fresh.go"
 expect_refusal "unwrapped helper return in an untracked file" "fresh.go:7:" run_check base
 rm "$MOD/fresh.go"
 
-printf '%s\n' 'package planted' '' 'import (' '	"testing"' '' '	"github.com/golusoris/goenvoy/plantedhelper"' ')' '' \
+printf '%s\n' 'package planted' '' 'import (' '	"testing"' '' '	"github.com/plurano/goenvoy/plantedhelper"' ')' '' \
   'func TestRead(t *testing.T) {' '	if _, err := read(); err == nil {' '		t.Fatal("want an error")' '	}' '}' '' \
   'func read() (*int, error) {' '	return plantedhelper.Get[int]("missing")' '}' > "$MOD/planted_test.go"
 expect_pass "unwrapped helper return in a test file" run_check base

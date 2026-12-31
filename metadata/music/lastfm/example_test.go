@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/metadata/music/lastfm"
+	"github.com/plurano/goenvoy/metadata/music/lastfm"
 )
 
 func Example() {

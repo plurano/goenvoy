@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/mediaserver/audiobookshelf/v2"
+	"github.com/plurano/goenvoy/mediaserver/audiobookshelf/v2"
 )
 
 func Example() {

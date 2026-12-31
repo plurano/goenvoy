@@ -23,7 +23,7 @@ spend a round trip on rules it already knows.
 - `guard-go-edit.sh` does not exempt `*_test.go` from the stdlib check; tests
   must also stay pure stdlib.
 - `golang.org/x/...` imports are allowed where needed for Go project tooling.
-- goenvoy's own modules (`github.com/golusoris/goenvoy/...`) are allowed; a
+- goenvoy's own modules (`github.com/plurano/goenvoy/...`) are allowed; a
   lookalike path such as `goenvoyx` is not. Planted cases: `make hooks-test`.
 - The import check is `importguard/main.go`: it parses the file as it will be
   after the Edit or Write with `go/parser`, so every import form counts and

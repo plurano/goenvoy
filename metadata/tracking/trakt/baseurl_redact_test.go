@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 // TestBaseURLRedaction checks request errors do not expose the embedded key or parse cause.

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/arr/bazarr"
+	"github.com/plurano/goenvoy/arr/bazarr"
 )
 
 func Example() {

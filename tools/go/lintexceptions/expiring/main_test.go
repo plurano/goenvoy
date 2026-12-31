@@ -13,7 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"github.com/golusoris/goenvoy/tools/go/lintexceptions"
+	"github.com/plurano/goenvoy/tools/go/lintexceptions"
 )
 
 const fixtureYAML = "exceptions:\n" +

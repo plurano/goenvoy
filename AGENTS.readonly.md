@@ -96,7 +96,7 @@ praetorctl audit
 
 # Agent guide — goenvoy
 
-`goenvoy` = multi-module monorepo, pure-stdlib Go HTTP-API clients (arr stack, metadata, download clients, media servers, anime). Module path `github.com/golusoris/goenvoy/<category>/<service>`, tag `<category>/<service>/vX.Y.Z`. Layout: [README.md](README.md). Full contract: [docs/principles.md](docs/principles.md). Read per-category `AGENTS.md` for area touched.
+`goenvoy` = multi-module monorepo, pure-stdlib Go HTTP-API clients (arr stack, metadata, download clients, media servers, anime). Module path `github.com/plurano/goenvoy/<category>/<service>`, tag `<category>/<service>/vX.Y.Z`. Layout: [README.md](README.md). Full contract: [docs/principles.md](docs/principles.md). Read per-category `AGENTS.md` for area touched.
 
 ## Hard rules
 
