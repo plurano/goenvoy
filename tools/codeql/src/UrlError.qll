@@ -52,12 +52,92 @@ private predicate writesUserName(DataFlow::Node text, DataFlow::Node base, DataF
   )
 }
 
+/** Holds if `t` is `url.URL` or a pointer to it. */
+predicate isUrl(Type t) {
+  t.hasQualifiedName("net/url", "URL") or
+  t.(PointerType).getBaseType().hasQualifiedName("net/url", "URL")
+}
+
+/**
+ * Holds if `url` is a URL whose field `decoded`, its `Path` or `Fragment`, gets a text, which is the
+ * empty one if `empty` is true, or if `url` is a literal, whose fields start empty.
+ */
+private predicate setsDecodedUrlField(DataFlow::Node url, Field decoded, boolean empty) {
+  decoded.hasQualifiedName("net/url", "URL", ["Path", "Fragment"]) and
+  (
+    exists(DataFlow::Node text | writesText(text, decoded, _, url) |
+      if text.getStringValue() = "" then empty = true else empty = false
+    )
+    or
+    url.asExpr() instanceof StructLit and
+    url.getType().hasQualifiedName("net/url", "URL") and
+    empty = true
+  )
+}
+
+/** Holds if `value` is the URL `url`, whose decoded fields are set, or a pointer to it. */
+private predicate decodedUrlValue(DataFlow::Node value, DataFlow::Node url) {
+  setsDecodedUrlField(url, _, _) and
+  value = valueBehind(url) and
+  isUrl(value.getType())
+}
+
+/** Holds if a pointer to the variable `value` flows to `target`, a URL whose decoded fields are set. */
+private predicate decodedUrlPointee(DataFlow::Node value, DataFlow::Node target) {
+  exists(DataFlow::AddressOperationNode address |
+    decodedUrlValue(target, _) and
+    DataFlow::localFlow(address, target) and
+    value = address.getOperand()
+  )
+}
+
+/** Holds if `value` reads the same URL variable or field as `target`, or a copy of it. */
+private predicate sameUrlValue(DataFlow::Node value, DataFlow::Node target) {
+  (decodedUrlValue(target, _) or decodedUrlPointee(target, _)) and
+  (
+    exists(DataFlow::Node source | isUrl(source.getType()) |
+      DataFlow::localFlow(source, target) and DataFlow::localFlow(source, value)
+    )
+    or
+    exists(SsaWithFields url | target = url.getAUse() and value = url.getAUse())
+  )
+}
+
+/** Holds if `node` is the URL `other`, whose decoded fields are set, also through a pointer to it. */
+private predicate sameUrl(DataFlow::Node node, DataFlow::Node other) {
+  exists(DataFlow::Node left, DataFlow::Node right |
+    decodedUrlValue(right, other) and
+    (
+      left = valueBehind(node) or
+      left = valueBehind(node.(DataFlow::AddressOperationNode).getOperand())
+    )
+  |
+    sameUrlValue(left, right)
+    or
+    exists(DataFlow::AddressOperationNode address |
+      sameUrlValue(address.getOperand(), right) and DataFlow::localFlow(address, left)
+    )
+    or
+    exists(DataFlow::Node pointee |
+      decodedUrlPointee(pointee, right) and sameUrlValue(left, pointee)
+    )
+  )
+}
+
+/** Holds if the URL `node` has an empty `Path` or `Fragment`, so its text omits the matching raw field `raw`. */
+predicate hasEmptyDecodedUrlField(DataFlow::Node node, Field raw) {
+  exists(Field decoded | raw.hasQualifiedName("net/url", "URL", "Raw" + decoded.getName()) |
+    exists(DataFlow::Node url | setsDecodedUrlField(url, decoded, true) and sameUrl(node, url)) and
+    not exists(DataFlow::Node url | setsDecodedUrlField(url, decoded, false) and sameUrl(node, url))
+  )
+}
+
 /** Holds if `text` is written to a part of the URL `base` that the error of Do repeats. */
 private predicate writesUrl(DataFlow::Node text, DataFlow::Node base) {
-  // Why: a RawPath or RawFragment is printed only if it encodes the Path or Fragment, whose write counts
   exists(Field f, string name | f.hasQualifiedName("net/url", "URL", name) |
-    name = ["Fragment", "Host", "Opaque", "Path", "RawQuery", "Scheme"] and
-    writesText(text, f, base, _)
+    name = ["Fragment", "Host", "Opaque", "Path", "RawFragment", "RawPath", "RawQuery", "Scheme"] and
+    writesText(text, f, base, _) and
+    not hasEmptyDecodedUrlField(base, f)
   )
   or
   // Why: the error hides the password, but not the user name
@@ -284,20 +364,55 @@ private predicate isLocalUse(Expr use) {
   )
 }
 
-/** Holds if the closure `f` was handed on before `node`, to code that can keep it and run it later. */
+/** Gets the outermost function around `f`, or `f`. Only code in it sees the variables that `f` captures. */
+private FuncDef outermost(FuncDef f) {
+  if exists(f.(FuncLit).getEnclosingFunction())
+  then result = outermost(f.(FuncLit).getEnclosingFunction())
+  else result = f
+}
+
+/** Holds if `use` hands on the closure `f`, which captures a variable, to code that can keep it. */
+private predicate handsOn(FuncLit f, Expr use) {
+  isClosure(f, use) and
+  not isLocalUse(use) and
+  exists(SsaSourceVariable v | sees(f, v) and v.getDeclaringFunction() != f)
+}
+
+/** Holds if `call` runs the closure `f`, and both are in the outermost function `outer`. */
+private predicate runsWithin(CallExpr call, FuncLit f, FuncDef outer) {
+  runs(call, f) and outer = outermost(f) and outer = outermost(call.getEnclosingFunction())
+}
+
+/**
+ * Holds if the closure `f` was handed on before `node`, to code that can keep it and run it later.
+ * Covers only nodes in the outermost function of `f`: a pair for each node of the program is slow.
+ */
 private predicate runsLater(FuncLit f, ControlFlow::Node node) {
   exists(Expr use |
-    isClosure(f, use) and not isLocalUse(use) and node = IR::evalExprInstruction(use)
+    handsOn(f, use) and
+    node = IR::evalExprInstruction(use) and
+    outermost(node.getRoot()) = outermost(f)
+  )
+  or
+  // Why: code elsewhere can run another closure of the function after it got `f`
+  exists(CallExpr call, FuncLit other |
+    handsOn(f, _) and
+    runs(call, other) and
+    outermost(other) = outermost(f) and
+    outermost(call.getEnclosingFunction()) != outermost(f) and
+    node.(ControlFlow::EntryNode).getRoot() = other
   )
   or
   exists(ControlFlow::Node previous | runsLater(f, previous) |
     node = previous.getASuccessor()
     or
-    exists(CallExpr call | runs(call, node.(ControlFlow::EntryNode).getRoot()) |
+    exists(CallExpr call |
+      runsWithin(call, node.(ControlFlow::EntryNode).getRoot(), outermost(f)) and
       previous.getASuccessor() = IR::evalExprInstruction(call)
     )
     or
-    exists(CallExpr call | runs(call, previous.(ControlFlow::ExitNode).getRoot()) |
+    exists(CallExpr call |
+      runsWithin(call, previous.(ControlFlow::ExitNode).getRoot(), outermost(f)) and
       node = IR::evalExprInstruction(call)
     )
   )

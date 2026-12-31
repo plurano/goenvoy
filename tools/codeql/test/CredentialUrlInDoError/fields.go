@@ -1107,3 +1107,149 @@ func (c *keyClient) maskedErrorFieldWritten(ctx context.Context) error {
 	e.cause = err
 	return e // $ SPURIOUS: Alert
 }
+
+// rawPathValueFormatted sends a URL value formatted with its raw path field.
+func (c *keyClient) rawPathValueFormatted(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org"}
+	u.RawPath = c.apiKey
+	q := fmt.Sprintf("%v", *u)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?q="+url.QueryEscape(q), http.NoBody)
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
+// rawFragmentValuePrinted sends a URL value printed with its raw fragment field.
+func (c *keyClient) rawFragmentValuePrinted(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org"}
+	u.RawFragment = c.apiKey
+	q := fmt.Sprint(*u)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?q="+url.QueryEscape(q), http.NoBody)
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
+// rawPathValueFieldsFormatted sends a URL variable formatted with its field names.
+func (c *keyClient) rawPathValueFieldsFormatted(ctx context.Context) error {
+	u := url.URL{Scheme: "https", Host: "example.org", RawPath: c.apiKey}
+	q := fmt.Sprintf("%+v", u)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?q="+url.QueryEscape(q), http.NoBody)
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
+// rawPathValueDynamicFormatted sends a URL value rendered with a variable format string.
+func (c *keyClient) rawPathValueDynamicFormatted(ctx context.Context, format string) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", RawPath: c.apiKey}
+	q := fmt.Sprintf(format, *u)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?q="+url.QueryEscape(q), http.NoBody)
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
+// rawPathOnlyWritten writes the key to a request raw path whose decoded path is unknown.
+func (c *keyClient) rawPathOnlyWritten(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	req.URL.RawPath = c.apiKey
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
+// rawFragmentConstantDecoded writes the key to a raw fragment with a constant decoded fragment.
+func (c *keyClient) rawFragmentConstantDecoded(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	req.URL.Fragment = "x"
+	req.URL.RawFragment = c.apiKey
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
+// rawPathParsedString sends a parsed URL after writing only its raw path.
+func (c *keyClient) rawPathParsedString(ctx context.Context) error {
+	u, err := url.Parse(c.base)
+	if err != nil {
+		return nil
+	}
+	u.RawPath = c.apiKey
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+	_, err = c.http.Do(req)
+	return err // $ Alert
+}
+
+// rawPathConstantLiteral builds a URL with a constant path and the key in its raw path.
+func (c *keyClient) rawPathConstantLiteral() error {
+	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1", Path: "/a", RawPath: c.apiKey}
+	_, err := c.http.Do(&http.Request{URL: u})
+	return err // $ Alert
+}
+
+// rawPathValueWritten sends the text of a URL value that is written to a builder.
+func (c *keyClient) rawPathValueWritten(ctx context.Context) error {
+	u := url.URL{Scheme: "https", Host: "example.org", RawPath: c.apiKey}
+	var b strings.Builder
+	fmt.Fprint(&b, u)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?q="+url.QueryEscape(b.String()), http.NoBody)
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
+// rawPathAliasCleared empties the Path through an alias of the URL, so the text omits the RawPath.
+func (c *keyClient) rawPathAliasCleared(ctx context.Context) error {
+	u, err := url.Parse(c.base)
+	if err != nil {
+		return nil
+	}
+	alias := u
+	alias.Path = ""
+	u.RawPath = c.apiKey
+	return c.sendTo(ctx, u.String())
+}
+
+// rawPathOfValueCleared empties the Path of a URL value before the request takes its address.
+func (c *keyClient) rawPathOfValueCleared() error {
+	u := url.URL{Scheme: "http", Host: "127.0.0.1:1"}
+	u.Path = ""
+	u.RawPath = c.apiKey
+	_, err := c.http.Do(&http.Request{URL: &u})
+	return err
+}
+
+// rawPathValueFormatWritten sends the text of a URL value that is formatted into a builder.
+func (c *keyClient) rawPathValueFormatWritten(ctx context.Context) error {
+	u := url.URL{Scheme: "https", Host: "example.org", RawPath: c.apiKey}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%v", u)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?q="+url.QueryEscape(b.String()), http.NoBody)
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
+// rawPathLaterDecoded sets a Path after the literal, so the text can hold the RawPath.
+func (c *keyClient) rawPathLaterDecoded(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org"}
+	u.Path = "/a"
+	u.RawPath = c.apiKey
+	return c.sendTo(ctx, u.String()) // $ Alert
+}
+
+// rawPathDecodedByPointer sets the Path of a URL value through a pointer to it.
+func (c *keyClient) rawPathDecodedByPointer(ctx context.Context) error {
+	u := url.URL{Scheme: "https", Host: "example.org"}
+	p := &u
+	p.Path = "/a"
+	u.RawPath = c.apiKey
+	return c.sendTo(ctx, u.String()) // $ Alert
+}
+
+// rawPathClearedByPointer empties the Path through one pointer before the request takes another.
+func (c *keyClient) rawPathClearedByPointer() error {
+	parsed, err := url.Parse(c.base)
+	if err != nil {
+		return nil
+	}
+	u := *parsed
+	p := &u
+	p.Path = ""
+	u.RawPath = c.apiKey
+	_, err = c.http.Do(&http.Request{URL: &u})
+	return err
+}

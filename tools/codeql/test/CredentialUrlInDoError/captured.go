@@ -291,6 +291,14 @@ func (c *keyClient) runsLater(ctx context.Context) *hooks {
 	return kept
 }
 
+// sentElsewhere hands on the closure that logs before run, elsewhere, calls the one that sends.
+func (c *keyClient) sentElsewhere(ctx context.Context, h *hooks, keep func(func())) {
+	var last error
+	h.send = func() { _, last = c.http.Do(c.request(ctx)) }
+	last = nil
+	keep(func() { log.Print(last) }) // $ Alert
+}
+
 // notSeen runs closures through a slice and through run, which the check does not follow.
 func (c *keyClient) notSeen(ctx context.Context, h *hooks, run func()) error {
 	var first, last error

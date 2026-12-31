@@ -57,12 +57,6 @@ predicate isCredentialName(string name) {
   name.regexpMatch("(?!((\\w*_)?|\\w*[a-z0-9](?=[A-Z]))([Pp]age|[Cc]ursor|[Cc]ontinuation|[Ss]ync)_?[Tt]oken$)\\w*(?i:api_?key|password|passwd|secret|token)")
 }
 
-/** Holds if `t` is `url.URL` or a pointer to it. */
-predicate isUrl(Type t) {
-  t.hasQualifiedName("net/url", "URL") or
-  t.(PointerType).getBaseType().hasQualifiedName("net/url", "URL")
-}
-
 /** Holds if `node` is an interface or type parameter whose method `String` is called, as for a URL in a `fmt.Stringer`. */
 predicate isInterfaceString(DataFlow::Node node) {
   exists(DataFlow::MethodCallNode call | node = call.getReceiver() |
@@ -84,8 +78,9 @@ predicate isCopiedArgument(DataFlow::Node node) {
   )
 }
 
-/** Holds if `node` is a URL that a format call prints in Go syntax, which shows raw fields that `String` omits. */
+/** Holds if `node` is a URL that a format or print call shows with its raw fields, which `String` can omit. */
 predicate isRawUrlFormatOperand(DataFlow::Node node) {
+  // Why: `%#v` prints the fields of a pointer too
   exists(StringOps::Formatting::Range format, DataFlow::CallNode call, StringLit literal |
     call.getTarget() = format and
     literal = call.getArgument(format.getFormatStringIndex()).asExpr() and
@@ -93,16 +88,105 @@ predicate isRawUrlFormatOperand(DataFlow::Node node) {
     node = call.getAnImplicitVarargsArgument() and
     isUrl(node.getType())
   )
+  or
+  exists(DataFlow::CallNode call |
+    node = call.getAnImplicitVarargsArgument() and
+    // Why: `String` has a pointer receiver, so every verb prints the fields of a URL value
+    node.asExpr().getType().hasQualifiedName("net/url", "URL") and
+    (
+      call.getTarget() instanceof StringOps::Formatting::Range or
+      call.getTarget() instanceof Fmt::AppenderOrSprinterFunc or
+      call.getTarget().hasQualifiedName("fmt", ["Fprint", "Fprintln"])
+    )
+  )
 }
 
 /** Holds if the code writes a value to `f` that an error or a log can repeat. */
 predicate isTextField(Field f) {
   any(Write w).writesField(_, f, _) and
-  // Why: `writesUserName` follows the user name, and `writesUrl` tells why the raw fields do not count
-  not f.hasQualifiedName("net/url", "URL", ["RawFragment", "RawPath", "User"]) and
+  // Why: `writesUserName` follows the user name, and the error hides the password
+  not f.hasQualifiedName("net/url", "URL", "User") and
   not exists(Type t | t = f.getType().getUnderlyingType() |
     t instanceof BoolType or t instanceof NumericType or t instanceof SignatureType
   )
+}
+
+/** Holds if `t` is declared in the scanned code, or the code writes one of its text fields. */
+predicate isUsedType(DefinedType t) {
+  exists(t.getEntity().getDeclaration())
+  or
+  exists(string name, Field f | t.getUnderlyingType().(StructType).hasOwnField(_, name, _, _) |
+    isTextField(f) and f.getName() = name and f.getPackage() = t.getPackage()
+  )
+}
+
+/** Holds if `t` accepts a value of any type. */
+predicate isOpen(Type t) { not t.(InterfaceType).hasMethod(_, _) and t instanceof InterfaceType }
+
+/** Gets a pointer to a type of the scanned code, if that pointer implements the interface `t`. */
+pragma[nomagic]
+PointerType getAnImplementer(InterfaceType t) {
+  not isOpen(t) and
+  // Why: a pointer has the methods of its base type too, and `getAPart` leads on to that type
+  isUsedType(result.getBaseType()) and
+  result.implements(t)
+}
+
+/** Gets a type that a value of type `t` can contain: its underlying type, an element, a pointee, a field or an implementer. */
+Type getAPart(Type t) {
+  result = t.getUnderlyingType() or
+  result = t.(PointerType).getBaseType() or
+  result = t.(ArrayType).getElementType() or
+  result = t.(SliceType).getElementType() or
+  result = t.(MapType).getValueType() or
+  result = t.(ChanType).getElementType() or
+  result = getAnImplementer(t) or
+  t.(StructType).hasOwnField(_, _, result, _)
+}
+
+/** Holds if a value of type `t` can contain a value of any type. */
+predicate holdsAny(Type t) { isOpen(t) or holdsAny(getAPart(t)) }
+
+/** Holds if a value of type `t` can contain a field named `name`, and not a value of any type. */
+predicate holdsFieldName(Type t, string name) {
+  not holdsAny(t) and
+  (t.(StructType).hasOwnField(_, name, _, _) or holdsFieldName(getAPart(t), name))
+}
+
+/** Holds if a value of type `t` can contain the text field `f`. */
+pragma[nomagic]
+predicate canHoldText(Type t, Field f) {
+  isTextField(f) and
+  (holdsAny(t) or holdsFieldName(t, f.getName()))
+}
+
+/** Holds if the code has a value of the pointer type `p`, and tracked text can be stored behind it. */
+predicate isTextPointer(PointerType p) {
+  exists(DataFlow::Node n | n.getType() = p) and
+  // Why: most structs of the code hold a decoded response, which the code never writes to
+  not exists(DefinedType t | t = p.getBaseType() |
+    exists(t.getEntity().getDeclaration()) and
+    t.getUnderlyingType() instanceof StructType and
+    not exists(string name, Field f |
+      t.getUnderlyingType().(StructType).hasOwnField(_, name, _, _)
+    |
+      isTextField(f) and f.getName() = name
+    )
+  )
+}
+
+/** Holds if a value of type `t` can contain a pointer of type `p`, and not a value of any type. */
+predicate holdsPointer(Type t, PointerType p) {
+  isTextPointer(p) and
+  not holdsAny(t) and
+  (p = t or holdsPointer(getAPart(t), p))
+}
+
+/** Holds if a value of type `t` can contain a pointer of type `p` to tracked text. */
+pragma[nomagic]
+predicate canHoldPointer(Type t, PointerType p) {
+  isTextPointer(p) and
+  (holdsAny(t) or holdsPointer(t, p))
 }
 
 module CredentialConfig implements DataFlow::StateConfigSig {
@@ -173,7 +257,7 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     exists(Field f | f = c.asOneContent().(DataFlow::FieldContent).getField() |
       f.hasQualifiedName("net/url", "URL", _) and
       (
-        isTextField(f)
+        isTextField(f) and not hasEmptyDecodedUrlField(node, f)
         or
         isRawUrlFormatOperand(node) and
         f.hasQualifiedName("net/url", "URL", ["RawPath", "RawFragment"])
@@ -198,18 +282,15 @@ module CredentialConfig implements DataFlow::StateConfigSig {
       c.asOneContent() instanceof DataFlow::ArrayContent
       or
       exists(Field f | f = c.asOneContent().(DataFlow::FieldContent).getField() |
-        isTextField(f) and
-        // Why: a client passed to an option holds its password, and its base URL would count as one too
-        not (
-          isSink(node, _) and isCredentialName(f.getName()) and
-          not f.getType() instanceof ErrorType and
-          not f.getType().getUnderlyingType() instanceof InterfaceType
-        )
+        // Why: each value with each field of the code is too many pairs for the time limit
+        canHoldText(node.getType(), f) and
+        not hasEmptyDecodedUrlField(node, f)
       )
       or
       c.asOneContent() instanceof DataFlow::MapValueContent
       or
-      c.asOneContent() instanceof DataFlow::PointerContent
+      // Why: there is one such content for each pointer type of all packages
+      canHoldPointer(node.getType(), c.asOneContent().(DataFlow::PointerContent).getPointerType())
       or
       // Why: a logged channel prints an address
       isReturned(node) and c.asOneContent() instanceof DataFlow::CollectionContent
