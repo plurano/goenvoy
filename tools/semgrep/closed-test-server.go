@@ -916,3 +916,133 @@ func closeInNestedDeferredLiteral(ln net.Listener, record func(error)) {
 		return func() {}
 	}()()
 }
+
+// closeSlicedServers closes servers through every slice form and through ranges.
+func closeSlicedServers(servers []*httptest.Server, a, b, c int) {
+	// ruleid: closed-test-server
+	servers[a:b][0].Close()
+	// ruleid: closed-test-server
+	servers[a:][0].Close()
+	// ruleid: closed-test-server
+	servers[:b][0].Close()
+	// ruleid: closed-test-server
+	servers[:][0].Close()
+	// ruleid: closed-test-server
+	servers[a:b:c][0].Close()
+	// ruleid: closed-test-server
+	servers[:b:c][0].Close()
+	sliced := servers[1:]
+	for _, s := range sliced {
+		// ruleid: closed-test-server
+		s.Close()
+	}
+	for _, s := range servers[1:] {
+		// ruleid: closed-test-server
+		s.Close()
+	}
+}
+
+// closeSlicedGroupedServers closes servers through sliced rows and map values.
+func closeSlicedGroupedServers(rows [][]*httptest.Server, byName map[string][]*httptest.Server) {
+	// ruleid: closed-test-server
+	rows[1:][0][0].Close()
+	// ruleid: closed-test-server
+	rows[0][1:][0].Close()
+	// ruleid: closed-test-server
+	byName["a"][1:][0].Close()
+}
+
+// closeSlicedVariadicServers closes variadic servers through every slice form.
+func closeSlicedVariadicServers(a, b, c int, servers ...*httptest.Server) {
+	// ruleid: closed-test-server
+	servers[a:b][0].Close()
+	// ruleid: closed-test-server
+	servers[a:][0].Close()
+	// ruleid: closed-test-server
+	servers[:b][0].Close()
+	// ruleid: closed-test-server
+	servers[:][0].Close()
+	// ruleid: closed-test-server
+	servers[a:b:c][0].Close()
+	// ruleid: closed-test-server
+	servers[:b:c][0].Close()
+}
+
+// closeSlicedVariadicLiteral closes a sliced variadic parameter inside a function literal.
+func closeSlicedVariadicLiteral(input []*httptest.Server) {
+	func(servers ...*httptest.Server) {
+		// ruleid: closed-test-server
+		servers[1:][0].Close()
+	}(input...)
+}
+
+// closeSlicedListeners closes a locally opened listener through every slice form.
+func closeSlicedListeners(a, b, c int) error {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	listeners := []net.Listener{ln}
+	// ruleid: closed-test-server
+	err = listeners[a:b][0].Close()
+	// ruleid: closed-test-server
+	err = errors.Join(err, listeners[a:][0].Close())
+	// ruleid: closed-test-server
+	err = errors.Join(err, listeners[:b][0].Close())
+	// ruleid: closed-test-server
+	err = errors.Join(err, listeners[:][0].Close())
+	// ruleid: closed-test-server
+	err = errors.Join(err, listeners[a:b:c][0].Close())
+	// ruleid: closed-test-server
+	return errors.Join(err, listeners[:b:c][0].Close())
+}
+
+// closeSlicedAppendedListener closes a locally opened listener after append and slicing.
+func closeSlicedAppendedListener() error {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	var listeners []net.Listener
+	listeners = append(listeners, ln)
+	// ruleid: closed-test-server
+	return listeners[:][0].Close()
+}
+
+// closeRangeAppendedServers closes servers while ranging directly over append.
+func closeRangeAppendedServers(servers []*httptest.Server) {
+	for _, s := range append(servers, nil) {
+		// ruleid: closed-test-server
+		s.Close()
+	}
+}
+
+// closeSlicedFiles closes files through a slice expression and its assigned value.
+func closeSlicedFiles(files []*os.File) error {
+	// ok: closed-test-server
+	err := files[1:][0].Close()
+	sliced := files[1:]
+	// ok: closed-test-server
+	return errors.Join(err, sliced[0].Close())
+}
+
+// closeSlicedGivenListeners closes a sliced listener parameter without opening a listener.
+func closeSlicedGivenListeners(listeners []net.Listener) error {
+	// ok: closed-test-server
+	return listeners[1:][0].Close()
+}
+
+// closeSlicedGroupedListeners closes a given listener through a slice that the function built from it.
+func closeSlicedGroupedListeners(other net.Listener) error {
+	listeners := []net.Listener{other}
+	// ok: closed-test-server
+	return listeners[:1][0].Close()
+}
+
+// cleanupSlicedServers closes a server slice expression inside a cleanup function literal.
+func cleanupSlicedServers(t *testing.T, servers []*httptest.Server) {
+	t.Cleanup(func() {
+		// ok: closed-test-server
+		servers[1:][0].Close()
+	})
+}

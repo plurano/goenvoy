@@ -11,12 +11,14 @@ rules:
       - pattern: $L = append($M, ..., $X, ...)
         from: $X
         to: $L
-      - pattern: $L = append($M, ...)
-        from: $M
-        to: $L
       - pattern: $L = tls.NewListener($X, ...)
         from: $X
         to: $L
+      - patterns:
+          - pattern: $E
+          - pattern: append($M, ...)
+        from: $M
+        to: $E
     pattern-sources:
       - pattern: httptest.NewServer(...)
       - pattern: httptest.NewTLSServer(...)
@@ -34,6 +36,52 @@ rules:
               - pattern: |
                   func(..., $S ...*httptest.Server, ...) { ... }
           - focus-metavariable: $S
+      # Why: Semgrep does not follow a value into a slice expression, so each slice form of a server or listener slice is a source itself.
+      - patterns:
+          - pattern-either:
+              - pattern: "$M[$A:$B]"
+              - pattern: "$M[$A:]"
+              - pattern: "$M[:$B]"
+              - pattern: "$M[:]"
+              - pattern: "$M[$A:$B:$C]"
+              - pattern: "$M[:$B:$C]"
+          - metavariable-pattern:
+              metavariable: $M
+              pattern-either:
+                - pattern: "($S : []*httptest.Server)"
+                - pattern: "($S : [][]*httptest.Server)"
+                - pattern: "($S : map[$K][]*httptest.Server)[$I]"
+      - patterns:
+          - pattern-either:
+              - pattern: "$M[$A:$B]"
+              - pattern: "$M[$A:]"
+              - pattern: "$M[:$B]"
+              - pattern: "$M[:]"
+              - pattern: "$M[$A:$B:$C]"
+              - pattern: "$M[:$B:$C]"
+          - pattern-either:
+              - pattern-inside: |
+                  func $F(..., $M ...*httptest.Server, ...) { ... }
+              - pattern-inside: |
+                  func(..., $M ...*httptest.Server, ...) { ... }
+      - patterns:
+          - pattern-either:
+              - pattern: "$M[$A:$B]"
+              - pattern: "$M[$A:]"
+              - pattern: "$M[:$B]"
+              - pattern: "$M[:]"
+              - pattern: "$M[$A:$B:$C]"
+              - pattern: "$M[:$B:$C]"
+          - pattern-inside: |
+              $L, $ERR := net.Listen(...)
+              ...
+          - pattern-either:
+              - pattern-inside: |
+                  $M := []net.Listener{..., $L, ...}
+                  ...
+              - pattern-inside: |
+                  $M = append(..., $L, ...)
+                  ...
     pattern-sinks:
       - patterns:
           - pattern: $X.Close()
