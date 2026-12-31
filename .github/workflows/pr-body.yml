@@ -50,3 +50,13 @@ jobs:
             exit 1
           fi
           echo "OK: PR body follows .github/pull_request_template.md"
+      - name: Check that the changed modules can take a breaking title
+        if: github.event_name != 'merge_group'
+        # Why: release-please raises the major for "!", and a major the module path lacks stops every release.
+        run: |
+          error_file="$RUNNER_TEMP/pr-title.err"
+          title="$(jq -r '.pull_request.title // ""' "$GITHUB_EVENT_PATH")"
+          if ! bash tools/release-manifest.sh title "$title" "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-changed.txt" 2>"$error_file"; then
+            sed 's/^/::error::/' "$error_file"
+            exit 1
+          fi

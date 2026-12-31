@@ -3,15 +3,26 @@
 # of a release run.
 #   usage: tools/release-manifest.sh check [ROOT]
 #          tools/release-manifest.sh tags PATHS_JSON [ROOT]
+#          tools/release-manifest.sh title TITLE BODY_FILE CHANGED_FILES [ROOT]
 #   check: every manifest entry is a module whose path carries the major of
 #          its version (v2 and up end in /vN, v0 and v1 carry no suffix).
 #   tags:  prints the JSON array of <path>/v<version> for the released paths
 #          release-please reports, after the same check on each of them.
-#   needs: jq
+#   title: refuses a breaking pull request title when release-please would
+#          raise a changed module to a major its module path does not carry.
+#          CHANGED_FILES is a NUL-separated list. A commit override block in
+#          the body replaces the title, as it does in release-please.
+#   needs: bash >= 4.4 (mapfile -d), jq
 set -euo pipefail
 
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  echo "release-manifest.sh: needs bash >= 4.4 (mapfile -d); macOS: install a current bash" >&2
+  exit 2
+fi
+
+# usage: names the three call forms and stops with status 2.
 usage() {
-  echo "usage: ${0##*/} check [ROOT] | tags PATHS_JSON [ROOT]" >&2
+  echo "usage: ${0##*/} check [ROOT] | tags PATHS_JSON [ROOT] | title TITLE BODY_FILE CHANGED_FILES [ROOT]" >&2
   exit 2
 }
 
@@ -27,6 +38,19 @@ case "$MODE" in
     { [ $# -ge 2 ] && [ $# -le 3 ]; } || usage
     PATHS="$2"
     ROOT="${3:-$REPO_ROOT}"
+    ;;
+  title)
+    { [ $# -ge 4 ] && [ $# -le 5 ]; } || usage
+    TITLE="$2"
+    BODY_FILE="$3"
+    CHANGED_FILES="$4"
+    ROOT="${5:-$REPO_ROOT}"
+    for file in "$BODY_FILE" "$CHANGED_FILES"; do
+      if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+        echo "error: cannot read $file" >&2
+        exit 2
+      fi
+    done
     ;;
   *) usage ;;
 esac
@@ -67,6 +91,99 @@ check_path() {
   fi
   printf '%s\n' "$version"
 }
+
+# release_message: prints the commit message release-please reads for the pull
+# request: the first override block of the body when it holds text, else the title.
+release_message() {
+  local body block=''
+  body="$(< "$BODY_FILE")"
+  if [[ "$body" == *BEGIN_COMMIT_OVERRIDE* ]]; then
+    block="${body#*BEGIN_COMMIT_OVERRIDE}"
+    block="${block%%BEGIN_COMMIT_OVERRIDE*}"
+    block="${block%%END_COMMIT_OVERRIDE*}"
+  fi
+  if [[ "$block" == *[![:space:]]* ]]; then printf '%s\n' "$block"; else printf '%s\n' "$TITLE"; fi
+}
+
+# is_breaking: reads a commit message; true when a subject carries "!" or a
+# line starts a BREAKING CHANGE footer.
+is_breaking() {
+  LC_ALL=C grep -E '^[[:space:]]*([[:alpha:]]+(\([^()]*\))?!:|BREAKING[ -]CHANGE(:| #))' > /dev/null
+}
+
+# changed_modules: prints each manifest path that owns a changed file; the
+# longest matching path owns the file, as in release-please.
+changed_modules() {
+  local file module
+  local -a modules=() files=()
+  mapfile -t modules < <(jq -r 'keys | sort_by(-length)[]' "$MANIFEST")
+  if ((${#modules[@]} == 0)); then
+    echo "error: the release manifest lists no module" >&2
+    return 1
+  fi
+  mapfile -d '' -t files < "$CHANGED_FILES"
+  if ((${#files[@]} == 0)); then
+    echo "error: $CHANGED_FILES lists no changed file" >&2
+    return 1
+  fi
+  for file in "${files[@]}"; do
+    for module in "${modules[@]}"; do
+      if [[ "$file" == "$module"/* ]]; then
+        printf '%s\n' "$module"
+        break
+      fi
+    done
+  done | LC_ALL=C sort -u
+}
+
+# check_breaking PATH: fails when a breaking release of PATH gets a major its
+# module path lacks. Versions below 1.0.0 stay below it, and a release-as
+# entry sets the version whatever the commit says.
+check_breaking() {
+  local path="$1" version major module
+  version="$(jq -r --arg p "$path" '.[$p]' "$MANIFEST")"
+  if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\. ]]; then
+    echo "error: $path: version $version is not X.Y.Z" >&2
+    return 1
+  fi
+  major="${BASH_REMATCH[1]}"
+  if [ "$major" -eq 0 ]; then return 0; fi
+  if jq -e --arg p "$path" '.packages[$p]["release-as"] | strings' "$CONFIG" > /dev/null; then return 0; fi
+  # Why: a module deleted by the pull request has no go.mod and gets no release.
+  if [ ! -f "$ROOT/$path/go.mod" ]; then return 0; fi
+  module="$(awk '$1 == "module" { print $2; exit }' "$ROOT/$path/go.mod")"
+  major=$((major + 1))
+  if [[ "$module" == */v"$major" ]]; then return 0; fi
+  echo "error: $path: a breaking title releases $major.0.0, but the module path is $module; end the path in /v$major, or put a subject without \"!\" between BEGIN_COMMIT_OVERRIDE and END_COMMIT_OVERRIDE in the pull request text" >&2
+  return 1
+}
+
+if [ "$MODE" = title ]; then
+  CONFIG="$ROOT/release-please-config.json"
+  if ! jq -e '.packages | objects' "$CONFIG" > /dev/null; then
+    echo "error: no release-please packages in $CONFIG" >&2
+    exit 1
+  fi
+  message="$(release_message)"
+  if ! is_breaking <<< "$message"; then
+    echo "release title: not breaking"
+    exit 0
+  fi
+  changed="$(changed_modules)"
+  failed=0
+  count=0
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    count=$((count + 1))
+    check_breaking "$path" || failed=$((failed + 1))
+  done <<< "$changed"
+  if [ "$failed" -ne 0 ]; then
+    echo "error: $failed of $count changed modules cannot take a breaking title" >&2
+    exit 1
+  fi
+  echo "release title: breaking, $count changed modules can take it"
+  exit 0
+fi
 
 if [ "$MODE" = check ]; then
   count=0

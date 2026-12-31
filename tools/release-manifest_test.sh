@@ -55,4 +55,44 @@ expect_refusal not-a-list "not a JSON array" "${SUT[@]}" tags '"a/one"' "$WORK/c
 mkdir -p "$WORK/none"
 expect_refusal no-manifest "no release manifest" "${SUT[@]}" check "$WORK/none"
 
-echo "release manifest check: 3 accepted, 10 refused"
+# Why: the title cases plant one module per version shape a breaking change can meet.
+TITLED="$WORK/titled"
+plant titled a 1.4.0 example.test/a
+plant titled a/one 1.3.2 example.test/a/one
+plant titled b/two 2.0.1 example.test/b/two/v2
+plant titled c/next 2.0.1 example.test/c/next/v3
+plant titled d/zero 0.4.0 example.test/d/zero
+plant titled e/forced 2.0.1 example.test/e/forced/v2
+plant titled f/gone 1.0.0
+echo '{"packages":{"e/forced":{"release-as":"2.1.0"},"b/two":{}}}' > "$TITLED/release-please-config.json"
+
+# title_case TITLE BODY FILE...: runs the title check on the planted modules.
+title_case() {
+  local title="$1"
+  printf '%b' "$2" > "$WORK/body.md"
+  shift 2
+  printf '%s\0' "$@" > "$WORK/changed"
+  "${SUT[@]}" title "$title" "$WORK/body.md" "$WORK/changed" "$TITLED"
+}
+OVERRIDE='Text\r\n\r\nBEGIN_COMMIT_OVERRIDE\r\nfix(two): keep it\r\n\r\nMigration: none\r\nEND_COMMIT_OVERRIDE\r\n'
+expect_output plain-title 'release title: not breaking' title_case 'fix(two): x!: y' '' b/two/x.go
+expect_output override 'release title: not breaking' title_case 'fix(two)!: x' "$OVERRIDE" b/two/x.go
+expect_output next-major 'release title: breaking, 1 changed modules can take it' title_case 'fix!: x' '' c/next/x.go
+expect_output below-one 'release title: breaking, 1 changed modules can take it' title_case 'fix!: x' '' d/zero/x.go
+expect_output forced 'release title: breaking, 1 changed modules can take it' title_case 'fix!: x' '' e/forced/x.go
+expect_output deleted 'release title: breaking, 1 changed modules can take it' title_case 'fix!: x' '' f/gone/x.go
+expect_output no-module-changed 'release title: breaking, 0 changed modules can take it' title_case 'ci!: x' '' tools/x.sh b/twofold/x.go
+expect_refusal breaking-title 'b/two: a breaking title releases 3.0.0, but the module path is example.test/b/two/v2' title_case 'fix(two)!: x' '' tools/x.sh b/two/x.go
+expect_refusal breaking-title-v1 'a/one: a breaking title releases 2.0.0' title_case 'feat!: x' '' a/one/x.go
+expect_refusal longest-path-owns '1 of 1 changed modules' title_case 'feat!: x' '' a/one/x.go a/one/y.go
+expect_refusal one-of-two '1 of 2 changed modules' title_case 'feat!: x' '' c/next/x.go b/two/x.go
+expect_refusal breaking-override 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nfeat(two)!: b\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal footer-override 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nBREAKING CHANGE: b\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal empty-override 'releases 3.0.0' title_case 'fix!: x' 'BEGIN_COMMIT_OVERRIDE\r\n\r\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal first-override-counts 'releases 3.0.0' title_case 'fix!: x' 'BEGIN_COMMIT_OVERRIDE\nBEGIN_COMMIT_OVERRIDE\nfix: a\nEND_COMMIT_OVERRIDE' b/two/x.go
+: > "$WORK/changed"
+expect_refusal no-changed-files 'lists no changed file' "${SUT[@]}" title 'fix!: x' "$WORK/body.md" "$WORK/changed" "$TITLED"
+expect_refusal unread-body 'cannot read' "${SUT[@]}" title 'fix!: x' "$WORK/absent" "$WORK/changed" "$TITLED"
+expect_refusal no-config 'no release-please packages' "${SUT[@]}" title 'fix!: x' "$WORK/body.md" "$WORK/changed" "$WORK/clean"
+
+echo "release manifest check: 10 accepted, 21 refused"
