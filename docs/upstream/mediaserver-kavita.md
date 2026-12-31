@@ -11,7 +11,20 @@ last_verified: 2026-11-10
 
 ## What this API does
 
-Kavita — comics/manga/books server. Bearer JWT, refresh via /api/Account/refresh-token.
+Kavita — comics/manga/books server. Each request carries the API key in the `X-Api-Key` header.
+
+## Sign-in
+
+Kavita accepts the `X-Api-Key` header since version 0.8.9. Versions 0.8.8 and older refuse it, so this client needs 0.8.9 or later. The other way, `POST /api/Plugin/authenticate`, takes the key as a query parameter, where it can end up in access logs and error texts; the client does not use it.
+
+## Routes that are easy to mix up
+
+| Purpose | Route |
+| :--- | :--- |
+| All libraries | `GET /api/Library/libraries` |
+| One library | `GET /api/Library?libraryId=1` |
+| Reading lists | `POST /api/ReadingList/lists` |
+| Version of the server, admins only | `GET /api/Server/server-info-slim` |
 
 ## Series of one library
 
@@ -27,7 +40,7 @@ Kavita — comics/manga/books server. Bearer JWT, refresh via /api/Account/refre
 }
 ```
 
-`field` 19 is `Libraries`, `comparison` 0 is `Equal`, and `combination` 1 is `And`. The optional query parameters `PageNumber` and `PageSize` select a page; without them the server returns every series.
+`field` 19 is `Libraries`, `comparison` 0 is `Equal`, and `combination` 1 is `And`. The optional query parameters `PageNumber` and `PageSize` select a page; without them the server returns all rows that match. It leaves out series that the user may not see or has collapsed into a related series.
 
 Sources at commit `7acdd6beb24dac96c775f9f88b48868234e19efe` (API version 0.9.2.2): [`openapi.json`](https://github.com/Kareadita/Kavita/blob/7acdd6beb24dac96c775f9f88b48868234e19efe/openapi.json) for the fields, and `ApplyLibraryFilter` in [`SeriesRepository.cs`](https://github.com/Kareadita/Kavita/blob/7acdd6beb24dac96c775f9f88b48868234e19efe/Kavita.Database/Repositories/SeriesRepository.cs) for the behaviour.
 
