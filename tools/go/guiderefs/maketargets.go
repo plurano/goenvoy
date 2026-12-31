@@ -31,6 +31,9 @@ var loadWord = regexp.MustCompile(`^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$`)
 // targetWord matches a static word that can name a Makefile target.
 var targetWord = regexp.MustCompile(`^[A-Za-z0-9_./%+-]+$`)
 
+// currentDirPrefix matches the leading "./" parts that make drops from a target name.
+var currentDirPrefix = regexp.MustCompile(`^(?:\./+)+`)
+
 // attachedShortOperand matches a single-dash make option prefix with an attached operand.
 var attachedShortOperand = regexp.MustCompile(`^-[BeiknpqrRsStw]*[IojlOW]`)
 
@@ -89,9 +92,6 @@ const maxMakeStderr = 512
 // makeListGoal names the stdin goal with an empty recipe so no Makefile recipe runs.
 const makeListGoal = "guiderefs-list-targets"
 
-// probeName matches the target names that a probe rule can hold without quoting.
-var probeName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./+@,-]*$`)
-
 // ruleConflict matches make's refusal of a double-colon rule for a name that has a rule with one colon.
 var ruleConflict = regexp.MustCompile("target file [`'](.+)' has both : and :: entries")
 
@@ -129,7 +129,7 @@ func makeTargets(ctx context.Context, dir string, files []string) (map[string]bo
 
 // addEmptyRules adds the names of unclear that have a rule to targets; make refuses a double-colon rule for such a name and accepts it for one that only .PHONY lists.
 func addEmptyRules(ctx context.Context, dir string, targets map[string]bool, unclear []string) error {
-	unclear = slices.DeleteFunc(slices.Clone(unclear), func(name string) bool { return !probeName.MatchString(name) })
+	unclear = slices.DeleteFunc(slices.Clone(unclear), func(name string) bool { return !targetWord.MatchString(name) })
 	for range unclear {
 		var rules strings.Builder
 		for _, name := range unclear {
@@ -466,10 +466,14 @@ func (p fallbackParser) parse(start, end int) (*syntax.File, int) {
 	return joined, next
 }
 
-// extend reads one command of at most fallbackLookahead further lines and rejects multiline prose quotes in blocks not marked as shell.
+// extend reads one command of at most fallbackLookahead further lines leaves the rest of the block unread after an open here-document or shell quote, and rejects multiline prose quotes in blocks not marked as shell.
 func (p fallbackParser) extend(start, end int, open *syntax.Redirect) (*syntax.File, int) {
 	reader := &lineReader{lines: p.lines[start:min(len(p.lines), end+fallbackLookahead)]}
-	file := p.firstCommand(reader)
+	file, err := p.firstCommand(reader)
+	if p.shell && isOpenQuote(err) {
+		// Why: the shell reads the lines after an open quote as data, not as commands.
+		return nil, len(p.lines)
+	}
 	if file != nil {
 		maxNodes := reader.size*4 + 8
 		open = openHeredoc(file, maxNodes)
@@ -487,17 +491,23 @@ func (p fallbackParser) extend(start, end int, open *syntax.Redirect) (*syntax.F
 	return file, start + reader.next
 }
 
-// firstCommand returns the statements up to the first line end that completes them, nil when none does.
-func (p fallbackParser) firstCommand(reader io.Reader) *syntax.File {
+// firstCommand returns the statements up to the first line end that completes them, or an error when none does.
+func (p fallbackParser) firstCommand(reader io.Reader) (*syntax.File, error) {
 	for stmts, err := range p.parser.InteractiveSeq(reader) {
 		if err != nil {
-			return nil
+			return nil, fmt.Errorf("parse command: %w", err)
 		}
 		if !p.parser.Incomplete() {
-			return &syntax.File{Stmts: stmts}
+			return &syntax.File{Stmts: stmts}, nil
 		}
 	}
-	return nil
+	return nil, fmt.Errorf("parse command: %w", io.ErrUnexpectedEOF)
+}
+
+// isOpenQuote reports whether err stands for a quote without a closing mark in the lines read.
+func isOpenQuote(err error) bool {
+	var parseErr syntax.ParseError
+	return errors.As(err, &parseErr) && parseErr.Incomplete && strings.Contains(parseErr.Text, "without closing quote")
 }
 
 // lineReader hands out one line per Read, so that a parser stops at the line that completes a command.
@@ -816,8 +826,8 @@ func stepMakeArg(arg *syntax.Word, pending pendingKind, lineOf lineMapper) (targ
 	if isPlaceholder(val) {
 		return targetRef{}, false, pendingNone, true
 	}
-	if targetWord.MatchString(val) {
-		return targetRef{name: val, line: lineOf(arg)}, true, pendingNone, true
+	if name := currentDirPrefix.ReplaceAllString(val, ""); targetWord.MatchString(name) {
+		return targetRef{name: name, line: lineOf(arg)}, true, pendingNone, true
 	}
 	return targetRef{}, false, pendingNone, false
 }

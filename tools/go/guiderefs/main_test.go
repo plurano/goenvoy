@@ -328,6 +328,21 @@ func TestEmptyPhonyRules(t *testing.T) {
 		{name: "root_file", tracked: withMakefileAndDoc(".PHONY: empty\nempty:\n", "`make empty`"), wantOut: []string{"checked"}},
 		{name: "included_file", tracked: included, wantOut: []string{"checked"}},
 		{name: "name_from_variable", tracked: withMakefileAndDoc("N := empty\n.PHONY: $(N)\n$(N):\n", "`make empty`"), wantOut: []string{"checked"}},
+		{name: "leading_dot", tracked: withMakefileAndDoc(".PHONY: .empty\n.empty:\n", "`make .empty`"), wantOut: []string{"checked"}},
+		{name: "leading_slash", tracked: withMakefileAndDoc(".PHONY: /empty\n/empty:\n", "`make /empty`"), wantOut: []string{"checked"}},
+		{name: "leading_plus", tracked: withMakefileAndDoc(".PHONY: +empty\n+empty:\n", "`make +empty`"), wantOut: []string{"checked"}},
+		{
+			name:    "bare_leading_dot",
+			tracked: withMakefileAndDoc(".PHONY: .bare\nbuild:\n", "`make .bare`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target .bare is not defined"},
+		},
+		{
+			name:    "percent_name_beside_empty_rule",
+			tracked: withMakefileAndDoc(".PHONY: a%b empty\nempty:\n", "`make a%b empty`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target a%b is not defined"},
+		},
 		{name: "double_colon", tracked: withMakefileAndDoc(".PHONY: empty\nempty::\n", "`make empty`"), wantOut: []string{"checked"}},
 		{
 			name:    "several_rules_and_one_bare_name",
@@ -419,7 +434,12 @@ func TestFallbackDataRegions(t *testing.T) {
 		{name: "console_heredoc", tracked: withDoc("```console\ncat > worker.sh <<'EOF'\nmake nope\nEOF\nmake test-<module>\n```"), wantOut: []string{"checked"}},
 		{name: "target_in_joined_command", tracked: withDoc("```sh\necho \"first\nlast\" && make nope\nmake test-<module>\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:3: make target nope is not defined"}},
 		{name: "quote_at_bound", tracked: withDoc("```sh\necho \"first\nmake nope\n" + strings.Repeat("body\n", 62) + "last\"\nmake test-<module>\n```"), wantOut: []string{"checked"}},
-		{name: "quote_beyond_bound", tracked: withDoc("```sh\necho \"first\nmake nope\n" + strings.Repeat("body\n", 63) + "last\"\nmake test-<module>\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:3: make target nope is not defined"}},
+		{name: "quote_beyond_bound", tracked: withDoc("```sh\necho \"first\nmake nope\n" + strings.Repeat("body\n", 63) + "last\"\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "single_quote_beyond_bound", tracked: withDoc("```sh\necho 'first\n" + strings.Repeat("body\n", 70) + "make nope\nlast'\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "unclosed_quote_after_error", tracked: withDoc("```sh\nmake test-<module>\necho \"first\nmake nope\n```"), wantOut: []string{"checked"}},
+		{name: "command_before_open_quote", tracked: withDoc("```sh\nmake nope\nmake test-<module>\necho \"first\nmake build\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:2: make target nope is not defined"}},
+		{name: "open_group_is_no_quote", tracked: withDoc("```sh\nmake test-<module>\n(echo first\nmake nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:4: make target nope is not defined"}},
+		{name: "console_quote_beyond_bound", tracked: withDoc("```console\ncan't open\n" + strings.Repeat("body\n", 70) + "make nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:73: make target nope is not defined"}},
 		{name: "heredoc_at_bound", tracked: withDoc("```sh\ncat <<'EOF'\nmake nope\n" + strings.Repeat("body\n", 62) + "EOF\nmake test-<module>\n```"), wantOut: []string{"checked"}},
 		{name: "heredoc_beyond_bound", tracked: withDoc("```sh\ncat <<'EOF'\nmake nope\n" + strings.Repeat("body\n", 63) + "EOF\nmake test-<module>\n```"), wantOut: []string{"checked"}},
 		{name: "unclosed_heredoc_beyond_bound", tracked: withDoc("```sh\ncat <<'EOF'\n" + strings.Repeat("body\n", 65) + "make nope\nmake test-<module>\n```"), wantOut: []string{"checked"}},
@@ -515,6 +535,7 @@ func makeTargetComputedOptionCases() []runCase {
 func makeTargetSkippedCases() []runCase {
 	return []runCase{
 		{name: "understood_placeholders", tracked: withDoc("`make '<target>' 'a<b' 'c>d' a*b {x y} ... nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "understood_current_dir_prefix", tracked: withDoc("`make ./build .//build ././build ./nope a/./build`"), wantErr: "2 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined", "README.md:1: make target a/./build is not defined"}},
 		{name: "understood_plain_assignments", tracked: withDoc("`make CC=x CXX:=g++ FLAGS+=-O2 SUB?=a/b-1.2 DYN=$V nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
 		{name: "understood_short_options", tracked: withDoc("`make -B -s -BeiknpqrRsStw -O -Oline nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
 		{name: "understood_short_jobs_two", tracked: withDoc("`make -j 2 nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
