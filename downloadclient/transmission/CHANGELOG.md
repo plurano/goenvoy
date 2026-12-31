@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.1.0](https://github.com/plurano/goenvoy/compare/downloadclient/transmission/v2.0.6...downloadclient/transmission/v2.1.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* the module path starts with `github.com/plurano/goenvoy` instead of `github.com/golusoris/goenvoy`. To switch an import, here for `arr/v2`, run `gofmt -w -r '"github.com/golusoris/goenvoy/arr/v2" -> "github.com/plurano/goenvoy/arr/v2"' .`, then `go get github.com/plurano/goenvoy/arr/v2` and `go mod tidy`. If your project has a `vendor` directory, run `go mod vendor` after them. The command changes every double-quoted string that equals the old path, so check the diff. If you use a service client or `downloadclient/queue`, wait for its next release and switch both together.
+
+### Code Refactoring
+
+* publish the shared base modules under plurano ([#590](https://github.com/plurano/goenvoy/issues/590)) ([c792370](https://github.com/plurano/goenvoy/commit/c7923700afb53f648326f1d2671c58198ba0f8fa))
+
 ## [2.0.6](https://github.com/plurano/goenvoy/compare/downloadclient/transmission/v2.0.5...downloadclient/transmission/v2.0.6) (2026-12-29)
 
 

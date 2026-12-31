@@ -1,0 +1,196 @@
+rules:
+  - id: closed-test-server
+    message: "a released port can be taken by another test's server; keep the listener bound and drop connections, as droppingURL does; close with t.Cleanup(srv.Close), or in a function literal written directly in t.Cleanup or defer."
+    severity: ERROR
+    languages: [go]
+    mode: taint
+    options:
+      taint_assume_safe_functions: true
+    # Why: append is a call, and calls are assumed safe above
+    pattern-propagators:
+      - pattern: $L = append($M, ..., $X, ...)
+        from: $X
+        to: $L
+      - patterns:
+          - pattern: $E
+          - pattern: tls.NewListener($X, ...)
+        from: $X
+        to: $E
+      - patterns:
+          - pattern: $E
+          - pattern: append($M, ...)
+        from: $M
+        to: $E
+    pattern-sources:
+      - pattern: httptest.NewServer(...)
+      - pattern: httptest.NewTLSServer(...)
+      - pattern: httptest.NewUnstartedServer(...)
+      - pattern: net.Listen(...)
+      - pattern: "($S : *httptest.Server)"
+      - pattern: "($S : []*httptest.Server)"
+      - pattern: "($S : map[$K]*httptest.Server)"
+      - pattern: "($S : [][]*httptest.Server)"
+      - pattern: "($S : map[$K][]*httptest.Server)"
+      - patterns:
+          - pattern-either:
+              - pattern: |
+                  func $F(..., $S ...*httptest.Server, ...) { ... }
+              - pattern: |
+                  func(..., $S ...*httptest.Server, ...) { ... }
+          - focus-metavariable: $S
+      # Why: Semgrep does not follow a value into a slice expression, so each slice form of a server or listener slice is a source itself.
+      - patterns:
+          - pattern-either:
+              - pattern: "$M[$A:$B]"
+              - pattern: "$M[$A:]"
+              - pattern: "$M[:$B]"
+              - pattern: "$M[:]"
+              - pattern: "$M[$A:$B:$C]"
+              - pattern: "$M[:$B:$C]"
+          - metavariable-pattern:
+              metavariable: $M
+              pattern-either:
+                - pattern: "($S : []*httptest.Server)"
+                - pattern: "($S : [][]*httptest.Server)"
+                - pattern: "($S : map[$K][]*httptest.Server)[$I]"
+      - patterns:
+          - pattern-either:
+              - pattern: "$M[$A:$B]"
+              - pattern: "$M[$A:]"
+              - pattern: "$M[:$B]"
+              - pattern: "$M[:]"
+              - pattern: "$M[$A:$B:$C]"
+              - pattern: "$M[:$B:$C]"
+          - pattern-either:
+              - pattern-inside: |
+                  func $F(..., $M ...*httptest.Server, ...) { ... }
+              - pattern-inside: |
+                  func(..., $M ...*httptest.Server, ...) { ... }
+      - patterns:
+          - pattern-either:
+              - pattern: "$M[$A:$B]"
+              - pattern: "$M[$A:]"
+              - pattern: "$M[:$B]"
+              - pattern: "$M[:]"
+              - pattern: "$M[$A:$B:$C]"
+              - pattern: "$M[:$B:$C]"
+          - pattern-inside: |
+              $M = append(($S : []*httptest.Server), ...)
+              ...
+      - patterns:
+          - pattern-either:
+              - pattern: "$M[$A:$B]"
+              - pattern: "$M[$A:]"
+              - pattern: "$M[:$B]"
+              - pattern: "$M[:]"
+              - pattern: "$M[$A:$B:$C]"
+              - pattern: "$M[:$B:$C]"
+          - pattern-inside: func $F(...) { $...BODY }
+          - metavariable-pattern:
+              metavariable: $...BODY
+              pattern: net.Listen(...)
+          - metavariable-pattern:
+              metavariable: $M
+              pattern: "($S : []net.Listener)"
+      - patterns:
+          - pattern-either:
+              - pattern: "$M[$A:$B]"
+              - pattern: "$M[$A:]"
+              - pattern: "$M[:$B]"
+              - pattern: "$M[:]"
+              - pattern: "$M[$A:$B:$C]"
+              - pattern: "$M[:$B:$C]"
+          - pattern-inside: func $F(...) { $...BODY }
+          - metavariable-pattern:
+              metavariable: $...BODY
+              pattern: net.Listen(...)
+          - pattern-inside: |
+              $M = append(($S : []net.Listener), ...)
+              ...
+    pattern-sinks:
+      - patterns:
+          - pattern: $X.Close()
+          - focus-metavariable: $X
+          - pattern-not-inside: |
+              $T.Cleanup(func(...) {
+                ...
+              })
+
+  - id: close-in-deferred-argument
+    message: "defer runs only the outer call later; this Close runs at once, so a listener's port is released before the function ends. Close in a function literal written directly in defer or t.Cleanup."
+    severity: ERROR
+    languages: [go]
+    # Why: Go evaluates the arguments and the function value of a defer at once, whatever is closed and wherever it was opened
+    patterns:
+      - pattern-either:
+          - pattern: defer $CALL(..., $PART, ...)
+          # Why: a literal written directly in the defer runs later as a whole; only its arguments run at once
+          - patterns:
+              - pattern: defer $PART(...)
+              - pattern-not: defer func(...) { ... }(...)
+      - focus-metavariable: $PART
+      - metavariable-pattern:
+          metavariable: $PART
+          pattern-either:
+            # Why: a function literal runs later, unless it is called on the spot
+            - patterns:
+                - pattern: $X.Close()
+                - pattern-not-inside: func(...) { ... }
+            - patterns:
+                - pattern: $X.Close()
+                - pattern-inside: func(...) { ... }(...)
+                - pattern-not-inside: return func(...) { ... }
+            # Why: a returned literal runs at once when its call follows directly
+            - patterns:
+                - pattern: $X.Close()
+                - pattern-inside: func(...) { ... }(...)(...)
+
+  - id: package-level-test-server
+    message: "no test owns a package-level server, so no t.Cleanup closes it, and a Close elsewhere releases its port while other tests run; open it in the test or in a helper that takes *testing.T."
+    severity: ERROR
+    languages: [go]
+    # Why: rule closed-test-server does not follow package-level variables.
+    patterns:
+      - pattern-not-inside: func $F(...) { ... }
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: httptest.NewServer(...)
+                  - pattern: httptest.NewTLSServer(...)
+                  - pattern: httptest.NewUnstartedServer(...)
+                  - pattern: "var $V *httptest.Server"
+                  - pattern: "var $V []*httptest.Server"
+                  - pattern: "var $V map[$K]*httptest.Server"
+                  - pattern: "var $V [$N]*httptest.Server"
+                  - pattern: "var $V *httptest.Server = $E"
+                  - pattern: "var $V []*httptest.Server = $E"
+                  - pattern: "var $V map[$K]*httptest.Server = $E"
+                  - pattern: "var $V [$N]*httptest.Server = $E"
+                  # Why: Semgrep matches a slice and a map literal with this pattern too
+                  - pattern: "[$N]*httptest.Server{...}"
+                  - pattern: "make([]*httptest.Server, ...)"
+                  - pattern: "make(map[$K]*httptest.Server, ...)"
+              - pattern-not-inside: func(...) { ... }
+          # Why: a literal called on the spot runs when the package starts; a stored, passed or returned one waits for its call
+          - patterns:
+              - pattern-either:
+                  - pattern: httptest.NewServer(...)
+                  - pattern: httptest.NewTLSServer(...)
+                  - pattern: httptest.NewUnstartedServer(...)
+                  - pattern: "[$N]*httptest.Server{...}"
+                  - pattern: "make([]*httptest.Server, ...)"
+                  - pattern: "make(map[$K]*httptest.Server, ...)"
+              - pattern-inside: func(...) { ... }(...)
+              - pattern-not-inside: "$W = func(...) { ... }"
+              - pattern-not-inside: "$G(..., func(...) { ... }, ...)"
+              - pattern-not-inside: return func(...) { ... }
+          # Why: a returned literal runs at once when its call follows directly
+          - patterns:
+              - pattern-either:
+                  - pattern: httptest.NewServer(...)
+                  - pattern: httptest.NewTLSServer(...)
+                  - pattern: httptest.NewUnstartedServer(...)
+                  - pattern: "[$N]*httptest.Server{...}"
+                  - pattern: "make([]*httptest.Server, ...)"
+                  - pattern: "make(map[$K]*httptest.Server, ...)"
+              - pattern-inside: func(...) { ... }(...)(...)

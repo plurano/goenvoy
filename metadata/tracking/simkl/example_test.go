@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/metadata/tracking/simkl"
+	"github.com/plurano/goenvoy/metadata/tracking/simkl"
 )
 
 func Example() {

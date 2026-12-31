@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/golusoris/goenvoy/arr/radarr"
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/radarr"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 // Why: shape of a Radarr v6 reply for a download its parser could not read but grab history mapped.

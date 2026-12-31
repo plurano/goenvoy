@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/anime/anilist"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/anime/anilist"
 )
 
 func setup(t *testing.T, handler http.HandlerFunc) *anilist.Client {

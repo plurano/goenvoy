@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/mediaserver/emby/v3"
+	"github.com/plurano/goenvoy/mediaserver/emby/v3"
 )
 
 func Example() {

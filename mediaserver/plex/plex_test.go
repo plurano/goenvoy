@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/golusoris/goenvoy/mediaserver/plex/v2"
+	"github.com/plurano/goenvoy/mediaserver/plex/v2"
 )
 
 type testResponse struct {

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 // TestBaseClient_UploadReader checks that Upload refuses a nil or typed-nil reader before any request and sends the file part otherwise.

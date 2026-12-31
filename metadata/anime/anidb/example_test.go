@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/metadata/anime/anidb"
+	"github.com/plurano/goenvoy/metadata/anime/anidb"
 )
 
 func Example() {

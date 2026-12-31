@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/arr/radarr"
-	arr "github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/radarr"
+	arr "github.com/plurano/goenvoy/arr/v2"
 )
 
 // TestAutoTagging covers GetAutoTagging, GetAutoTag, CreateAutoTag, UpdateAutoTag, DeleteAutoTag, GetAutoTagSchema.

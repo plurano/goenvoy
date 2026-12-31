@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/arr/cleanuparr"
+	"github.com/plurano/goenvoy/arr/cleanuparr"
 )
 
 // Why: starts an httptest.Server registered for cleanup on test completion.

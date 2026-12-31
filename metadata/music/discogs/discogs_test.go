@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 func newTestClient(t *testing.T, handler http.HandlerFunc) *Client {

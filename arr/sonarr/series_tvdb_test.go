@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/golusoris/goenvoy/arr/sonarr"
+	"github.com/plurano/goenvoy/arr/sonarr"
 )
 
 // TestGetSeriesByTVDBID tests looking up series by TVDB ID.

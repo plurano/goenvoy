@@ -1,7 +1,7 @@
 // Formatters plus security and release audit tools, pinned here instead of @latest so that
 // tools resolve identical versions in CI and locally, and the update bot moves
 // them. Kept out of the library modules so consumers never see these dependencies.
-module github.com/golusoris/goenvoy/tools/go
+module github.com/plurano/goenvoy/tools/go
 
 go 1.26.12
 

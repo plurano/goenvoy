@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/downloadclient/queue"
+	"github.com/plurano/goenvoy/downloadclient/queue"
 )
 
 func writeJSON(t *testing.T, w http.ResponseWriter, v any) {

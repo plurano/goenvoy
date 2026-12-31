@@ -10,4 +10,10 @@
 
 ## Auth model
 
-Bearer JWT passed in the `Authorization` header; obtained via `/api/Plugin/authenticate` using an API key.
+Bearer JWT in `Authorization` header; obtained via `/api/Plugin/authenticate` with API key.
+
+## Series by library
+
+- `GetSeries` -> `POST /api/Series/v2`, body = `SeriesFilterV2Dto` (`openapi.json`). No `libraryId` field there: server ignores unknown keys -> series of all libraries.
+- Library = statement `{comparison: 0 (Equal), field: 19 (Libraries), value: "<id>"}`, `combination: 1` (And).
+- No `PageNumber`/`PageSize` query -> server returns all rows (`UserParams`: page size = `int.MaxValue`).

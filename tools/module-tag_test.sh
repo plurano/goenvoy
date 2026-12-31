@@ -22,7 +22,18 @@ for tag in \
   metadata/v1.10.0 \
   metadata/video/tvmaze/v1.30.0 \
   meta/v9.0.0 \
-  arr/sonarr/v2.0.0; do
+  arr/sonarr/v2.0.0 \
+  fixture/stable/v2.9.0-rc.1 \
+  fixture/stable/v2.9.0 \
+  fixture/rc/v2.9.0-rc.2 \
+  fixture/rc/v2.9.0-rc.10 \
+  fixture/higher/v2.9.0 \
+  fixture/higher/v2.10.0-rc.1 \
+  fixture/mixed/v2.9.0-alpha.1 \
+  fixture/mixed/v2.9.0-alpha.beta \
+  fixture/odd/v2 \
+  fixture/odd/v1.0.0 \
+  fixture/invalid/v2; do
   git -C "$FIXTURE" tag "$tag"
 done
 
@@ -42,6 +53,16 @@ expect_output "latest ./metadata/" "metadata/v1.10.0" module_tag latest ./metada
 expect_output "latest nested module" "metadata/video/tvmaze/v1.30.0" module_tag latest metadata/video/tvmaze
 expect_output "latest meta" "meta/v9.0.0" module_tag latest meta
 expect_output "latest module without tag" "" module_tag latest arr/radarr
+expect_output "stable wins over same-version prerelease" "fixture/stable/v2.9.0" module_tag latest fixture/stable
+expect_output "numeric prerelease ordering" "fixture/rc/v2.9.0-rc.10" module_tag latest fixture/rc
+expect_output "higher prerelease wins over lower stable" "fixture/higher/v2.10.0-rc.1" module_tag latest fixture/higher
+expect_output "text prerelease identifier outranks numeric" "fixture/mixed/v2.9.0-alpha.beta" module_tag latest fixture/mixed
+expect_output "non-version tag is ignored" "fixture/odd/v1.0.0" module_tag latest fixture/odd
+expect_output "only non-version tags leave no latest" "" module_tag latest fixture/invalid
+
+# Why: a repository suffix setting must not override the module tag order.
+git -C "$FIXTURE" config --add versionsort.suffix ''
+expect_output "local suffix setting cannot reorder stable tag" "fixture/stable/v2.9.0" module_tag latest fixture/stable
 
 expect_status "usage: no arguments" 2 usage module_tag
 expect_status "usage: missing module" 2 usage module_tag latest
@@ -77,6 +98,10 @@ for file in "${CHECK_FILES[@]}"; do
 done
 if ! grep -Fq 'bash tools/module-tag.sh latest <module>' "$REPO_ROOT/.claude/skills/bump-module.md"; then
   printf 'FAIL wiring: bump-module skill does not document module-tag lookup\n' >&2
+  exit 1
+fi
+if ! grep -Eq 'git fetch --tags.*bash tools/module-tag\.sh latest <module>' "$REPO_ROOT/.claude/skills/bump-module.md"; then
+  printf 'FAIL wiring: bump-module skill does not fetch tags before its module-tag lookup\n' >&2
   exit 1
 fi
 echo "ok   wiring: release paths use module-tag lookup"

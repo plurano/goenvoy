@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/mediaserver/kavita/v2"
+	"github.com/plurano/goenvoy/mediaserver/kavita/v2"
 )
 
 func Example() {
@@ -18,4 +18,16 @@ func Example() {
 		log.Fatal(err)
 	}
 	fmt.Println(len(libs))
+}
+
+func ExampleClient_GetSeries() {
+	c, err := kavita.New("http://localhost:5000", "your-api-key")
+	if err != nil {
+		log.Fatal(err)
+	}
+	series, err := c.GetSeries(context.Background(), 1)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(len(series))
 }

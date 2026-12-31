@@ -1,4 +1,3 @@
-// Deprecated: use github.com/plurano/goenvoy/metadata instead.
-module github.com/golusoris/goenvoy/metadata
+module github.com/plurano/goenvoy/metadata
 
 go 1.26.12

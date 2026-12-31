@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
+	"github.com/plurano/goenvoy/tools/go/internal/gitout"
 )
 
 // gitTimeout bounds the git ls-files call.

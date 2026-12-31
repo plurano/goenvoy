@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
+	"github.com/plurano/goenvoy/tools/go/internal/gitout"
 )
 
 // header is the package clause and imports every case body follows, so a body's func line is line

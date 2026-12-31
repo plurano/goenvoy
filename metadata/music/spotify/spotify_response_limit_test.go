@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 // TestNewResponseLimit checks the constructor's default response cap and base URL option.
