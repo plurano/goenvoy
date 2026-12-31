@@ -238,9 +238,9 @@ func parseMakeDatabase(db string) (targets map[string]bool, unclear []string, er
 	return nil, nil, errors.New("make database lacks # files hash-table stats footer")
 }
 
-// findFilesSection returns the line index right after "# Files", or -1 when that header is absent.
+// findFilesSection returns the line index right after the last "# Files", or -1 when that header is absent; make prints one database per restart after it remade an included file, and only the last one is complete.
 func findFilesSection(lines []string) int {
-	for i, line := range lines {
+	for i, line := range slices.Backward(lines) {
 		if line == "# Files" {
 			return i + 1
 		}
@@ -694,7 +694,7 @@ func stepCallTargets(stmt *syntax.Stmt, lineOf lineMapper) ([]targetRef, bool) {
 	case "cd", "pushd":
 		return nil, true
 	case "make":
-		if holdsPlaceholder(stmt) {
+		if holdsPlaceholder(stmt, call.Args) {
 			return nil, false
 		}
 		return callMakeTargets(call.Args[1:], lineOf), false
@@ -703,18 +703,25 @@ func stepCallTargets(stmt *syntax.Stmt, lineOf lineMapper) ([]targetRef, bool) {
 	}
 }
 
-// holdsPlaceholder reports whether stmt holds a placeholder such as test-<module>, which parses as an input redirection whose word touches the next redirection.
-func holdsPlaceholder(stmt *syntax.Stmt) bool {
-	for i, r := range stmt.Redirs {
-		if r.Op != syntax.RdrIn || i+1 == len(stmt.Redirs) {
-			continue
-		}
-		next := stmt.Redirs[i+1]
-		if strings.HasPrefix(next.Op.String(), ">") && next.OpPos.Offset() == r.Word.End().Offset() {
+// holdsPlaceholder reports whether stmt holds a placeholder such as <module> or <target name>, which parses as an input redirection touching its word and then an output redirection touching the word before it.
+func holdsPlaceholder(stmt *syntax.Stmt, args []*syntax.Word) bool {
+	words := slices.Clone(args)
+	for _, r := range stmt.Redirs {
+		words = append(words, r.Word)
+	}
+	opened := false
+	for _, r := range stmt.Redirs {
+		if opened && strings.HasPrefix(r.Op.String(), ">") && touchesWordEnd(r, words) {
 			return true
 		}
+		opened = r.Op == syntax.RdrIn && r.OpPos.Offset()+1 == r.Word.Pos().Offset()
 	}
 	return false
+}
+
+// touchesWordEnd reports whether the operator of r starts right where one of words ends.
+func touchesWordEnd(r *syntax.Redirect, words []*syntax.Word) bool {
+	return slices.ContainsFunc(words, func(w *syntax.Word) bool { return w.End().Offset() == r.OpPos.Offset() })
 }
 
 // staticWord resolves word when it consists only of literals, single quotes, and double quotes around literals.

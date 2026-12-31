@@ -145,6 +145,11 @@ func makefileSilentCases() []runCase {
 			tracked: included,
 			wantOut: []string{"checked"},
 		},
+		{
+			name:    "generated_include_rule",
+			tracked: withMakefileAndDoc("build:\n\t@echo ok\ninclude gen.mk\ngen.mk:\n\t@printf 'made:\\n\\t@echo ok\\n' > $@\n", "`make made`"),
+			wantOut: []string{"checked"},
+		},
 	}
 }
 
@@ -287,6 +292,11 @@ func parseRecipeTextCases() []parseDBCase {
 			db: "# Files\n\nbuild:\n#  commands to execute (from `Makefile', line 2):\n" +
 				"\tdocker run a \\\nghost: b \\\nc\n\n# files hash-table stats:\n",
 			want: []string{"build"},
+		},
+		{
+			name: "last_database_counts",
+			db:   "# Files\n\nold:\n#  recipe to execute (from 'Makefile', line 1):\n\t@:\n\n# files hash-table stats:\n# Files\n\nnew:\n#  recipe to execute (from 'gen.mk', line 1):\n\t@:\n\n# files hash-table stats:\n",
+			want: []string{"new"},
 		},
 		{
 			name: "colon_in_target",
@@ -603,6 +613,20 @@ func makeTargetSilentCases() []runCase {
 		{name: "pushd_before_make_undefined", tracked: withDoc("`pushd web && make nope`"), wantOut: []string{"checked"}},
 		{name: "unquoted_placeholder", tracked: withDoc("`make test-<module> nope`"), wantOut: []string{"checked"}},
 		{name: "whole_word_placeholder", tracked: withDoc("`make <module> nope`"), wantOut: []string{"checked"}},
+		{name: "spaced_placeholder", tracked: withDoc("`make <target name> nope`"), wantOut: []string{"checked"}},
+		{name: "spaced_placeholder_glued", tracked: withDoc("`make test-<module name> nope`"), wantOut: []string{"checked"}},
+		{name: "three_word_placeholder", tracked: withDoc("`make nope <the target name>`"), wantOut: []string{"checked"}},
+		{name: "spaced_placeholder_value", tracked: withDoc("`make PKG=<pkg path> nope`"), wantOut: []string{"checked"}},
+		{name: "spaced_placeholder_suffix", tracked: withDoc("`make <module name>-test nope`"), wantOut: []string{"checked"}},
+		{name: "two_spaced_placeholders", tracked: withDoc("`make <first one> <second one> nope`"), wantOut: []string{"checked"}},
+		{name: "spaced_placeholder_in_fence", tracked: withDoc("```sh\nmake <target name> nope\nV=<the value>\n```"), wantOut: []string{"checked"}},
+		{name: "redirections_with_spaces", tracked: withDoc("`make nope < in.txt > out.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "glued_input_spaced_output", tracked: withDoc("`make nope <in.txt >out.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "glued_output", tracked: withDoc("`make nope>out.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "two_glued_inputs", tracked: withDoc("`make nope <a.txt<b.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "two_glued_outputs", tracked: withDoc("`make nope >a.txt>b.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "spaced_input_glued_output", tracked: withDoc("`make nope < in.txt>out.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "output_before_input", tracked: withDoc("`make nope >out.txt <in.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
 		{name: "input_redirect_defined_target", tracked: withDoc("`make <input.txt build`"), wantOut: []string{"checked"}},
 		{name: "unparsed_cd_line", tracked: withDoc("```sh\n(cd web\nmake nope\n```"), wantOut: []string{"checked"}},
 		{name: "go_fence_ignored", tracked: withDoc("```go\nmake nope\n```"), wantOut: []string{"checked"}},
