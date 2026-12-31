@@ -1356,3 +1356,83 @@ func (c *keyClient) nestedSiblingLogged(ctx context.Context) {
 	o.Nested.Err = err
 	log.Print(o.Clean, o.Nested.status)
 }
+
+// decodedResult is filled by a decoder; the code changes only its parts.
+type decodedResult struct {
+	Items  []decodedItem
+	ByID   map[string]error
+	Next   *decodedNext
+	Plain  []decodedPlain
+	Status string
+}
+
+// decodedItem holds the error in a slice element.
+type decodedItem struct{ Failure error }
+
+// decodedNext holds the error behind a pointer.
+type decodedNext struct{ Reason error }
+
+// decodedPlain never holds a Do error.
+type decodedPlain struct{ Remark error }
+
+// decodedSliceReturned returns a struct after it stored the error in a decoded slice.
+func (c *keyClient) decodedSliceReturned(ctx context.Context, data []byte) decodedResult {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var d decodedResult
+	if json.Unmarshal(data, &d) != nil {
+		return decodedResult{}
+	}
+	d.Items[0].Failure = err
+	return d // $ Alert
+}
+
+// decodedMapReturned returns a struct after it stored the error in a decoded map.
+func (c *keyClient) decodedMapReturned(ctx context.Context, data []byte) decodedResult {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var d decodedResult
+	if json.Unmarshal(data, &d) != nil {
+		return decodedResult{}
+	}
+	d.ByID["a"] = err
+	return d // $ Alert
+}
+
+// decodedPointerReturned returns a struct after it stored the error behind a decoded pointer.
+func (c *keyClient) decodedPointerReturned(ctx context.Context, data []byte) decodedResult {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var d decodedResult
+	if json.Unmarshal(data, &d) != nil {
+		return decodedResult{}
+	}
+	d.Next.Reason = err
+	return d // $ Alert
+}
+
+// decodedPlainError returns a struct with a constant error in a decoded slice.
+func (c *keyClient) decodedPlainError(ctx context.Context, data []byte) decodedResult {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var d decodedResult
+	if json.Unmarshal(data, &d) != nil {
+		return decodedResult{}
+	}
+	if err != nil {
+		d.Plain[0].Remark = errors.New("request failed")
+	}
+	return d
+}
+
+// decodedSiblingLogged logs another field of a struct whose decoded slice holds the error.
+func (c *keyClient) decodedSiblingLogged(ctx context.Context, data []byte) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var d decodedResult
+	if json.Unmarshal(data, &d) != nil {
+		return
+	}
+	d.Items[0].Failure = err
+	log.Print(d.Status)
+}

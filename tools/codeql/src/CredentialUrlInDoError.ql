@@ -101,15 +101,11 @@ predicate isRawUrlFormatOperand(DataFlow::Node node) {
   )
 }
 
-/** Holds if the code changes a part of the struct or array in `f`, as `o.f.Err = err` does. */
+/** Holds if the code changes a part of the value in `f`, as `o.f.Err = err` and `o.f[0] = err` do. */
 predicate isPartWritten(Field f) {
-  exists(DataFlow::PostUpdateNode written, DataFlow::FieldReadNode read |
-    read = written.getPreUpdateNode() and
-    f = read.getField()
-  |
-    // Why: other types must be assigned first, so `writesField` finds them
-    f.getType().getUnderlyingType() instanceof StructType or
-    f.getType().getUnderlyingType() instanceof ArrayType
+  // Why: no `writesField` finds a struct held by value, nor a slice, map or pointer that a decoder filled
+  exists(DataFlow::PostUpdateNode written |
+    f = written.getPreUpdateNode().(DataFlow::FieldReadNode).getField()
   )
 }
 
