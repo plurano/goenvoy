@@ -38,6 +38,15 @@ pre-commit:
     docstrings-range:
       run: bash tools/docstrings-range.sh
 
+commit-msg:
+  commands:
+    message-policy:
+      # Why: lefthook before 2.3.3 inserts {1} as plain text, later ones shell-quote it; this here-document expands neither.
+      run: |
+        sh tools/commit-message-hook.sh <<'GIT_ARGUMENT'
+        {1}
+        GIT_ARGUMENT
+
 post-commit:
   commands:
     state-sync:

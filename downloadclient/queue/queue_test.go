@@ -563,10 +563,14 @@ func writeXMLResponse(t *testing.T, w io.Writer, result string) {
 	}
 }
 
-// Why: asserts that action contains none of the blocked write operations.
+// checkNoWrite reports whether action is non-empty and contains none of the blocked write operations.
 func checkNoWrite(t *testing.T, service, action string, blocked []string) bool {
 	t.Helper()
 	lowerAction := strings.ToLower(action)
+	if lowerAction == "" {
+		t.Errorf("%s checkNoWrite: empty action", service)
+		return false
+	}
 	for _, b := range blocked {
 		if strings.Contains(lowerAction, strings.ToLower(b)) {
 			t.Errorf("%s write violation: executed write operation %q", service, action)
@@ -896,6 +900,7 @@ func TestOptions(t *testing.T) {
 	}
 }
 
+// TestTarget_SecretNotSerialized verifies that JSON marshaling omits Secret while keeping public fields.
 func TestTarget_SecretNotSerialized(t *testing.T) {
 	t.Parallel()
 
@@ -909,6 +914,10 @@ func TestTarget_SecretNotSerialized(t *testing.T) {
 		t.Fatalf("Marshal error: %v", err)
 	}
 	s := string(raw)
+	const want = `{"kind":"qbittorrent","baseUrl":"http://example.com","username":"user"}`
+	if s != want {
+		t.Errorf("Marshal(Target) = %s, want %s", s, want)
+	}
 	if strings.Contains(s, "s3cret") {
 		t.Errorf("Marshal(Target{Secret: %q}) = %s, want secret omitted", "s3cret", s)
 	}

@@ -83,7 +83,7 @@ tidy-all: ## go mod tidy, all modules
 fmt-all: ## gofumpt + gci, all modules
 	@for mod in $(MODULES); do \
 		echo "==> Formatting $$mod"; \
-		(cd $$mod && gofumpt -w . && gci write --skip-generated -s standard -s default -s 'prefix(github.com/golusoris/goenvoy)' .) || exit 1; \
+		(cd $$mod && gofumpt -w . && gci write --skip-generated -s standard -s default -s 'prefix(github.com/golusoris/goenvoy)' -s 'prefix(github.com/plurano/goenvoy)' .) || exit 1; \
 	done
 
 golines-all: ## golines -m 120, all modules (opt-in, not a CI gate)
@@ -137,6 +137,11 @@ subtest-names-check: ## Subtest names do not repeat within tables or sibling Run
 	cd tools/go && go vet ./subtestnames/ && go test -count=1 ./subtestnames/
 	cd tools/go && go run ./subtestnames -root ../..
 
+.PHONY: absence-tests-check
+absence-tests-check: ## Absence checks in Go tests also assert expected content or non-emptiness: planted cases, then every tracked Go test file
+	cd tools/go && go vet ./absenceonly/ && go test -count=1 ./absenceonly/
+	cd tools/go && go run ./absenceonly -root ../..
+
 .PHONY: guide-refs-check
 guide-refs-check: ## Markdown names tracked upstream pages and Makefile targets, and agent guides mark readonly ledger duties and link the nearest guide: planted cases, then tracked Markdown files
 	bash tools/bootstrap-service-agents_test.sh
@@ -168,6 +173,7 @@ lint-exceptions-gen: ## Regenerate the dated complexity exceptions from a measur
 hooks-test: ## Claude Code edit guard and pre-commit docstring range: planted cases
 	bash .claude/hooks/guard-go-edit_test.sh
 	bash tools/docstrings-range_test.sh
+	bash tools/commit-message-hook_test.sh
 
 .PHONY: badges-check
 badges-check: ## README workflow badges point at existing workflows: planted cases, then the repository
@@ -282,6 +288,7 @@ verify-all:
 	@$(MAKE) --no-print-directory examples-check
 	@$(MAKE) --no-print-directory os-neutral-check
 	@$(MAKE) --no-print-directory subtest-names-check
+	@$(MAKE) --no-print-directory absence-tests-check
 	@$(MAKE) --no-print-directory guide-refs-check
 	@$(MAKE) --no-print-directory doc-links-check
 	@$(MAKE) --no-print-directory gowork-off-check

@@ -2498,8 +2498,8 @@ func TestNetworkErrorKeepsKeyOut(t *testing.T) {
 	})
 	checkJSONTargets(t, omdb.DecodeCauseForTest, nil)
 	cases = append(cases, decodeCases("omdb", `{"Title":`, `}`, "string")...)
-	cases = append(cases, prefixCases(t, 1)...)
-	cases = append(cases, bodyReadCase(defaultKey, "apikey", "omdb: get: "), limitCase(2))
+	cases = append(cases, prefixCases(t, 0)...)
+	cases = append(cases, bodyReadCase(defaultKey, "apikey", "omdb: get: "), limitCase(1))
 	checkCaseNames(t, cases)
 	for _, tt := range cases {
 		tt.run(t, func(t *testing.T) {

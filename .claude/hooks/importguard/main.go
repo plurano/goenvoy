@@ -127,7 +127,8 @@ func parseImports(src string) ([]string, error) {
 
 // allowed reports whether path is stdlib, golang.org/x or a goenvoy module.
 func allowed(path string) bool {
-	if strings.HasPrefix(path, "golang.org/x/") || strings.HasPrefix(path, "github.com/golusoris/goenvoy/") {
+	if strings.HasPrefix(path, "golang.org/x/") || strings.HasPrefix(path, "github.com/golusoris/goenvoy/") ||
+		strings.HasPrefix(path, "github.com/plurano/goenvoy/") {
 		return true
 	}
 	first, _, _ := strings.Cut(path, "/")

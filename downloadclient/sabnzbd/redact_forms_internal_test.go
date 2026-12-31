@@ -310,6 +310,20 @@ func TestRedactErrorURLPathScrubBeforeParse(t *testing.T) {
 	}
 }
 
+// assertScrubbedPathErrorText checks that text holds the scrubbed URL and omits raw and escaped key spellings.
+func assertScrubbedPathErrorText(t *testing.T, text, key, escaped string) {
+	t.Helper()
+	const wantURL = "http://example.invalid/REDACTED?apikey=REDACTED"
+	if !strings.Contains(text, wantURL) {
+		t.Errorf("redactError = %q; want %q", text, wantURL)
+	}
+	for _, leak := range []string{"plain-key", key, escaped, url.PathEscape(key), url.QueryEscape(key)} {
+		if strings.Contains(text, leak) {
+			t.Errorf("redactError leaked %q: %s", leak, text)
+		}
+	}
+}
+
 // assertURLPathScrubBeforeParse checks that root and wrapped URL errors with key in the path omit raw and escaped spellings.
 func assertURLPathScrubBeforeParse(t *testing.T, key, escaped string) {
 	t.Helper()
@@ -323,12 +337,7 @@ func assertURLPathScrubBeforeParse(t *testing.T, key, escaped string) {
 	if got == nil {
 		t.Fatal("redactError = nil; want non-nil")
 	}
-	text := got.Error()
-	for _, leak := range []string{"plain-key", key, escaped, url.PathEscape(key), url.QueryEscape(key)} {
-		if strings.Contains(text, leak) {
-			t.Errorf("redactError leaked %q: %s", leak, text)
-		}
-	}
+	assertScrubbedPathErrorText(t, got.Error(), key, escaped)
 	wrapped := c.redactError(fmt.Errorf("outer %s: %w", key, uerr))
 	var matched *url.Error
 	if !errors.As(wrapped, &matched) || matched == nil {
