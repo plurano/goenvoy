@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -760,12 +761,25 @@ func TestApplyNumericAttr_ValidAndBoundary(t *testing.T) {
 	}
 }
 
-// closedServerURL returns the URL of a server that is already closed to force connection errors.
-func closedServerURL(t *testing.T) string {
+// droppingURL returns an http URL whose port stays bound for the test and drops every connection.
+// Why: a closed server's port can be taken by a parallel test's server, which then answers.
+func droppingURL(t *testing.T) string {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
-	srv.Close()
-	return srv.URL
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for range 256 {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	return "http://" + ln.Addr().String()
 }
 
 // hangingServerURL returns the URL of a server whose handler hangs until canceled.
@@ -878,24 +892,24 @@ func TestTransportErrorRedactsAPIKey(t *testing.T) {
 	const secretKey = "fixture-key42"
 	cases := []transportTestCase{
 		{
-			name:    "search torznab path on closed server",
-			baseURL: closedServerURL,
+			name:    "search torznab path on dropped connection",
+			baseURL: droppingURL,
 			call: func(ctx context.Context, c *jackett.Client) error {
 				_, err := c.Search(ctx, "test", nil)
 				return err
 			},
 		},
 		{
-			name:    "capabilities xml path on closed server",
-			baseURL: closedServerURL,
+			name:    "capabilities xml path on dropped connection",
+			baseURL: droppingURL,
 			call: func(ctx context.Context, c *jackett.Client) error {
 				_, err := c.GetCapabilities(ctx)
 				return err
 			},
 		},
 		{
-			name:    "indexers json path on closed server",
-			baseURL: closedServerURL,
+			name:    "indexers json path on dropped connection",
+			baseURL: droppingURL,
 			call: func(ctx context.Context, c *jackett.Client) error {
 				_, err := c.GetIndexers(ctx)
 				return err
