@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 // ExampleGetManualImportCandidates lists the files Sonarr offers for manual import of one season.

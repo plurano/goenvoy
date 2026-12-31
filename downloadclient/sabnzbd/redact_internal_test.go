@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -45,7 +46,7 @@ func TestRequestRedaction(t *testing.T) {
 		status int
 		read   bool
 	}{
-		{name: "closed server"},
+		{name: "dropped connection"},
 		{name: "create request"},
 		{name: "transport", err: leak},
 		{name: "timeout", err: redactionFailure{leak}},
@@ -93,6 +94,27 @@ func assertRedacted(t *testing.T, err error, key string, wantMarker bool) {
 	}
 }
 
+// droppingURL returns an http URL whose port stays bound for the test and drops every connection.
+// Why: a closed server's port can be taken by a parallel test's server, which then answers.
+func droppingURL(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for range 256 {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	return "http://" + ln.Addr().String()
+}
+
 // redactionClient creates a client with a test server and optional transport or body errors.
 func redactionClient(t *testing.T, key string, status int, read bool, transportErr error) *Client {
 	t.Helper()
@@ -104,8 +126,9 @@ func redactionClient(t *testing.T, key string, status int, read bool, transportE
 	}))
 	t.Cleanup(srv.Close)
 	hc := srv.Client()
+	baseURL := srv.URL
 	if status == 0 && transportErr == nil {
-		srv.Close()
+		baseURL = droppingURL(t)
 	}
 	if transportErr != nil {
 		hc.Transport = redactionTransport(func(r *http.Request) (*http.Response, error) {
@@ -118,7 +141,7 @@ func redactionClient(t *testing.T, key string, status int, read bool, transportE
 			return &http.Response{StatusCode: status, Body: redactionFailure{transportErr}, Header: make(http.Header)}, nil
 		})
 	}
-	c, err := New(srv.URL, key, WithHTTPClient(hc))
+	c, err := New(baseURL, key, WithHTTPClient(hc))
 	if err != nil {
 		t.Fatal(err)
 	}

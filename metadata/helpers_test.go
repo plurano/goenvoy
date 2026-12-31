@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 type tokenCB func(access string)

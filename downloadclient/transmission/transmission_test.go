@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/downloadclient/transmission/v2"
+	"github.com/plurano/goenvoy/downloadclient/transmission/v2"
 )
 
 type rpcRequest struct {

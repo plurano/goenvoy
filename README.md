@@ -56,8 +56,39 @@ go get github.com/golusoris/goenvoy/arr/sonarr
 For the shared types alone, install the v2 module.
 
 ```sh
-go get github.com/golusoris/goenvoy/arr/v2
+go get github.com/plurano/goenvoy/arr/v2
 ```
+
+### Moving from the old path
+
+The modules are moving from `github.com/golusoris/goenvoy` to
+`github.com/plurano/goenvoy`. The shared modules move first: `arr/v2`,
+`metadata` and the single download clients, such as `downloadclient/qbit`. The
+service clients, such as `arr/sonarr`, and `downloadclient/queue` follow in the
+next release.
+
+If you use a service client or `downloadclient/queue`, wait for that release
+and switch both together, also the download clients you use next to the queue.
+Each returns the types of the shared module it was built with, so an
+`errors.As` check against the other path never matches.
+
+One command switches an import, here for `arr/v2`:
+
+```sh
+gofmt -w -r '"github.com/golusoris/goenvoy/arr/v2" -> "github.com/plurano/goenvoy/arr/v2"' .
+```
+
+The command changes every string equal to the old path, not only imports. If
+your code uses the path as text, look at the diff before you commit. An import
+written in backticks needs the same command twice: the first run only turns the
+backticks into double quotes.
+
+Then run `go get github.com/plurano/goenvoy/arr/v2` and `go mod tidy`.
+If your project has a `vendor` directory, run `go mod vendor` after them.
+
+Builds that pin an old version keep working. An update on the old path stops
+with `module declares its path as: github.com/plurano/goenvoy/...`; that is the
+sign to switch.
 
 ### Usage
 

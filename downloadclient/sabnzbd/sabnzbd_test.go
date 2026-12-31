@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/golusoris/goenvoy/downloadclient/sabnzbd/v2"
+	"github.com/plurano/goenvoy/downloadclient/sabnzbd/v2"
 )
 
 func newServer(t *testing.T, wantMode string, response any) *httptest.Server {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Planted cases for tools/semgrep-filter.sh: a nosemgrep-suppressed result passes; the
 # retired mkdocs_hook.py urllib exception, another file, another rule,
-# an unsuppressed extra and a file without a run fail.
+# an unsuppressed extra, a file without a run and a Semgrep scan that skipped code fail.
 #   usage: tools/semgrep-filter_test.sh
 set -euo pipefail
 
@@ -60,6 +60,23 @@ expect pass suppressed 2026-10-25
 
 plant mixed "$(result "$RULE" "$FILE")" "$(result go.lang.x.y main.go)"
 expect fail mixed 2026-10-25
+
+# notified NAME TOOL LEVEL: a run without results whose tool reported a problem.
+notified() {
+  printf '{"runs":[{"tool":{"driver":{"name":"%s"}},"results":[],"invocations":[{"toolExecutionNotifications":[{"level":"%s","message":{"text":"Syntax error at line a.go:1"}}]}]}]}\n' "$2" "$3" > "$WORK/$1.sarif"
+}
+
+notified skipped-file "Semgrep OSS" warning
+expect fail skipped-file 2026-10-25
+
+notified rule-error "Semgrep OSS" error
+expect fail rule-error 2026-10-25
+
+notified note-only "Semgrep OSS" note
+expect pass note-only 2026-10-25
+
+notified codeql-note CodeQL warning
+expect pass codeql-note 2026-10-25
 
 if [ "$fail" -ne 0 ]; then
   exit 1

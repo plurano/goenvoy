@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"github.com/golusoris/goenvoy/downloadclient/sabnzbd/v2"
+	"github.com/plurano/goenvoy/downloadclient/sabnzbd/v2"
 )
 
 func Example() {
