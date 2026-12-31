@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.3.4](https://github.com/plurano/goenvoy/compare/mediaserver/jellyfin/v3.3.3...mediaserver/jellyfin/v3.3.4) (2026-12-31)
+
+
+### Bug Fixes
+
+* **jellyfin:** keep the Quick Connect secret and code out of errors (errors.As no longer finds *url.Error; use net.Error) ([5b5b373](https://github.com/plurano/goenvoy/commit/5b5b3735bc515b5d4efe66dfb5b2ccf435603031))
+
 ## [3.3.3](https://github.com/plurano/goenvoy/compare/mediaserver/jellyfin/v3.3.2...mediaserver/jellyfin/v3.3.3) (2026-12-29)
 
 
