@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/tracking/simkl"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/tracking/simkl"
 )
 
 // minWrapped is the measured count of exported Client methods that call metadata.PostAs.

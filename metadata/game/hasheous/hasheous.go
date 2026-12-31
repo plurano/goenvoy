@@ -11,7 +11,7 @@ import (
 	"net/url"
 	"strconv"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 const defaultBaseURL = "https://hasheous.org/api/v1"

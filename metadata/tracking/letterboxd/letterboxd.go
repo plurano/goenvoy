@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 const defaultBaseURL = "https://api.letterboxd.com/api/v0"

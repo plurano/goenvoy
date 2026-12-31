@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/anime/mal"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/anime/mal"
 )
 
 func testClient(t *testing.T, handler http.HandlerFunc) *mal.Client {

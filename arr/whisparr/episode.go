@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strconv"
 
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 // GetEpisodes returns all episodes for seriesID in one GET /api/v3/episode?seriesId= request.

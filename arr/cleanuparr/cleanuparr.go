@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 const (

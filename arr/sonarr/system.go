@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/url"
 
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 // GetSystemStatus returns Sonarr system information.

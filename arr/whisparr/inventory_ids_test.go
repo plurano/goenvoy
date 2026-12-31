@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/golusoris/goenvoy/arr/whisparr"
+	"github.com/plurano/goenvoy/arr/whisparr"
 )
 
 // exchangeStep describes one expected HTTP request and canned JSON response.

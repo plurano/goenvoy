@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/golusoris/goenvoy/arr/readarr"
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/readarr"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 const readarrCandidateJSON = `[{

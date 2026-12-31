@@ -3,7 +3,7 @@ package whisparr
 import (
 	"fmt"
 
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 // ClientV3 is a Whisparr v3 (Radarr-based) API client.

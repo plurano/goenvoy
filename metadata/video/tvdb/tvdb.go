@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 const (

@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/golusoris/goenvoy/arr/prowlarr/v2"
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/prowlarr/v2"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 // minReached is the measured count of exported error-returning methods reaching the server.

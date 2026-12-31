@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 // APIError represents an HTTP error response from the Cleanuparr API.

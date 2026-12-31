@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/game/retroachievements"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/game/retroachievements"
 )
 
 // TestTransportErrorKeepsKeyOut checks that a failed connection never puts the API key into the error text.

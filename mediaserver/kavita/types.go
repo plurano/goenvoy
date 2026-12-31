@@ -1,6 +1,9 @@
 package kavita
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+)
 
 // Library represents a Kavita library.
 type Library struct {
@@ -108,4 +111,41 @@ type APIError struct {
 
 func (e *APIError) Error() string {
 	return fmt.Sprintf("kavita: %s: %s", e.Status, e.Body)
+}
+
+const (
+	filterFieldLibraries   = 19 // SeriesFilterField.Libraries.
+	filterComparisonEqual  = 0  // FilterComparison.Equal.
+	filterCombinationAnd   = 1  // FilterCombination.And.
+	filterEntityTypeSeries = 0  // FilterEntityType.Series.
+)
+
+// seriesFilter is the body of POST /api/Series/v2 (openapi.json, SeriesFilterV2Dto).
+// Its fields are the ones the schema requires.
+type seriesFilter struct {
+	ID          int               `json:"id"`
+	Statements  []filterStatement `json:"statements"`
+	Combination int               `json:"combination"`
+	EntityType  int               `json:"entityType"`
+	LimitTo     int               `json:"limitTo"`
+}
+
+// filterStatement is one condition of a [seriesFilter] (openapi.json, SeriesFilterStatementDto).
+type filterStatement struct {
+	Comparison int    `json:"comparison"`
+	Field      int    `json:"field"`
+	Value      string `json:"value"`
+}
+
+// newLibraryFilter returns the filter that keeps the series of one library, without a row limit.
+func newLibraryFilter(libraryID int) seriesFilter {
+	return seriesFilter{
+		Statements: []filterStatement{{
+			Comparison: filterComparisonEqual,
+			Field:      filterFieldLibraries,
+			Value:      strconv.Itoa(libraryID),
+		}},
+		Combination: filterCombinationAnd,
+		EntityType:  filterEntityTypeSeries,
+	}
 }

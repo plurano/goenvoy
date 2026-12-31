@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/music/audiodb/v2"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/music/audiodb/v2"
 )
 
 func setup(t *testing.T, handler http.HandlerFunc) *audiodb.Client {

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/tools/flaresolverr/v2"
+	"github.com/plurano/goenvoy/tools/flaresolverr/v2"
 )
 
 func Example() {

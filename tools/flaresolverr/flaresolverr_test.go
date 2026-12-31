@@ -9,7 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/golusoris/goenvoy/tools/flaresolverr/v2"
+	"github.com/plurano/goenvoy/tools/flaresolverr/v2"
 )
 
 // newTestServer starts an httptest server asserting FlareSolverr commands.

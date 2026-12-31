@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
+	"github.com/plurano/goenvoy/tools/go/internal/gitout"
 )
 
 // runCase describes one checker run and its expected error and output.

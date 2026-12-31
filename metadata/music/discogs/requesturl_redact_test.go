@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 // TestRequestURLRedaction checks GET, JSON, and download request errors do not expose the embedded key or parse cause.

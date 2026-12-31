@@ -1,7 +1,7 @@
 package whisparr
 
 import (
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 // api holds the shared BaseClient embedded by Client and ClientV3.
