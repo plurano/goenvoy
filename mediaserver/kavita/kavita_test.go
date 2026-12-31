@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -149,19 +153,105 @@ func TestScanLibrary(t *testing.T) {
 	}
 }
 
+// filterSeries answers POST /api/Series/v2 as SeriesRepository.ApplyLibraryFilter does:
+// it keeps the libraries named by an Equal statement on the Libraries field, and all series without one.
+func filterSeries(t *testing.T, stored []Series) http.HandlerFunc {
+	t.Helper()
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/Series/v2" {
+			t.Errorf("request = %s %s, want POST /api/Series/v2", r.Method, r.URL.Path)
+		}
+		var filter struct {
+			Statements []map[string]any `json:"statements"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&filter); err != nil {
+			t.Errorf("decode filter: %v", err)
+		}
+		json.NewEncoder(w).Encode(slices.DeleteFunc(slices.Clone(stored), func(s Series) bool {
+			return !matchesLibrary(filter.Statements, s.LibraryID)
+		}))
+	}
+}
+
+// matchesLibrary reports whether every statement asks for the library with the given ID.
+func matchesLibrary(statements []map[string]any, libraryID int) bool {
+	for _, s := range statements {
+		if s["field"] != 19.0 || s["comparison"] != 0.0 || s["value"] != strconv.Itoa(libraryID) {
+			return false
+		}
+	}
+	return true
+}
+
+// TestGetSeries checks that only the series of the requested library come back.
 func TestGetSeries(t *testing.T) {
 	t.Parallel()
 
-	c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode([]Series{{ID: 1, Name: "One Piece", LibraryID: 1}})
-	})
+	c := newTestServer(t, filterSeries(t, []Series{
+		{ID: 1, Name: "One Piece", LibraryID: 1},
+		{ID: 2, Name: "Saga", LibraryID: 2},
+		{ID: 3, Name: "Naruto", LibraryID: 1},
+	}))
+	tests := []struct {
+		name      string
+		libraryID int
+		want      []int
+	}{
+		{"library with two series", 1, []int{1, 3}},
+		{"library with one series", 2, []int{2}},
+		{"unknown library", 12, []int{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			series, err := c.GetSeries(context.Background(), tt.libraryID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := []int{}
+			for i := range series {
+				got = append(got, series[i].ID)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("series IDs = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
 
-	series, err := c.GetSeries(context.Background(), 1)
-	if err != nil {
+// TestGetSeriesBody checks the request body against the fields that SeriesFilterV2Dto requires.
+func TestGetSeriesBody(t *testing.T) {
+	t.Parallel()
+
+	bodies := make(chan string, 1)
+	c := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+		}
+		bodies <- strings.TrimSpace(string(data))
+		_, _ = w.Write([]byte("[]"))
+	})
+	if _, err := c.GetSeries(context.Background(), 7); err != nil {
 		t.Fatal(err)
 	}
-	if len(series) != 1 || series[0].Name != "One Piece" {
-		t.Fatalf("unexpected series: %+v", series)
+	want := `{"id":0,"statements":[{"comparison":0,"field":19,"value":"7"}],"combination":1,"entityType":0,"limitTo":0}`
+	if got := <-bodies; got != want {
+		t.Errorf("body = %s, want %s", got, want)
+	}
+}
+
+// TestGetSeriesError checks that a refused request reaches the caller as an error.
+func TestGetSeriesError(t *testing.T) {
+	t.Parallel()
+
+	c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+	})
+	_, err := c.GetSeries(context.Background(), 1)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("err = %v, want an APIError", err)
 	}
 }
 
