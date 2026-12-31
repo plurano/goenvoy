@@ -10,7 +10,7 @@ import (
 type summary interface{ Summary() string }
 
 // flatSummary holds the cause of a failure and is never used through a pointer.
-type flatSummary struct{ origin error }
+type flatSummary struct{ Origin error }
 
 // Summary returns a constant text.
 func (flatSummary) Summary() string { return "failed" }
@@ -19,7 +19,7 @@ func (flatSummary) Summary() string { return "failed" }
 type report interface{ Report() string }
 
 // attempt holds the failure of one request.
-type attempt struct{ failure error }
+type attempt struct{ Failure error }
 
 // attempts is a declared type without fields of its own.
 type attempts []attempt
@@ -42,21 +42,21 @@ func logValue[T any](v T) { log.Print(v) } // $ Alert
 // anyPointerLogged logs a pointer to an unnamed struct as a value of any type.
 func (c *keyClient) anyPointerLogged(ctx context.Context) {
 	_, err := c.http.Do(c.request(ctx))
-	var v any = &struct{ failure error }{failure: err}
+	var v any = &struct{ Failure error }{Failure: err}
 	log.Print(v) // $ Alert
 }
 
 // valueImplementerLogged logs a struct value through an interface with a method.
 func (c *keyClient) valueImplementerLogged(ctx context.Context) {
 	_, err := c.http.Do(c.request(ctx))
-	var s summary = flatSummary{origin: err}
+	var s summary = flatSummary{Origin: err}
 	log.Print(s) // $ Alert
 }
 
 // declaredTypeLogged logs a slice type of this package through an interface with a method.
 func (c *keyClient) declaredTypeLogged(ctx context.Context) {
 	_, err := c.http.Do(c.request(ctx))
-	var r report = attempts{{failure: err}}
+	var r report = attempts{{Failure: err}}
 	log.Print(r) // $ Alert
 }
 
@@ -70,8 +70,8 @@ func (c *keyClient) libraryTypeLogged(ctx context.Context) {
 // typeParameterLogged logs structs through type parameters.
 func (c *keyClient) typeParameterLogged(ctx context.Context) {
 	_, err := c.http.Do(c.request(ctx))
-	logSummary(flatSummary{origin: err})
-	logValue(attempt{failure: err})
+	logSummary(flatSummary{Origin: err})
+	logValue(attempt{Failure: err})
 }
 
 // textInSecretLogged logs the text of the Do error in a string field with a credential name.

@@ -101,9 +101,21 @@ predicate isRawUrlFormatOperand(DataFlow::Node node) {
   )
 }
 
+/** Holds if the code changes a part of the struct or array in `f`, as `o.f.Err = err` does. */
+predicate isPartWritten(Field f) {
+  exists(DataFlow::PostUpdateNode written, DataFlow::FieldReadNode read |
+    read = written.getPreUpdateNode() and
+    f = read.getField()
+  |
+    // Why: other types must be assigned first, so `writesField` finds them
+    f.getType().getUnderlyingType() instanceof StructType or
+    f.getType().getUnderlyingType() instanceof ArrayType
+  )
+}
+
 /** Holds if the code writes a value to `f` that an error or a log can repeat. */
 predicate isTextField(Field f) {
-  any(Write w).writesField(_, f, _) and
+  (any(Write w).writesField(_, f, _) or isPartWritten(f)) and
   // Why: `writesUserName` follows the user name, and the error hides the password
   not f.hasQualifiedName("net/url", "URL", "User") and
   not exists(Type t | t = f.getType().getUnderlyingType() |

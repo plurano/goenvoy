@@ -1151,7 +1151,7 @@ func (c *keyClient) rawPathOnlyWritten(ctx context.Context) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
 	req.URL.RawPath = c.apiKey
 	_, err := c.http.Do(req)
-	return err // $ Alert
+	return err // $ SPURIOUS: Alert
 }
 
 // rawFragmentConstantDecoded writes the key to a raw fragment with a constant decoded fragment.
@@ -1160,7 +1160,7 @@ func (c *keyClient) rawFragmentConstantDecoded(ctx context.Context) error {
 	req.URL.Fragment = "x"
 	req.URL.RawFragment = c.apiKey
 	_, err := c.http.Do(req)
-	return err // $ Alert
+	return err // $ SPURIOUS: Alert
 }
 
 // rawPathParsedString sends a parsed URL after writing only its raw path.
@@ -1172,14 +1172,14 @@ func (c *keyClient) rawPathParsedString(ctx context.Context) error {
 	u.RawPath = c.apiKey
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	_, err = c.http.Do(req)
-	return err // $ Alert
+	return err // $ SPURIOUS: Alert
 }
 
 // rawPathConstantLiteral builds a URL with a constant path and the key in its raw path.
 func (c *keyClient) rawPathConstantLiteral() error {
 	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1", Path: "/a", RawPath: c.apiKey}
 	_, err := c.http.Do(&http.Request{URL: u})
-	return err // $ Alert
+	return err // $ SPURIOUS: Alert
 }
 
 // rawPathValueWritten sends the text of a URL value that is written to a builder.
@@ -1228,7 +1228,7 @@ func (c *keyClient) rawPathLaterDecoded(ctx context.Context) error {
 	u := &url.URL{Scheme: "https", Host: "example.org"}
 	u.Path = "/a"
 	u.RawPath = c.apiKey
-	return c.sendTo(ctx, u.String()) // $ Alert
+	return c.sendTo(ctx, u.String()) // $ SPURIOUS: Alert
 }
 
 // rawPathDecodedByPointer sets the Path of a URL value through a pointer to it.
@@ -1237,7 +1237,7 @@ func (c *keyClient) rawPathDecodedByPointer(ctx context.Context) error {
 	p := &u
 	p.Path = "/a"
 	u.RawPath = c.apiKey
-	return c.sendTo(ctx, u.String()) // $ Alert
+	return c.sendTo(ctx, u.String()) // $ SPURIOUS: Alert
 }
 
 // rawPathClearedByPointer empties the Path through one pointer before the request takes another.
@@ -1252,4 +1252,107 @@ func (c *keyClient) rawPathClearedByPointer() error {
 	u.RawPath = c.apiKey
 	_, err = c.http.Do(&http.Request{URL: &u})
 	return err
+}
+
+// outerResult holds results by value; the code changes only their parts.
+type outerResult struct {
+	Nested callResult
+	Causes [1]error
+	Deep   struct{ Inner innerResult }
+	Set    settableResult
+	Ref    addressedResult
+	Clean  cleanResult
+}
+
+// innerResult holds the error two levels down.
+type innerResult struct{ Cause error }
+
+// settableResult takes its error through a method.
+type settableResult struct{ Cause error }
+
+// set stores the error.
+func (r *settableResult) set(err error) { r.Cause = err }
+
+// addressedResult takes its error through a pointer.
+type addressedResult struct{ Cause error }
+
+// cleanResult never holds a Do error.
+type cleanResult struct{ Note error }
+
+// promotedResult embeds a result by value.
+type promotedResult struct{ callResult }
+
+// nestedFieldAssigned returns a struct after it stored the error in a nested struct.
+func (c *keyClient) nestedFieldAssigned(ctx context.Context) outerResult {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var o outerResult
+	o.Nested.Err = err
+	return o // $ Alert
+}
+
+// nestedFieldLogged logs a struct after it stored the error two levels down.
+func (c *keyClient) nestedFieldLogged(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var o outerResult
+	o.Deep.Inner.Cause = err
+	log.Print(o) // $ Alert
+}
+
+// arrayElementReturned returns a struct after it stored the error in an array element.
+func (c *keyClient) arrayElementReturned(ctx context.Context) outerResult {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var o outerResult
+	o.Causes[0] = err
+	return o // $ Alert
+}
+
+// promotedFieldReturned returns a struct after it stored the error in a promoted field.
+func (c *keyClient) promotedFieldReturned(ctx context.Context) promotedResult {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var o promotedResult
+	o.Err = err
+	return o // $ Alert
+}
+
+// nestedFieldSet returns a struct after a method of a nested struct stored the error.
+func (c *keyClient) nestedFieldSet(ctx context.Context) outerResult {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var o outerResult
+	o.Set.set(err)
+	return o // $ MISSING: Alert
+}
+
+// nestedFieldByPointer returns a struct after a pointer to a nested struct stored the error.
+func (c *keyClient) nestedFieldByPointer(ctx context.Context) outerResult {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var o outerResult
+	p := &o.Ref
+	p.Cause = err
+	return o // $ MISSING: Alert
+}
+
+// nestedPlainError returns a struct with a constant error in a nested struct.
+func (c *keyClient) nestedPlainError(ctx context.Context) outerResult {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var o outerResult
+	if err != nil {
+		o.Clean.Note = errors.New("request failed")
+	}
+	return o
+}
+
+// nestedSiblingLogged logs another field of a struct whose nested struct holds the error.
+func (c *keyClient) nestedSiblingLogged(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var o outerResult
+	o.Nested.Err = err
+	log.Print(o.Clean, o.Nested.status)
 }
