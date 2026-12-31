@@ -76,6 +76,7 @@ title_case() {
 }
 OVERRIDE='Text\r\n\r\nBEGIN_COMMIT_OVERRIDE\r\nfix(two): keep it\r\n\r\nMigration: none\r\nEND_COMMIT_OVERRIDE\r\n'
 expect_output plain-title 'release title: not breaking' title_case 'fix(two): x!: y' '' b/two/x.go
+expect_output prose-footer-words 'release title: not breaking' title_case 'fix: a' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nThis is no BREAKING CHANGE: it only adds!: a field\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_output override 'release title: not breaking' title_case 'fix(two)!: x' "$OVERRIDE" b/two/x.go
 expect_output next-major 'release title: breaking, 1 changed modules can take it' title_case 'fix!: x' '' c/next/x.go
 expect_output below-one 'release title: breaking, 1 changed modules can take it' title_case 'fix!: x' '' d/zero/x.go
@@ -88,6 +89,10 @@ expect_refusal longest-path-owns '1 of 1 changed modules' title_case 'feat!: x' 
 expect_refusal one-of-two '1 of 2 changed modules' title_case 'feat!: x' '' c/next/x.go b/two/x.go
 expect_refusal breaking-override 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nfeat(two)!: b\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal footer-override 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nBREAKING CHANGE: b\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal footer-in-prose 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nSo no BREAKING-CHANGE: entry applies.\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal nested-commit 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a BEGIN_NESTED_COMMIT feat!: b END_NESTED_COMMIT\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal other-type 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nbuild-x2(two)!: a\nEND_COMMIT_OVERRIDE' b/two/x.go
+expect_refusal no-break-space-override 'releases 3.0.0' title_case 'fix!: x' 'BEGIN_COMMIT_OVERRIDE\n\xc2\xa0\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal empty-override 'releases 3.0.0' title_case 'fix!: x' 'BEGIN_COMMIT_OVERRIDE\r\n\r\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_refusal first-override-counts 'releases 3.0.0' title_case 'fix!: x' 'BEGIN_COMMIT_OVERRIDE\nBEGIN_COMMIT_OVERRIDE\nfix: a\nEND_COMMIT_OVERRIDE' b/two/x.go
 : > "$WORK/changed"
@@ -95,4 +100,4 @@ expect_refusal no-changed-files 'lists no changed file' "${SUT[@]}" title 'fix!:
 expect_refusal unread-body 'cannot read' "${SUT[@]}" title 'fix!: x' "$WORK/absent" "$WORK/changed" "$TITLED"
 expect_refusal no-config 'no release-please packages' "${SUT[@]}" title 'fix!: x' "$WORK/body.md" "$WORK/changed" "$WORK/clean"
 
-echo "release manifest check: 10 accepted, 21 refused"
+echo "release manifest check: every case behaves as expected"

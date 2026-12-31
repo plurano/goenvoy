@@ -102,13 +102,17 @@ release_message() {
     block="${block%%BEGIN_COMMIT_OVERRIDE*}"
     block="${block%%END_COMMIT_OVERRIDE*}"
   fi
-  if [[ "$block" == *[![:space:]]* ]]; then printf '%s\n' "$block"; else printf '%s\n' "$TITLE"; fi
+  # Why: release-please trims more than ASCII space, and a subject needs a letter.
+  if [[ "$block" == *[a-zA-Z]* ]]; then printf '%s\n' "$block"; else printf '%s\n' "$TITLE"; fi
 }
 
-# is_breaking: reads a commit message; true when a subject carries "!" or a
-# line starts a BREAKING CHANGE footer.
+# is_breaking MESSAGE: true when a subject, also one of a nested commit, carries
+# "!", a line starts a BREAKING CHANGE footer, or BREAKING-CHANGE: stands
+# anywhere, as release-please reads it.
 is_breaking() {
-  LC_ALL=C grep -E '^[[:space:]]*([[:alpha:]]+(\([^()]*\))?!:|BREAKING[ -]CHANGE(:| #))' > /dev/null
+  local subject='[^[:space:]():!]+(\([^()]*\))?!:' footer='BREAKING[ -]CHANGE(:| #)'
+  local start=$'(^|\n|BEGIN_NESTED_COMMIT)[[:space:]]*'
+  [[ "$1" == *BREAKING-CHANGE:* || "$1" =~ $start($subject|$footer) ]]
 }
 
 # changed_modules: prints each manifest path that owns a changed file; the
@@ -165,7 +169,7 @@ if [ "$MODE" = title ]; then
     exit 1
   fi
   message="$(release_message)"
-  if ! is_breaking <<< "$message"; then
+  if ! is_breaking "$message"; then
     echo "release title: not breaking"
     exit 0
   fi
