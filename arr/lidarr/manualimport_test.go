@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/golusoris/goenvoy/arr/lidarr"
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/lidarr"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 const lidarrCandidateJSON = `[{

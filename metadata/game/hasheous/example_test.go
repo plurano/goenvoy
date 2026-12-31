@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/metadata/game/hasheous"
+	"github.com/plurano/goenvoy/metadata/game/hasheous"
 )
 
 func Example() {

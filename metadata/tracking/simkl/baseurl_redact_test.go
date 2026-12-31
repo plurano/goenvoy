@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 // TestBaseURLRedaction checks request builders reject malformed URLs without exposing the embedded key or parse cause.

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata/game/screenscraper/v2"
+	"github.com/plurano/goenvoy/metadata/game/screenscraper/v2"
 )
 
 func setup(t *testing.T, handler http.HandlerFunc) *screenscraper.Client {

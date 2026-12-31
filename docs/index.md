@@ -15,13 +15,13 @@ one service API. It is pronounced "go-EN-voy" (/ɡoʊ ˈɛnvɔɪ/).
 Install any service client module directly with `go get`:
 
 ```bash
-go get github.com/golusoris/goenvoy/arr/sonarr
+go get github.com/plurano/goenvoy/arr/sonarr
 ```
 
 Most client constructors follow `New(baseURL, apiKey, opts...)`. Some differ:
 `kitsu.New` takes options only, and `nzbget.New` takes a base URL, username, and
 password. See [ADR-0003](adr/0003-new-constructor-shape.md) and the
-[package reference](https://pkg.go.dev/github.com/golusoris/goenvoy) for exact
+[package reference](https://pkg.go.dev/github.com/plurano/goenvoy) for exact
 signatures. I/O methods take `context.Context` as their first argument.
 
 ## Documentation map
@@ -38,7 +38,7 @@ signatures. I/O methods take `context.Context` as their first argument.
   — per-service upstream API documentation URLs, target versions, and
   verification dates, grouped by category in the site navigation (for example,
   [Sonarr](upstream/arr-sonarr.md)).
-- **[Go package reference](https://pkg.go.dev/github.com/golusoris/goenvoy)**
+- **[Go package reference](https://pkg.go.dev/github.com/plurano/goenvoy)**
   — generated API documentation and runnable examples on `pkg.go.dev`.
 - **[Contributing](https://github.com/plurano/goenvoy/blob/main/CONTRIBUTING.md)**
   — Conventional Commits, CI gates, local development commands, and release

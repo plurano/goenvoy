@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/golusoris/goenvoy/arr/v2"
-	"github.com/golusoris/goenvoy/arr/whisparr"
+	"github.com/plurano/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/whisparr"
 )
 
 func newV3JSONEndpointServer(t *testing.T, method, wantURI, body string) *httptest.Server {

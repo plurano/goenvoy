@@ -32,7 +32,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/mediaserver/navidrome/v2"
+	"github.com/plurano/goenvoy/mediaserver/navidrome/v2"
 )
 
 // roundTripFunc answers every request through f.

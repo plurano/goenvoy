@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/music/spotify"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/music/spotify"
 )
 
 func setup(t *testing.T, handler http.HandlerFunc) *spotify.Client {

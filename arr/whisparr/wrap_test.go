@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/golusoris/goenvoy/arr/v2"
-	"github.com/golusoris/goenvoy/arr/whisparr"
+	"github.com/plurano/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/whisparr"
 )
 
 // minV2Reached is the measured count of Client methods reaching the server.

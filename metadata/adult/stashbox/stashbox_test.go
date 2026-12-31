@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/adult/stashbox/v2"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/adult/stashbox/v2"
 )
 
 type gqlRequest struct {

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/game/rawg"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/game/rawg"
 )
 
 // TestTransportErrorKeepsKeyOut checks that a failed connection never puts the API key into the error text.

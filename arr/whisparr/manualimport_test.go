@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/golusoris/goenvoy/arr/v2"
-	"github.com/golusoris/goenvoy/arr/whisparr"
+	"github.com/plurano/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/whisparr"
 )
 
 // Why: shape of a Whisparr v2 candidate reply with synthetic paths.

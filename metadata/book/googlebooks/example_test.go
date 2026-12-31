@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/metadata/book/googlebooks/v2"
+	"github.com/plurano/goenvoy/metadata/book/googlebooks/v2"
 )
 
 func Example() {

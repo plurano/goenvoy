@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/adult/tpdb"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/adult/tpdb"
 )
 
 func newTestServer(t *testing.T, wantPath, wantToken string, response any) *httptest.Server {

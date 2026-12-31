@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/metadata/video/omdb"
+	"github.com/plurano/goenvoy/metadata/video/omdb"
 )
 
 func Example() {

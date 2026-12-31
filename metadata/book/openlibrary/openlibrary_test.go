@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/book/openlibrary"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/book/openlibrary"
 )
 
 func setup(t *testing.T, handler http.HandlerFunc) *openlibrary.Client {

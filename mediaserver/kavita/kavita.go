@@ -244,10 +244,11 @@ func (c *Client) ScanLibrary(ctx context.Context, id int) error {
 	return c.do(ctx, http.MethodPost, "/api/Library/scan?libraryId="+strconv.Itoa(id), nil, nil)
 }
 
-// GetSeries returns all series for a library.
+// GetSeries returns all series of the library with the given ID.
+// The server takes the library as a filter statement (openapi.json, SeriesFilterV2Dto).
 func (c *Client) GetSeries(ctx context.Context, libraryID int) ([]Series, error) {
 	var series []Series
-	if err := c.do(ctx, http.MethodPost, "/api/Series/v2", map[string]int{"libraryId": libraryID}, &series); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/api/Series/v2", newLibraryFilter(libraryID), &series); err != nil {
 		return nil, err
 	}
 	return series, nil

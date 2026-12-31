@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/golusoris/goenvoy/mediaserver/audiobookshelf/v2"
+	"github.com/plurano/goenvoy/mediaserver/audiobookshelf/v2"
 )
 
 // queryInt returns the query parameter key as a number, or fallback when it is absent.

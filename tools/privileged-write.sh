@@ -14,7 +14,7 @@
 # Scope: honest mistakes, read one physical line at a time. Out of scope:
 # line continuation, quotes spanning lines, quoted or escaped launcher
 # names, a .RECIPEPREFIX of \# (every recipe then reads as a comment).
-# Compensating step: shfmt syntax tree, golusoris/goenvoy#363.
+# Compensating step: shfmt syntax tree, plurano/goenvoy#363.
 # PRIVWRITE_TIMEOUT (default 60) bounds git ls-files and each awk run, in seconds.
 set -euo pipefail
 

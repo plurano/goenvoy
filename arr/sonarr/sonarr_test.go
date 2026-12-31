@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/arr/sonarr"
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/sonarr"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 func newTestServer(t *testing.T, method, wantPath string, body any) *httptest.Server {

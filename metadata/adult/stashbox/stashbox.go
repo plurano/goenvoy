@@ -11,7 +11,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 // GraphQL field fragments.

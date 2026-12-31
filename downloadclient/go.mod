@@ -1,4 +1,3 @@
-// Deprecated: use github.com/plurano/goenvoy/downloadclient instead.
-module github.com/golusoris/goenvoy/downloadclient
+module github.com/plurano/goenvoy/downloadclient
 
 go 1.26.12
