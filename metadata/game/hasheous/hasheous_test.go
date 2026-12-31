@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/game/hasheous"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/game/hasheous"
 )
 
 func setup(t *testing.T, handler http.HandlerFunc) *hasheous.Client {

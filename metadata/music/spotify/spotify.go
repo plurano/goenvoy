@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 const defaultBaseURL = "https://api.spotify.com/v1"

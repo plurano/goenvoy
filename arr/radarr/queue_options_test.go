@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/golusoris/goenvoy/arr/radarr"
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/radarr"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 func TestQueueRecord_EmbeddingDecode(t *testing.T) {

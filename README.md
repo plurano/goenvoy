@@ -36,7 +36,7 @@ one service API. It is pronounced "go-EN-voy" (/ɡoʊ ˈɛnvɔɪ/).
 - **Type-safe errors** — modules commonly expose `APIError`, with fields that
   vary by service; for example, NZBGet exposes an RPC code and message. See
   [ADR-0005](docs/adr/0005-api-error-type.md) and the
-  [package reference](https://pkg.go.dev/github.com/golusoris/goenvoy/downloadclient/nzbget#APIError).
+  [package reference](https://pkg.go.dev/github.com/plurano/goenvoy/downloadclient/nzbget#APIError).
 - **OAuth2 support** — device code, authorisation code, PKCE, and refresh flows
   where applicable ([ADR-0007](docs/adr/0007-oauth2-flows.md)).
 - **Thoroughly tested** — `httptest`-based unit tests with the race detector
@@ -50,7 +50,7 @@ one service API. It is pronounced "go-EN-voy" (/ɡoʊ ˈɛnvɔɪ/).
 In a Go module, install the Sonarr client used in the example below.
 
 ```sh
-go get github.com/golusoris/goenvoy/arr/sonarr
+go get github.com/plurano/goenvoy/arr/sonarr
 ```
 
 For the shared types alone, install the v2 module.
@@ -61,18 +61,16 @@ go get github.com/plurano/goenvoy/arr/v2
 
 ### Moving from the old path
 
-The modules are moving from `github.com/golusoris/goenvoy` to
-`github.com/plurano/goenvoy`. The shared modules move first: `arr/v2`,
-`metadata` and the single download clients, such as `downloadclient/qbit`. The
-service clients, such as `arr/sonarr`, and `downloadclient/queue` follow in the
-next release.
+The modules moved from `github.com/golusoris/goenvoy` to
+`github.com/plurano/goenvoy`. Versions on the old path stay available, but new
+versions appear only on the new one.
 
-If you use a service client or `downloadclient/queue`, wait for that release
-and switch both together, also the download clients you use next to the queue.
-Each returns the types of the shared module it was built with, so an
-`errors.As` check against the other path never matches.
+Switch all goenvoy imports of a project together. A client returns the types of
+the shared module it was built with, so an `errors.As` check against the other
+path never matches.
 
-One command switches an import, here for `arr/v2`:
+One command switches an import, here for `arr/v2`. Repeat it for each goenvoy
+package you import:
 
 ```sh
 gofmt -w -r '"github.com/golusoris/goenvoy/arr/v2" -> "github.com/plurano/goenvoy/arr/v2"' .
@@ -83,7 +81,8 @@ your code uses the path as text, look at the diff before you commit. An import
 written in backticks needs the same command twice: the first run only turns the
 backticks into double quotes.
 
-Then run `go get github.com/plurano/goenvoy/arr/v2` and `go mod tidy`.
+Then run `go get` for each new path, for example
+`go get github.com/plurano/goenvoy/arr/v2`, and then `go mod tidy`.
 If your project has a `vendor` directory, run `go mod vendor` after them.
 
 Builds that pin an old version keep working. An update on the old path stops
@@ -100,7 +99,7 @@ import (
     "fmt"
     "log"
 
-    "github.com/golusoris/goenvoy/arr/sonarr"
+    "github.com/plurano/goenvoy/arr/sonarr"
 )
 
 func main() {
@@ -130,7 +129,7 @@ func main() {
 Most clients follow `New(baseURL, apiKey, opts...)`; some differ. For example,
 `kitsu.New` takes options only, while `nzbget.New` takes a base URL, username,
 and password. See [ADR-0003](docs/adr/0003-new-constructor-shape.md) and each
-[package reference](https://pkg.go.dev/github.com/golusoris/goenvoy) for the
+[package reference](https://pkg.go.dev/github.com/plurano/goenvoy) for the
 exact signature.
 
 ## At a glance
@@ -161,12 +160,12 @@ flowchart TD
 
 | Category | Module | Services |
 | --- | --- | --- |
-| **Arr Stack** | `github.com/golusoris/goenvoy/arr` | Sonarr, Radarr, Lidarr, Readarr, Whisparr (v2+v3), Prowlarr, Bazarr, Seerr, Autobrr, Mylar3, Jackett, NZBHydra2 |
-| **Metadata** | `github.com/golusoris/goenvoy/metadata` | TMDb, TheTVDB, Fanart.tv, OMDb, TVmaze, AniList, Kitsu, AniDB, MAL, Trakt, Simkl, Letterboxd, ListenBrainz, MusicBrainz, StashBox, TPDB, OpenSubtitles, Last.fm, Discogs, TheAudioDB, Open Library, Google Books, Spotify, Deezer, IGDB, RAWG, Steam, MobyGames, SteamGridDB, RetroAchievements, ScreenScraper, Hasheous, LaunchBox |
-| **Download Clients** | `github.com/golusoris/goenvoy/downloadclient` | qBittorrent, Transmission, Deluge, rTorrent, SABnzbd, NZBGet |
-| **Media Servers** | `github.com/golusoris/goenvoy/mediaserver` | Plex, Jellyfin, Emby, Tautulli, Audiobookshelf, Komga, Navidrome, Kavita, Stash, Tdarr |
-| **Tools** | `github.com/golusoris/goenvoy/tools` | FlareSolverr |
-| **Anime** | `github.com/golusoris/goenvoy/anime` | Shoko Server |
+| **Arr Stack** | `github.com/plurano/goenvoy/arr` | Sonarr, Radarr, Lidarr, Readarr, Whisparr (v2+v3), Prowlarr, Bazarr, Seerr, Autobrr, Mylar3, Jackett, NZBHydra2 |
+| **Metadata** | `github.com/plurano/goenvoy/metadata` | TMDb, TheTVDB, Fanart.tv, OMDb, TVmaze, AniList, Kitsu, AniDB, MAL, Trakt, Simkl, Letterboxd, ListenBrainz, MusicBrainz, StashBox, TPDB, OpenSubtitles, Last.fm, Discogs, TheAudioDB, Open Library, Google Books, Spotify, Deezer, IGDB, RAWG, Steam, MobyGames, SteamGridDB, RetroAchievements, ScreenScraper, Hasheous, LaunchBox |
+| **Download Clients** | `github.com/plurano/goenvoy/downloadclient` | qBittorrent, Transmission, Deluge, rTorrent, SABnzbd, NZBGet |
+| **Media Servers** | `github.com/plurano/goenvoy/mediaserver` | Plex, Jellyfin, Emby, Tautulli, Audiobookshelf, Komga, Navidrome, Kavita, Stash, Tdarr |
+| **Tools** | `github.com/plurano/goenvoy/tools` | FlareSolverr |
+| **Anime** | `github.com/plurano/goenvoy/anime` | Shoko Server |
 
 ### Structure
 
@@ -234,7 +233,7 @@ goenvoy/
   documentation URLs, target versions, and verification dates.
 - [Issue and PR triage runbook](docs/triage-runbook.md) — maintainer workflow
   for reviewing issues, pull requests, and automated checks.
-- [Go package reference](https://pkg.go.dev/github.com/golusoris/goenvoy) —
+- [Go package reference](https://pkg.go.dev/github.com/plurano/goenvoy) —
   generated API documentation and runnable examples on `pkg.go.dev`.
 
 ## Contribute

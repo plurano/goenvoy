@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 // authRecorder stores the last Authorization header seen by the test server.

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/mediaserver/jellyfin/v3"
+	"github.com/plurano/goenvoy/mediaserver/jellyfin/v3"
 )
 
 func Example() {

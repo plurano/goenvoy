@@ -32,7 +32,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/mediaserver/jellyfin/v3"
+	"github.com/plurano/goenvoy/mediaserver/jellyfin/v3"
 )
 
 // roundTripFunc answers every request through f.

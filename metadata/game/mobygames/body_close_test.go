@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 // failingClose returns its error directly from the response body's Close method.

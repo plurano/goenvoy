@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 func assertTestErr(t *testing.T, err error, wantErr string, wantErrIs error) {

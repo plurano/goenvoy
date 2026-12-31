@@ -213,8 +213,8 @@ renovate_body() {
 # shellcheck disable=SC2016
 renovate_body "$WORK/renovate-go.md" \
   '| Package | Change | Age | Confidence |' \
-  '| github.com/golusoris/goenvoy/arr/v2 | `v2.6.3` -> `v2.7.0` |  |  |' \
-  'golusoris/goenvoy (github.com/golusoris/goenvoy/arr/v2)'
+  '| github.com/plurano/goenvoy/arr/v2 | `v2.6.3` -> `v2.7.0` |  |  |' \
+  'plurano/goenvoy (github.com/plurano/goenvoy/arr/v2)'
 expect_status 'Renovate Go update rejected' 1 'missing heading ## Description' bash "$CHECK" "$WORK/renovate-go.md"
 # shellcheck disable=SC2016
 renovate_body "$WORK/renovate-node.md" \

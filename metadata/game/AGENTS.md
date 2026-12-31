@@ -8,7 +8,7 @@ Game-metadata providers — game catalogs, ratings, artwork, achievements, ROM h
 
 ## Shared types (in `metadata/game/`)
 
-Directory is **itself Go module** (`github.com/golusoris/goenvoy/metadata/game`). Defines types shared across game-provider service modules — see [types.go](types.go). Service sub-modules (e.g. `metadata/game/igdb`) **may** import `metadata/game` for these types but not each other.
+Directory is **itself Go module** (`github.com/plurano/goenvoy/metadata/game`). Defines types shared across game-provider service modules — see [types.go](types.go). Service sub-modules (e.g. `metadata/game/igdb`) **may** import `metadata/game` for these types but not each other.
 
 ## Shared conventions in this sub-category
 

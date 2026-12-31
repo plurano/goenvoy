@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
+	"github.com/plurano/goenvoy/tools/go/internal/gitout"
 )
 
 // git runs git in dir with no user configuration and none of the caller's repository-location variables.

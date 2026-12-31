@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/golusoris/goenvoy/mediaserver"
+	"github.com/plurano/goenvoy/mediaserver"
 )
 
 func TestServerInfoJSON(t *testing.T) {

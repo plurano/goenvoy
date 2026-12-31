@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/mediaserver/navidrome/v2"
+	"github.com/plurano/goenvoy/mediaserver/navidrome/v2"
 )
 
 // TestTransportErrorKeepsKeyOut checks that a failed connection keeps the username, token and salt out of the error chain.

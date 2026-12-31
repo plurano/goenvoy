@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"github.com/golusoris/goenvoy/arr/cleanuparr"
+	"github.com/plurano/goenvoy/arr/cleanuparr"
 )
 
 func Example() {

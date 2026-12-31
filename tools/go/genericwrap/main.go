@@ -31,7 +31,7 @@ import (
 
 	"golang.org/x/tools/go/cfg"
 
-	"github.com/golusoris/goenvoy/tools/go/internal/gitout"
+	"github.com/plurano/goenvoy/tools/go/internal/gitout"
 )
 
 // gitTimeout bounds each git call; maxDiffLines, maxFiles and maxSourceBytes bound what a run reads.

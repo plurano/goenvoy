@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata/game/screenscraper/v2"
+	"github.com/plurano/goenvoy/metadata/game/screenscraper/v2"
 )
 
 // TestTransportErrorKeepsKeyOut checks that a failed connection never puts the API key into the error text.

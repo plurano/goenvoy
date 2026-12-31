@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/metadata/tracking/letterboxd"
+	"github.com/plurano/goenvoy/metadata/tracking/letterboxd"
 )
 
 func Example() {

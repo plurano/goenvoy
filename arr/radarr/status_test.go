@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/golusoris/goenvoy/arr/radarr"
-	"github.com/golusoris/goenvoy/arr/v2"
+	"github.com/plurano/goenvoy/arr/radarr"
+	"github.com/plurano/goenvoy/arr/v2"
 )
 
 // statusCase is one Radarr v7 reply: the request line the client must send and the status and body it gets back.

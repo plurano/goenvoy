@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/game/steamgriddb"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/game/steamgriddb"
 )
 
 func setup(t *testing.T, handler http.HandlerFunc) *steamgriddb.Client {

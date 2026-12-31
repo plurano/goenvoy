@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/golusoris/goenvoy/metadata/game/mobygames"
+	"github.com/plurano/goenvoy/metadata/game/mobygames"
 )
 
 func Example() {

@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/golusoris/goenvoy/metadata"
-	"github.com/golusoris/goenvoy/metadata/tracking/letterboxd"
+	"github.com/plurano/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata/tracking/letterboxd"
 )
 
 func newTestServer(t *testing.T, wantPath string, response any) *httptest.Server {

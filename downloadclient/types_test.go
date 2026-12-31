@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/golusoris/goenvoy/downloadclient"
+	"github.com/plurano/goenvoy/downloadclient"
 )
 
 func TestTransferStatusJSON(t *testing.T) {

@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata"
+	"github.com/plurano/goenvoy/metadata"
 )
 
 const defaultBaseURL = "https://www.theaudiodb.com/api/v1/json"

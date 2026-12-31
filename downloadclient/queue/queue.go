@@ -11,12 +11,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/golusoris/goenvoy/downloadclient/deluge/v2"
-	"github.com/golusoris/goenvoy/downloadclient/nzbget/v2"
-	"github.com/golusoris/goenvoy/downloadclient/qbit/v2"
-	"github.com/golusoris/goenvoy/downloadclient/rtorrent/v2"
-	"github.com/golusoris/goenvoy/downloadclient/sabnzbd/v2"
-	"github.com/golusoris/goenvoy/downloadclient/transmission/v2"
+	"github.com/plurano/goenvoy/downloadclient/deluge/v2"
+	"github.com/plurano/goenvoy/downloadclient/nzbget/v2"
+	"github.com/plurano/goenvoy/downloadclient/qbit/v2"
+	"github.com/plurano/goenvoy/downloadclient/rtorrent/v2"
+	"github.com/plurano/goenvoy/downloadclient/sabnzbd/v2"
+	"github.com/plurano/goenvoy/downloadclient/transmission/v2"
 )
 
 // ErrUnsupportedKind is returned when a Target specifies an unknown download client Kind.
