@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.5.0](https://github.com/plurano/goenvoy/compare/metadata/v1.4.7...metadata/v1.5.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* the module path starts with `github.com/plurano/goenvoy` instead of `github.com/golusoris/goenvoy`. To switch an import, here for `arr/v2`, run `gofmt -w -r '"github.com/golusoris/goenvoy/arr/v2" -> "github.com/plurano/goenvoy/arr/v2"' .`, then `go get github.com/plurano/goenvoy/arr/v2` and `go mod tidy`. If your project has a `vendor` directory, run `go mod vendor` after them. The command changes every double-quoted string that equals the old path, so check the diff. If you use a service client or `downloadclient/queue`, wait for its next release and switch both together.
+
+### Bug Fixes
+
+* **jellyfin:** keep the Quick Connect secret and code out of errors (errors.As no longer finds *url.Error; use net.Error) ([5b5b373](https://github.com/plurano/goenvoy/commit/5b5b3735bc515b5d4efe66dfb5b2ccf435603031))
+
+
+### Code Refactoring
+
+* publish the shared base modules under plurano ([#590](https://github.com/plurano/goenvoy/issues/590)) ([c792370](https://github.com/plurano/goenvoy/commit/c7923700afb53f648326f1d2671c58198ba0f8fa))
+
 ## [1.4.7](https://github.com/plurano/goenvoy/compare/metadata/v1.4.6...metadata/v1.4.7) (2026-12-29)
 
 
