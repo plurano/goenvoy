@@ -106,9 +106,17 @@ predicate isContainer(DataFlow::Node node) {
   )
 }
 
+/**
+ * Holds if taint, but not plain data flow, passes from `pred` to `succ`. The library makes the plain
+ * steps itself and keeps the fields apart; made here, one use of a value would taint all its fields.
+ */
+predicate taintOnlyStep(DataFlow::Node pred, DataFlow::Node succ) {
+  TaintTracking::localTaintStep(pred, succ) and not DataFlow::localFlowStep(pred, succ)
+}
+
 /** Holds if text in `pred` is part of the text in `succ`. */
 predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
-  TaintTracking::localTaintStep(pred, succ)
+  taintOnlyStep(pred, succ)
   or
   // Why: a read of another field stays silent, so only the user name marks the whole URL
   writesUserName(pred, _, succ)

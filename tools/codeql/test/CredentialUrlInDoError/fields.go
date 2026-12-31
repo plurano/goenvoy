@@ -1019,3 +1019,91 @@ func (c *keyClient) marshaledHiddenError(ctx context.Context) {
 	b, _ := json.Marshal(struct{ cause error }{cause: err})
 	log.Print(string(b)) // $ SPURIOUS: Alert
 }
+
+// statusAfterMarshal logs a sibling field after marshaling the whole result.
+func (c *keyClient) statusAfterMarshal(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	o := callResult{Err: err, status: "x"}
+	b, _ := json.Marshal(o)
+	_ = b
+	log.Print(o.status)
+}
+
+// statusAfterFormat logs a sibling field after formatting the whole result.
+func (c *keyClient) statusAfterFormat(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	o := callResult{Err: err, status: "x"}
+	log.Print(fmt.Sprintf("%v", o) == "")
+	log.Print(o.status)
+}
+
+// statusAfterLog logs a sibling field after logging the whole result.
+func (c *keyClient) statusAfterLog(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	o := callResult{Err: err, status: "x"}
+	log.Print(o) // $ Alert
+	log.Print(o.status)
+}
+
+// schemeAndHostAfterString builds a request from sibling fields after rendering the whole URL.
+func (c *keyClient) schemeAndHostAfterString(ctx context.Context) error {
+	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1"}
+	u.RawQuery = "key=" + c.apiKey
+	log.Print(u.String() == "")
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.Scheme+"://"+u.Host, http.NoBody)
+	_, err := c.http.Do(req)
+	return err
+}
+
+// hostOnly returns the scheme and host without the query.
+func hostOnly(u *url.URL) string { return u.Scheme + "://" + u.Host }
+
+// hostOnlyAfterString builds a request through a sibling-field helper after rendering the whole URL.
+func (c *keyClient) hostOnlyAfterString(ctx context.Context) error {
+	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1"}
+	u.RawQuery = "key=" + c.apiKey
+	log.Print(u.String() == "")
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, hostOnly(u), http.NoBody)
+	_, err := c.http.Do(req)
+	return err
+}
+
+// secretInterfaceLogged logs the Do error in a credential-named interface field.
+func (c *keyClient) secretInterfaceLogged(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	log.Print(struct{ Secret any }{Secret: err}) // $ Alert
+}
+
+// secretsSliceLogged logs the Do error in a slice field.
+func (c *keyClient) secretsSliceLogged(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	log.Print(struct{ Secrets []error }{Secrets: []error{err}}) // $ Alert
+}
+
+// maskedErrorLogged logs a wrapper whose Error method hides the cause.
+func (c *keyClient) maskedErrorLogged(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	log.Print(maskedError{cause: err}) // $ SPURIOUS: Alert
+}
+
+// maskedErrorReturned returns a wrapper whose Error method hides the cause.
+func (c *keyClient) maskedErrorReturned(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	return maskedError{cause: err} // $ SPURIOUS: Alert
+}
+
+// maskedErrorFieldWritten returns a wrapper after assigning its hidden cause.
+func (c *keyClient) maskedErrorFieldWritten(ctx context.Context) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	e := &maskedError{}
+	e.cause = err
+	return e // $ SPURIOUS: Alert
+}

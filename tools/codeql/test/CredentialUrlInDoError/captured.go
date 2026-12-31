@@ -319,3 +319,25 @@ func (c *keyClient) handedOnInside(ctx context.Context, keep func(func())) {
 	show := func() func() { return func() { log.Print(last) } }() // $ Alert
 	func() { _, last = c.http.Do(c.request(ctx)); show(); last = c.redactError(last) }()
 }
+
+// resultResetInside logs a result after a closure replaces the struct holding the Do error.
+func (c *keyClient) resultResetInside(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	res := struct{ Err error }{Err: err}
+	reset := func() { res = struct{ Err error }{} }
+	reset()
+	log.Print(res) // $ SPURIOUS: Alert
+}
+
+// urlValueResetInside sends a URL after a second closure replaces the value holding the query.
+func (c *keyClient) urlValueResetInside(ctx context.Context) error {
+	var u url.URL
+	prepare := func() { u.RawQuery = "key=" + c.apiKey }
+	reset := func() { u = url.URL{Scheme: "http", Host: "127.0.0.1:1"} }
+	prepare()
+	reset()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+	_, err := c.http.Do(req)
+	return err
+}

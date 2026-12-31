@@ -202,7 +202,8 @@ module CredentialConfig implements DataFlow::StateConfigSig {
         // Why: a client passed to an option holds its password, and its base URL would count as one too
         not (
           isSink(node, _) and isCredentialName(f.getName()) and
-          not f.getType() instanceof ErrorType
+          not f.getType() instanceof ErrorType and
+          not f.getType().getUnderlyingType() instanceof InterfaceType
         )
       )
       or
@@ -242,7 +243,7 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     predState = TError() and
     succState = TError() and
     (
-      TaintTracking::localTaintStep(pred, succ)
+      taintOnlyStep(pred, succ)
       or
       exists(DataFlow::MethodCallNode call |
         call.getCalleeName() = "Error" and pred = call.getReceiver() and succ = call.getResult()
