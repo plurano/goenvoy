@@ -365,6 +365,27 @@ func TestEmptyPhonyRules(t *testing.T) {
 	})
 }
 
+// TestEmptyPhonyRuleNames checks discovery of empty phony rules whose names contain punctuation.
+func TestEmptyPhonyRuleNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		makefile string
+		want     []string
+	}{
+		{name: "embedded_punctuation", makefile: ".PHONY: check@local a,b\ncheck@local:\na,b:\n", want: []string{"check@local", "a,b"}},
+		{name: "leading_punctuation", makefile: ".PHONY: @local ,local\n@local:\n,local:\n", want: []string{"@local", ",local"}},
+		{name: "single_character", makefile: ".PHONY: @ ,\n@:\n,:\n", want: []string{"@", ","}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := repo(t, withFile("Makefile", tc.makefile), nil)
+			targets, err := makeTargets(t.Context(), dir, []string{"Makefile"})
+			assertParsedTargets(t, targets, err, tc.want, "")
+		})
+	}
+}
+
 // TestMakeEnv checks case-insensitive removal of inherited make and locale variables and LC_ALL=C injection.
 func TestMakeEnv(t *testing.T) {
 	t.Parallel()
@@ -536,6 +557,9 @@ func makeTargetSkippedCases() []runCase {
 	return []runCase{
 		{name: "understood_placeholders", tracked: withDoc("`make '<target>' 'a<b' 'c>d' a*b {x y} ... nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
 		{name: "understood_current_dir_prefix", tracked: withDoc("`make ./build .//build ././build ./nope a/./build`"), wantErr: "2 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined", "README.md:1: make target a/./build is not defined"}},
+		{name: "current_dir_goal_defined", tracked: withMakefileAndDoc("./: ;\n", "`make ./ ././ .// nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "empty_argument", tracked: withDoc("`make '' nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "current_dir_goal_undefined", tracked: withDoc("`make ./`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target ./ is not defined"}},
 		{name: "understood_plain_assignments", tracked: withDoc("`make CC=x CXX:=g++ FLAGS+=-O2 SUB?=a/b-1.2 DYN=$V nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
 		{name: "understood_short_options", tracked: withDoc("`make -B -s -BeiknpqrRsStw -O -Oline nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
 		{name: "understood_short_jobs_two", tracked: withDoc("`make -j 2 nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},

@@ -31,6 +31,9 @@ var loadWord = regexp.MustCompile(`^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$`)
 // targetWord matches a static word that can name a Makefile target.
 var targetWord = regexp.MustCompile(`^[A-Za-z0-9_./%+-]+$`)
 
+// probeName matches the target names that a probe rule can hold without quoting.
+var probeName = regexp.MustCompile(`^[A-Za-z0-9_./%+@,-]+$`)
+
 // currentDirPrefix matches the leading "./" parts that make drops from a target name.
 var currentDirPrefix = regexp.MustCompile(`^(?:\./+)+`)
 
@@ -129,7 +132,7 @@ func makeTargets(ctx context.Context, dir string, files []string) (map[string]bo
 
 // addEmptyRules adds the names of unclear that have a rule to targets; make refuses a double-colon rule for such a name and accepts it for one that only .PHONY lists.
 func addEmptyRules(ctx context.Context, dir string, targets map[string]bool, unclear []string) error {
-	unclear = slices.DeleteFunc(slices.Clone(unclear), func(name string) bool { return !targetWord.MatchString(name) })
+	unclear = slices.DeleteFunc(slices.Clone(unclear), func(name string) bool { return !probeName.MatchString(name) })
 	for range unclear {
 		var rules strings.Builder
 		for _, name := range unclear {
@@ -823,13 +826,23 @@ func stepMakeArg(arg *syntax.Word, pending pendingKind, lineOf lineMapper) (targ
 		nextPending, ok := parseMakeFlag(val)
 		return targetRef{}, false, nextPending, ok
 	}
-	if isPlaceholder(val) {
+	// Why: make skips an empty argument
+	if val == "" || isPlaceholder(val) {
 		return targetRef{}, false, pendingNone, true
 	}
-	if name := currentDirPrefix.ReplaceAllString(val, ""); targetWord.MatchString(name) {
+	if name := makeGoalName(val); targetWord.MatchString(name) {
 		return targetRef{name: name, line: lineOf(arg)}, true, pendingNone, true
 	}
 	return targetRef{}, false, pendingNone, false
+}
+
+// makeGoalName returns the goal that make reads from name: without leading "./" parts, or "./" if nothing else is left.
+func makeGoalName(name string) string {
+	name = currentDirPrefix.ReplaceAllString(name, "")
+	if name == "" {
+		return "./"
+	}
+	return name
 }
 
 // consumesOperand reports whether arg is the operand of the option before it.
