@@ -22,24 +22,26 @@ jobs:
     # Why: Ubuntu only; the checker reads text and has no OS-specific path (HISS-21 stated skip for macOS and Windows).
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
-      - name: State where a merge group was checked
-        if: github.event_name == 'merge_group'
-        run: 'echo "Merge group: the body was checked on the pull request."'
-      - if: github.event_name != 'merge_group'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          # Why: the pull-request merge commit's first parent is the base tip used for the changed-file list.
+          # Why: the first parent of a pull-request merge commit and of a merge-group commit is the base used for the changed-file list.
           fetch-depth: 2
+      - name: Read the current title and body
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash tools/pr-text.sh "$GITHUB_REPOSITORY" "$GITHUB_REF" "$RUNNER_TEMP/pr-title.txt" "$RUNNER_TEMP/pr-body.md"
+          git -c core.quotepath=off diff -z --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/pr-changed.txt"
       - name: Check the PR body against the PR template
-        if: github.event_name != 'merge_group'
-        # Why: the body comes from the event file; Linux caps one environment string at 128 KiB, below a 65536-character UTF-8 body.
+        # Why: the body comes from a file; Linux caps one environment string at 128 KiB, below a 65536-character UTF-8 body.
         run: |
           body_file="$RUNNER_TEMP/pr-body.md"
           error_file="$RUNNER_TEMP/pr-body.err"
-          jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > "$body_file"
-          git -c core.quotepath=off diff -z --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/pr-changed.txt"
           if ! bash tools/pr-body.sh --changed-files "$RUNNER_TEMP/pr-changed.txt" "$body_file" 2>"$error_file"; then
             while IFS= read -r line; do
               case "$line" in
@@ -51,11 +53,11 @@ jobs:
           fi
           echo "OK: PR body follows .github/pull_request_template.md"
       - name: Check that the changed modules can take a breaking title
-        if: github.event_name != 'merge_group'
         # Why: release-please raises the major for "!", and a major the module path lacks stops every release.
+        # Why: a merge group repeats the check, because an entry ahead of it can move a module path or a forced version.
         run: |
           error_file="$RUNNER_TEMP/pr-title.err"
-          title="$(jq -r '.pull_request.title // ""' "$GITHUB_EVENT_PATH")"
+          title="$(< "$RUNNER_TEMP/pr-title.txt")"
           if ! bash tools/release-manifest.sh title "$title" "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-changed.txt" 2>"$error_file"; then
             sed 's/^/::error::/' "$error_file"
             exit 1

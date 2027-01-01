@@ -57,14 +57,18 @@ expect_refusal no-manifest "no release manifest" "${SUT[@]}" check "$WORK/none"
 
 # Why: the title cases plant one module per version shape a breaking change can meet.
 TITLED="$WORK/titled"
-plant titled a 1.4.0 example.test/a
+plant titled a 0.4.0 example.test/a
 plant titled a/one 1.3.2 example.test/a/one
 plant titled b/two 2.0.1 example.test/b/two/v2
 plant titled c/next 2.0.1 example.test/c/next/v3
 plant titled d/zero 0.4.0 example.test/d/zero
 plant titled e/forced 2.0.1 example.test/e/forced/v2
 plant titled f/gone 1.0.0
-echo '{"packages":{"e/forced":{"release-as":"2.1.0"},"b/two":{"release-as":""}}}' > "$TITLED/release-please-config.json"
+plant titled h/forced-ahead 2.0.1 example.test/h/forced-ahead/v2
+plant titled i/forced-back 2.0.1 example.test/i/forced-back/v2
+plant titled j/forced-zero 0.4.0 example.test/j/forced-zero
+plant titled k/forced-odd 2.0.1 example.test/k/forced-odd/v2
+echo '{"packages":{"e/forced":{"release-as":"2.1.0"},"h/forced-ahead":{"release-as":"3.0.0"},"i/forced-back":{"release-as":"1.9.0"},"j/forced-zero":{"release-as":"2.0.0"},"k/forced-odd":{"release-as":"2"},"b/two":{"release-as":""}}}' > "$TITLED/release-please-config.json"
 
 # title_case TITLE BODY FILE...: runs the title check on the planted modules.
 title_case() {
@@ -83,10 +87,19 @@ expect_output override 'release title: not breaking' title_case 'fix(two)!: x' "
 expect_output next-major 'release title: breaking, 1 changed modules can take it' title_case 'fix!: x' '' c/next/x.go
 expect_output below-one 'release title: breaking, 1 changed modules can take it' title_case 'fix!: x' '' d/zero/x.go
 expect_output forced 'release title: breaking, 1 changed modules can take it' title_case 'fix!: x' '' e/forced/x.go
+expect_refusal forced-ahead 'h/forced-ahead: version 3.0.0 needs a module path ending in /v3' title_case 'fix!: x' '' h/forced-ahead/x.go
+expect_refusal forced-back 'i/forced-back: version 1.9.0 does not fit the module path' title_case 'fix!: x' '' i/forced-back/x.go
+expect_refusal forced-zero 'j/forced-zero: version 2.0.0 needs a module path ending in /v2' title_case 'fix!: x' '' j/forced-zero/x.go
+expect_refusal forced-odd 'k/forced-odd: version 2 is not X.Y.Z' title_case 'fix!: x' '' k/forced-odd/x.go
+# Why: release-please 17.13.1 reads a block without an end marker up to the end of the text.
+expect_output open-override 'release title: not breaking' title_case 'fix!: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nrest of the text' b/two/x.go
+# Why: release-please 17.13.1 knows the footer only with a plain space or a hyphen.
+expect_output no-break-space-footer 'release title: not breaking' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nBREAKING\xc2\xa0CHANGE: b\nEND_COMMIT_OVERRIDE' b/two/x.go
 expect_output deleted 'release title: breaking, 1 changed modules can take it' title_case 'fix!: x' '' f/gone/x.go
 expect_output no-module-changed 'release title: breaking, 0 changed modules can take it' title_case 'ci!: x' '' tools/x.sh b/twofold/x.go
 expect_refusal breaking-title 'b/two: a breaking title releases 3.0.0, but the module path is example.test/b/two/v2' title_case 'fix(two)!: x' '' tools/x.sh b/two/x.go
 expect_refusal breaking-title-v1 'a/one: a breaking title releases 2.0.0' title_case 'feat!: x' '' a/one/x.go
+# Why: the parent module a can take the title, so this fails when a owns the file.
 expect_refusal longest-path-owns '1 of 1 changed modules' title_case 'feat!: x' '' a/one/x.go a/one/y.go
 expect_refusal one-of-two '1 of 2 changed modules' title_case 'feat!: x' '' c/next/x.go b/two/x.go
 expect_refusal breaking-override 'releases 3.0.0' title_case 'fix: x' 'BEGIN_COMMIT_OVERRIDE\nfix: a\n\nfeat(two)!: b\nEND_COMMIT_OVERRIDE' b/two/x.go

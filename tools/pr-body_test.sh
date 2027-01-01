@@ -445,16 +445,22 @@ expect_status 'checklist item with trailing letters rejected' 1 'checklist item 
 sed 's/- \[x\] Bug fix$/- [x] Bug fix: closes a race in the queue client/' "$BODY" > "$WORK/bug-fix-note.md"
 expect_pass 'change type with a note after punctuation accepted' bash "$CHECK" "$WORK/bug-fix-note.md"
 
-# Why: the workflow must read the body from the event file; an environment string over 128 KiB stops the step before the checker runs.
+# Why: an environment string over 128 KiB stops the step before the checker runs, and the event file keeps the text of an older edit.
 workflow="$REPO_ROOT/.github/workflows/pr-body.yml"
-if grep -q 'github\.event\.pull_request\.body' "$workflow"; then
-  # shellcheck disable=SC2016
-  echo 'FAIL workflow expands the PR body expression; read it from $GITHUB_EVENT_PATH' >&2
+if grep -qE 'github\.event\.pull_request\.(body|title)|GITHUB_EVENT_PATH' "$workflow"; then
+  echo 'FAIL workflow reads the event text; read the current text with tools/pr-text.sh' >&2
   exit 1
 fi
 # shellcheck disable=SC2016
-grep -q '"\$GITHUB_EVENT_PATH"' "$workflow" || { echo 'FAIL workflow does not read $GITHUB_EVENT_PATH' >&2; exit 1; }
-echo 'ok   workflow reads the body from the event file'
+expect_pass 'workflow reads the current title and body into files' grep -Fxq '          bash tools/pr-text.sh "$GITHUB_REPOSITORY" "$GITHUB_REF" "$RUNNER_TEMP/pr-title.txt" "$RUNNER_TEMP/pr-body.md"' "$workflow"
+# shellcheck disable=SC2016
+expect_pass 'workflow checks the title' grep -Fxq '          if ! bash tools/release-manifest.sh title "$title" "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-changed.txt" 2>"$error_file"; then' "$workflow"
+# Why: a merge group is a new combination of changes, so a step skipped there would leave that combination unchecked.
+if grep -qE '^ *(- )?(if|continue-on-error):' "$workflow"; then
+  echo 'FAIL workflow has a step that can be skipped or ignored' >&2
+  exit 1
+fi
+echo 'ok   every workflow step runs on pull requests and merge groups'
 
 # Why: disabling rename detection lists both paths, and NUL records preserve filenames without quoting or splitting.
 # shellcheck disable=SC2016

@@ -61,24 +61,15 @@ if [ ! -f "$MANIFEST" ]; then
   exit 1
 fi
 
-# check_path PATH: prints the manifest version of PATH, or names why the
-# module cannot be released at that version.
-check_path() {
-  local path="$1" version major module
-  if ! version="$(jq -er --arg p "$path" '.[$p] | strings' "$MANIFEST")"; then
-    echo "error: $path: not in the release manifest" >&2
-    return 1
-  fi
+# check_version PATH VERSION MODULE: fails when VERSION is not X.Y.Z or has a
+# major the module path MODULE does not carry.
+check_version() {
+  local path="$1" version="$2" module="$3" major
   if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
     echo "error: $path: version $version is not X.Y.Z" >&2
     return 1
   fi
   major="${BASH_REMATCH[1]}"
-  if [ ! -f "$ROOT/$path/go.mod" ]; then
-    echo "error: $path: no go.mod" >&2
-    return 1
-  fi
-  module="$(awk '$1 == "module" { print $2; exit }' "$ROOT/$path/go.mod")"
   # Go resolves a v2+ tag only for a module path that ends in the same /vN.
   if [ "$major" -ge 2 ]; then
     if [[ "$module" != */v"$major" ]]; then
@@ -89,6 +80,22 @@ check_path() {
     echo "error: $path: version $version does not fit the module path $module" >&2
     return 1
   fi
+}
+
+# check_path PATH: prints the manifest version of PATH, or names why the
+# module cannot be released at that version.
+check_path() {
+  local path="$1" version module
+  if ! version="$(jq -er --arg p "$path" '.[$p] | strings' "$MANIFEST")"; then
+    echo "error: $path: not in the release manifest" >&2
+    return 1
+  fi
+  if [ ! -f "$ROOT/$path/go.mod" ]; then
+    echo "error: $path: no go.mod" >&2
+    return 1
+  fi
+  module="$(awk '$1 == "module" { print $2; exit }' "$ROOT/$path/go.mod")"
+  check_version "$path" "$version" "$module" || return 1
   printf '%s\n' "$version"
 }
 
@@ -162,18 +169,22 @@ changed_modules() {
 # module path lacks. Versions below 1.0.0 stay below it, and a release-as
 # entry sets the version whatever the commit says.
 check_breaking() {
-  local path="$1" version major module
+  local path="$1" version forced major module
   version="$(jq -r --arg p "$path" '.[$p]' "$MANIFEST")"
   if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\. ]]; then
     echo "error: $path: version $version is not X.Y.Z" >&2
     return 1
   fi
   major="${BASH_REMATCH[1]}"
-  if [ "$major" -eq 0 ]; then return 0; fi
-  if jq -e --arg p "$path" '.packages[$p]["release-as"] | strings | select(. != "")' "$CONFIG" > /dev/null; then return 0; fi
   # Why: a module deleted by the pull request has no go.mod and gets no release.
   if [ ! -f "$ROOT/$path/go.mod" ]; then return 0; fi
   module="$(awk '$1 == "module" { print $2; exit }' "$ROOT/$path/go.mod")"
+  forced="$(jq -r --arg p "$path" '.packages[$p]["release-as"] | strings' "$CONFIG")"
+  if [ -n "$forced" ]; then
+    check_version "$path" "$forced" "$module"
+    return
+  fi
+  if [ "$major" -eq 0 ]; then return 0; fi
   major=$((major + 1))
   if [[ "$module" == */v"$major" ]]; then return 0; fi
   echo "error: $path: a breaking title releases $major.0.0, but the module path is $module; end the path in /v$major, or put a message without \"!:\" and BREAKING CHANGE between BEGIN_COMMIT_OVERRIDE and END_COMMIT_OVERRIDE in the pull request text" >&2
