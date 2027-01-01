@@ -253,6 +253,8 @@ Published releases and supply-chain attestations are available on the
 
 ## Upstream and licence
 
+The desktop and mobile illustrations come from [Lineamentum](https://github.com/plurano/lineamentum/blob/bca66120e008c6f4f83f6c74a0fbf8b6a6c73005/tools/look/projects/goenvoy.py) and are licensed under [EUPL-1.2](LICENSES/EUPL-1.2.txt).
+
 goenvoy is an original multi-module Go library collection released under the
 [MIT Licence](LICENSE). Target upstream service versions and documentation links
 are tracked in [docs/upstream/](docs/upstream/).
