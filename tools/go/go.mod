@@ -15,7 +15,7 @@ tool (
 )
 
 require (
-	github.com/yuin/goldmark v1.8.8
+	github.com/yuin/goldmark/v2 v2.2.1
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/tools v0.54.0
 	mvdan.cc/sh/v3 v3.15.0
