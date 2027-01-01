@@ -40,16 +40,26 @@ private predicate writesText(DataFlow::Node text, Field f, DataFlow::Node base, 
   )
 }
 
-/** Holds if `text` is written as the user name of the URL `base`, and `after` is `base` with it. */
-private predicate writesUserName(DataFlow::Node text, DataFlow::Node base, DataFlow::Node after) {
+/**
+ * Holds if `text` is written as the user name (`part` 0) or the password (`part` 1) of the URL
+ * `base`, and `after` is `base` with it.
+ */
+private predicate writesUserinfo(
+  DataFlow::Node text, int part, DataFlow::Node base, DataFlow::Node after
+) {
   exists(Field f, DataFlow::CallNode user, DataFlow::Node stored |
     DataFlow::localFlow(user, stored)
   |
     f.hasQualifiedName("net/url", "URL", "User") and
     writesText(stored, f, base, after) and
     user.getTarget().hasQualifiedName("net/url", ["User", "UserPassword"]) and
-    text = user.getArgument(0)
+    text = user.getArgument(part)
   )
+}
+
+/** Holds if `text` is written as the password of a URL, and `after` is that URL. */
+predicate writesPassword(DataFlow::Node text, DataFlow::Node after) {
+  writesUserinfo(text, 1, _, after)
 }
 
 /** Holds if `t` is `url.URL` or a pointer to it. */
@@ -58,90 +68,15 @@ predicate isUrl(Type t) {
   t.(PointerType).getBaseType().hasQualifiedName("net/url", "URL")
 }
 
-/**
- * Holds if `url` is a URL whose field `decoded`, its `Path` or `Fragment`, gets a text, which is the
- * empty one if `empty` is true, or if `url` is a literal, whose fields start empty.
- */
-private predicate setsDecodedUrlField(DataFlow::Node url, Field decoded, boolean empty) {
-  decoded.hasQualifiedName("net/url", "URL", ["Path", "Fragment"]) and
-  (
-    exists(DataFlow::Node text | writesText(text, decoded, _, url) |
-      if text.getStringValue() = "" then empty = true else empty = false
-    )
-    or
-    url.asExpr() instanceof StructLit and
-    url.getType().hasQualifiedName("net/url", "URL") and
-    empty = true
-  )
-}
-
-/** Holds if `value` is the URL `url`, whose decoded fields are set, or a pointer to it. */
-private predicate decodedUrlValue(DataFlow::Node value, DataFlow::Node url) {
-  setsDecodedUrlField(url, _, _) and
-  value = valueBehind(url) and
-  isUrl(value.getType())
-}
-
-/** Holds if a pointer to the variable `value` flows to `target`, a URL whose decoded fields are set. */
-private predicate decodedUrlPointee(DataFlow::Node value, DataFlow::Node target) {
-  exists(DataFlow::AddressOperationNode address |
-    decodedUrlValue(target, _) and
-    DataFlow::localFlow(address, target) and
-    value = address.getOperand()
-  )
-}
-
-/** Holds if `value` reads the same URL variable or field as `target`, or a copy of it. */
-private predicate sameUrlValue(DataFlow::Node value, DataFlow::Node target) {
-  (decodedUrlValue(target, _) or decodedUrlPointee(target, _)) and
-  (
-    exists(DataFlow::Node source | isUrl(source.getType()) |
-      DataFlow::localFlow(source, target) and DataFlow::localFlow(source, value)
-    )
-    or
-    exists(SsaWithFields url | target = url.getAUse() and value = url.getAUse())
-  )
-}
-
-/** Holds if `node` is the URL `other`, whose decoded fields are set, also through a pointer to it. */
-private predicate sameUrl(DataFlow::Node node, DataFlow::Node other) {
-  exists(DataFlow::Node left, DataFlow::Node right |
-    decodedUrlValue(right, other) and
-    (
-      left = valueBehind(node) or
-      left = valueBehind(node.(DataFlow::AddressOperationNode).getOperand())
-    )
-  |
-    sameUrlValue(left, right)
-    or
-    exists(DataFlow::AddressOperationNode address |
-      sameUrlValue(address.getOperand(), right) and DataFlow::localFlow(address, left)
-    )
-    or
-    exists(DataFlow::Node pointee |
-      decodedUrlPointee(pointee, right) and sameUrlValue(left, pointee)
-    )
-  )
-}
-
-/** Holds if the URL `node` has an empty `Path` or `Fragment`, so its text omits the matching raw field `raw`. */
-predicate hasEmptyDecodedUrlField(DataFlow::Node node, Field raw) {
-  exists(Field decoded | raw.hasQualifiedName("net/url", "URL", "Raw" + decoded.getName()) |
-    exists(DataFlow::Node url | setsDecodedUrlField(url, decoded, true) and sameUrl(node, url)) and
-    not exists(DataFlow::Node url | setsDecodedUrlField(url, decoded, false) and sameUrl(node, url))
-  )
-}
-
 /** Holds if `text` is written to a part of the URL `base` that the error of Do repeats. */
 private predicate writesUrl(DataFlow::Node text, DataFlow::Node base) {
   exists(Field f, string name | f.hasQualifiedName("net/url", "URL", name) |
     name = ["Fragment", "Host", "Opaque", "Path", "RawFragment", "RawPath", "RawQuery", "Scheme"] and
-    writesText(text, f, base, _) and
-    not hasEmptyDecodedUrlField(base, f)
+    writesText(text, f, base, _)
   )
   or
   // Why: the error hides the password, but not the user name
-  writesUserName(text, base, _)
+  writesUserinfo(text, 0, base, _)
 }
 
 /** Holds if a write puts `text` into the URL of `request`. */
@@ -194,18 +129,47 @@ predicate taintOnlyStep(DataFlow::Node pred, DataFlow::Node succ) {
   TaintTracking::localTaintStep(pred, succ) and not DataFlow::localFlowStep(pred, succ)
 }
 
+/** Holds if `text` is set as a query value, and `after` is the `url.Values` with it. */
+private predicate setsQueryValue(DataFlow::Node text, DataFlow::Node after) {
+  exists(DataFlow::MethodCallNode call |
+    call.getTarget().hasQualifiedName("net/url", "Values", ["Set", "Add"]) and
+    text = call.getArgument(1) and
+    after.(DataFlow::PostUpdateNode).getPreUpdateNode() = call.getReceiver()
+  )
+}
+
+/** Holds if `succ` is the text of the URL `pred`, or a text made from the text `pred`. */
+predicate urlTextStep(DataFlow::Node pred, DataFlow::Node succ) {
+  taintOnlyStep(pred, succ) and
+  // Why: the other methods of a URL, such as `RequestURI`, leave the password out
+  (isUrl(pred.getType()) implies succ.(DataFlow::MethodCallNode).getCalleeName() = "String")
+}
+
+/** Holds if `succ` holds the URL or URL text `pred` after other text, where no user part can be. */
+predicate embedsUrl(DataFlow::Node pred, DataFlow::Node succ) {
+  setsQueryValue(pred, succ)
+  or
+  succ.asExpr().(AddExpr).getRightOperand() = pred.asExpr()
+  or
+  exists(DataFlow::CallNode call | succ = call.getResult() |
+    call.getTarget().hasQualifiedName("net/url", ["QueryEscape", "PathEscape"]) and
+    pred = call.getArgument(0)
+    or
+    call.getTarget().hasQualifiedName("fmt", "Sprintf") and
+    exists(int i | pred = call.getImplicitVarargsArgument(i) |
+      i > 0 or not call.getArgument(0).getStringValue().matches("\\%%")
+    )
+  )
+}
+
 /** Holds if text in `pred` is part of the text in `succ`. */
 predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
   taintOnlyStep(pred, succ)
   or
   // Why: a read of another field stays silent, so only the user name marks the whole URL
-  writesUserName(pred, _, succ)
+  writesUserinfo(pred, 0, _, succ)
   or
-  exists(DataFlow::MethodCallNode call |
-    call.getTarget().hasQualifiedName("net/url", "Values", ["Set", "Add"]) and
-    pred = call.getArgument(1) and
-    succ.(DataFlow::PostUpdateNode).getPreUpdateNode() = call.getReceiver()
-  )
+  setsQueryValue(pred, succ)
   or
   // Why: a server accepts the hash or encoding of a credential in its place
   exists(DataFlow::CallNode call, string name | name = call.getTarget().getQualifiedName() |

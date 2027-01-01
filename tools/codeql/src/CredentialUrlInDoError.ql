@@ -11,10 +11,11 @@
  */
 
 import UrlError
-import semmle.go.StringOps
 
 newtype TState =
   TText() or
+  // A URL, or its text, with the credential as the password, which the error of Do hides
+  TMasked() or
   TRequest() or
   TError()
 
@@ -33,6 +34,13 @@ predicate sendsRequest(DataFlow::CallNode call, DataFlow::Node request) {
   (
     call.getTarget().(Method).hasQualifiedName("net/http", "Client", "Do") or
     holdsDo(call.getCalleeNode())
+  )
+}
+
+/** Holds if `node` holds a function that prints to the standard output, as `p` does after `p := fmt.Println`. */
+predicate holdsPrinter(DataFlow::Node node) {
+  exists(Function f | f.hasQualifiedName("fmt", ["Print", "Printf", "Println"]) |
+    DataFlow::localFlow(f.getARead(), node)
   )
 }
 
@@ -78,29 +86,6 @@ predicate isCopiedArgument(DataFlow::Node node) {
   )
 }
 
-/** Holds if `node` is a URL that a format or print call shows with its raw fields, which `String` can omit. */
-predicate isRawUrlFormatOperand(DataFlow::Node node) {
-  // Why: `%#v` prints the fields of a pointer too
-  exists(StringOps::Formatting::Range format, DataFlow::CallNode call, StringLit literal |
-    call.getTarget() = format and
-    literal = call.getArgument(format.getFormatStringIndex()).asExpr() and
-    literal.getStringValue().regexpMatch("(?s).*(%#v|%\\+#v|%#\\+v).*") and
-    node = call.getAnImplicitVarargsArgument() and
-    isUrl(node.getType())
-  )
-  or
-  exists(DataFlow::CallNode call |
-    node = call.getAnImplicitVarargsArgument() and
-    // Why: `String` has a pointer receiver, so every verb prints the fields of a URL value
-    node.asExpr().getType().hasQualifiedName("net/url", "URL") and
-    (
-      call.getTarget() instanceof StringOps::Formatting::Range or
-      call.getTarget() instanceof Fmt::AppenderOrSprinterFunc or
-      call.getTarget().hasQualifiedName("fmt", ["Fprint", "Fprintln"])
-    )
-  )
-}
-
 /** Holds if the code changes a part of the value in `f`, as `o.f.Err = err` and `o.f[0] = err` do. */
 predicate isPartWritten(Field f) {
   // Why: no `writesField` finds a struct held by value, nor a slice, map or pointer that a decoder filled
@@ -112,7 +97,7 @@ predicate isPartWritten(Field f) {
 /** Holds if the code writes a value to `f` that an error or a log can repeat. */
 predicate isTextField(Field f) {
   (any(Write w).writesField(_, f, _) or isPartWritten(f)) and
-  // Why: `writesUserName` follows the user name, and the error hides the password
+  // Why: `writesUserinfo` follows the user name and the password, and the error hides only the latter
   not f.hasQualifiedName("net/url", "URL", "User") and
   not exists(Type t | t = f.getType().getUnderlyingType() |
     t instanceof BoolType or t instanceof NumericType or t instanceof SignatureType
@@ -213,6 +198,8 @@ module CredentialConfig implements DataFlow::StateConfigSig {
       exists(DataFlow::CallNode call | node = call.getASyntacticArgument() |
         call.getTarget().getPackage().getPath() = ["log", "log/slog"]
         or
+        holdsPrinter(call.getCalleeNode())
+        or
         // Why: one with a result is taken for a redactor or a check, so a pass-through is missed
         exists(Expr callee | callee = call.getCall().getCalleeExpr() |
           [callee, callee.(SelectorExpr).getSelector()].(Ident).refersTo(any(Variable v)) and
@@ -263,13 +250,8 @@ module CredentialConfig implements DataFlow::StateConfigSig {
       isInterfaceString(node)
     ) and
     exists(Field f | f = c.asOneContent().(DataFlow::FieldContent).getField() |
-      f.hasQualifiedName("net/url", "URL", _) and
-      (
-        isTextField(f) and not hasEmptyDecodedUrlField(node, f)
-        or
-        isRawUrlFormatOperand(node) and
-        f.hasQualifiedName("net/url", "URL", ["RawPath", "RawFragment"])
-      )
+      // Why: also the raw fields, which `String` can omit, but JSON and some formats print
+      f.hasQualifiedName("net/url", "URL", _) and isTextField(f)
     )
     or
     (
@@ -291,8 +273,7 @@ module CredentialConfig implements DataFlow::StateConfigSig {
       or
       exists(Field f | f = c.asOneContent().(DataFlow::FieldContent).getField() |
         // Why: each value with each field of the code is too many pairs for the time limit
-        canHoldText(node.getType(), f) and
-        not hasEmptyDecodedUrlField(node, f)
+        canHoldText(node.getType(), f)
       )
       or
       c.asOneContent() instanceof DataFlow::MapValueContent
@@ -312,6 +293,12 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     (captureStep(pred, succ) or nonNilStep(pred, succ) or tailStep(pred, succ))
     or
     predState = TText() and succState = TText() and textStep(pred, succ)
+    or
+    predState = TText() and succState = TMasked() and writesPassword(pred, succ)
+    or
+    predState = TMasked() and succState = TMasked() and urlTextStep(pred, succ)
+    or
+    predState = TMasked() and succState = TText() and embedsUrl(pred, succ)
     or
     predState = TText() and
     succState = TRequest() and

@@ -201,22 +201,22 @@ func (c *keyClient) schemeWritten(ctx context.Context) error {
 	return err // $ Alert
 }
 
-// rawFragmentWritten writes the key to the RawFragment of the request URL; the error does not print a RawFragment without a matching Fragment.
+// rawFragmentWritten writes the key to the RawFragment of the request URL; the error omits it without a matching Fragment.
 func (c *keyClient) rawFragmentWritten(ctx context.Context) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
 	req.URL.Fragment = ""
 	req.URL.RawFragment = c.apiKey
 	_, err := c.http.Do(req)
-	return err
+	return err // $ SPURIOUS: Alert
 }
 
-// rawPathWritten writes the key to the RawPath of the request URL; the error does not print a RawPath without a matching Path.
+// rawPathWritten writes the key to the RawPath of the request URL; the error omits it without a matching Path.
 func (c *keyClient) rawPathWritten(ctx context.Context) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
 	req.URL.Path = ""
 	req.URL.RawPath = c.apiKey
 	_, err := c.http.Do(req)
-	return err
+	return err // $ SPURIOUS: Alert
 }
 
 // channelOfResults returns a channel that holds a struct with the stored Do error.
@@ -609,17 +609,17 @@ func (c *keyClient) stringerTypeParameter(ctx context.Context) error {
 	return c.sendTo(ctx, textOfAny(c.keyedURL())) // $ Alert
 }
 
-// stringerPlain sends a URL without the key through an interface.
+// stringerPlain sends a URL with the key as its password through an interface; the Do error hides the password.
 func (c *keyClient) stringerPlain(ctx context.Context) error {
 	var s fmt.Stringer = &url.URL{Scheme: "https", Host: "example.com", User: url.UserPassword("user", c.apiKey)}
 	return c.sendTo(ctx, textOf(s))
 }
 
-// rawPathLiteral builds the URL with the key in the RawPath only, which the error does not print.
+// rawPathLiteral builds the URL with the key in the RawPath only, which the error omits.
 func (c *keyClient) rawPathLiteral() error {
 	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1", RawPath: c.apiKey}
 	_, err := c.http.Do(&http.Request{URL: u})
-	return err
+	return err // $ SPURIOUS: Alert
 }
 
 // rawFragmentAssigned writes the key to the RawFragment of a URL before the request takes it.
@@ -627,7 +627,7 @@ func (c *keyClient) rawFragmentAssigned() error {
 	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1"}
 	u.RawFragment = c.apiKey
 	_, err := c.http.Do(&http.Request{URL: u})
-	return err
+	return err // $ SPURIOUS: Alert
 }
 
 // rawFieldsText sends the text of a URL that holds the key in its raw fields only.
@@ -635,7 +635,7 @@ func (c *keyClient) rawFieldsText(ctx context.Context) error {
 	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1"}
 	u.RawPath = c.apiKey
 	u.RawFragment = c.apiKey
-	return c.sendTo(ctx, u.String())
+	return c.sendTo(ctx, u.String()) // $ SPURIOUS: Alert
 }
 
 // pathLiteral builds the URL with the key in the Path, which the error prints.
@@ -984,7 +984,7 @@ func (c *keyClient) rawPathPlainFormatted(ctx context.Context) error {
 	q := fmt.Sprintf("%v", u)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.org?q="+url.QueryEscape(q), http.NoBody)
 	_, err := c.http.Do(req)
-	return err
+	return err // $ SPURIOUS: Alert
 }
 
 // secretErrorReturned returns the Do error in a credential-named error field.
@@ -1175,13 +1175,6 @@ func (c *keyClient) rawPathParsedString(ctx context.Context) error {
 	return err // $ SPURIOUS: Alert
 }
 
-// rawPathConstantLiteral builds a URL with a constant path and the key in its raw path.
-func (c *keyClient) rawPathConstantLiteral() error {
-	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1", Path: "/a", RawPath: c.apiKey}
-	_, err := c.http.Do(&http.Request{URL: u})
-	return err // $ SPURIOUS: Alert
-}
-
 // rawPathValueWritten sends the text of a URL value that is written to a builder.
 func (c *keyClient) rawPathValueWritten(ctx context.Context) error {
 	u := url.URL{Scheme: "https", Host: "example.org", RawPath: c.apiKey}
@@ -1192,27 +1185,6 @@ func (c *keyClient) rawPathValueWritten(ctx context.Context) error {
 	return err // $ Alert
 }
 
-// rawPathAliasCleared empties the Path through an alias of the URL, so the text omits the RawPath.
-func (c *keyClient) rawPathAliasCleared(ctx context.Context) error {
-	u, err := url.Parse(c.base)
-	if err != nil {
-		return nil
-	}
-	alias := u
-	alias.Path = ""
-	u.RawPath = c.apiKey
-	return c.sendTo(ctx, u.String())
-}
-
-// rawPathOfValueCleared empties the Path of a URL value before the request takes its address.
-func (c *keyClient) rawPathOfValueCleared() error {
-	u := url.URL{Scheme: "http", Host: "127.0.0.1:1"}
-	u.Path = ""
-	u.RawPath = c.apiKey
-	_, err := c.http.Do(&http.Request{URL: &u})
-	return err
-}
-
 // rawPathValueFormatWritten sends the text of a URL value that is formatted into a builder.
 func (c *keyClient) rawPathValueFormatWritten(ctx context.Context) error {
 	u := url.URL{Scheme: "https", Host: "example.org", RawPath: c.apiKey}
@@ -1221,37 +1193,6 @@ func (c *keyClient) rawPathValueFormatWritten(ctx context.Context) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?q="+url.QueryEscape(b.String()), http.NoBody)
 	_, err := c.http.Do(req)
 	return err // $ Alert
-}
-
-// rawPathLaterDecoded sets a Path after the literal, so the text can hold the RawPath.
-func (c *keyClient) rawPathLaterDecoded(ctx context.Context) error {
-	u := &url.URL{Scheme: "https", Host: "example.org"}
-	u.Path = "/a"
-	u.RawPath = c.apiKey
-	return c.sendTo(ctx, u.String()) // $ SPURIOUS: Alert
-}
-
-// rawPathDecodedByPointer sets the Path of a URL value through a pointer to it.
-func (c *keyClient) rawPathDecodedByPointer(ctx context.Context) error {
-	u := url.URL{Scheme: "https", Host: "example.org"}
-	p := &u
-	p.Path = "/a"
-	u.RawPath = c.apiKey
-	return c.sendTo(ctx, u.String()) // $ SPURIOUS: Alert
-}
-
-// rawPathClearedByPointer empties the Path through one pointer before the request takes another.
-func (c *keyClient) rawPathClearedByPointer() error {
-	parsed, err := url.Parse(c.base)
-	if err != nil {
-		return nil
-	}
-	u := *parsed
-	p := &u
-	p.Path = ""
-	u.RawPath = c.apiKey
-	_, err = c.http.Do(&http.Request{URL: &u})
-	return err
 }
 
 // outerResult holds results by value; the code changes only their parts.
@@ -1435,4 +1376,131 @@ func (c *keyClient) decodedSiblingLogged(ctx context.Context, data []byte) {
 	}
 	d.Items[0].Failure = err
 	log.Print(d.Status)
+}
+
+// errorPrinted prints the Do error to the standard output.
+func (c *keyClient) errorPrinted(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	fmt.Println(err) // $ Alert
+}
+
+// errorPrintedByVariable prints the Do error through a variable that holds fmt.Println.
+func (c *keyClient) errorPrintedByVariable(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	emit := fmt.Println
+	emit(err) // $ Alert
+}
+
+// rawPathClearedAfterDo empties the Path only after the error holds the RawPath.
+func (c *keyClient) rawPathClearedAfterDo() error {
+	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1", Path: "/a"}
+	u.RawPath = c.apiKey
+	_, err := c.http.Do(&http.Request{URL: u})
+	u.Path = ""
+	return err // $ Alert
+}
+
+// rawPathSometimesCleared empties the Path on one branch only.
+func (c *keyClient) rawPathSometimesCleared(ctx context.Context, clear bool) error {
+	u, err := url.Parse(c.base)
+	if err != nil {
+		return nil
+	}
+	if clear {
+		u.Path = ""
+	}
+	u.RawPath = c.apiKey
+	return c.sendTo(ctx, u.String()) // $ Alert
+}
+
+// rawPathMarshaled sends the JSON of a URL, which holds the RawPath without a Path too.
+func (c *keyClient) rawPathMarshaled(ctx context.Context) error {
+	b, _ := json.Marshal(&url.URL{RawPath: c.apiKey})
+	return c.sendTo(ctx, c.base+"?q="+url.QueryEscape(string(b))) // $ Alert
+}
+
+// rawPathWidthFormatted formats a URL pointer with its raw fields and a width.
+func (c *keyClient) rawPathWidthFormatted(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", RawPath: c.apiKey}
+	return c.sendTo(ctx, c.base+"?q="+url.QueryEscape(fmt.Sprintf("%#20v", u))) // $ Alert
+}
+
+// passwordURLEscaped sends the text of a URL with a password in the query of another one.
+func (c *keyClient) passwordURLEscaped(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	q := url.QueryEscape(u.String())
+	return c.sendTo(ctx, q) // $ Alert
+}
+
+// passwordURLJoined joins the text of a URL with a password to the text of another one.
+func (c *keyClient) passwordURLJoined(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, "https://example.com/?next="+u.String()) // $ Alert
+}
+
+// passwordURLSet sets the text of a URL with a password as a query value.
+func (c *keyClient) passwordURLSet(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	q := url.Values{}
+	q.Set("next", u.String())
+	return c.sendTo(ctx, "https://example.com/?"+q.Encode()) // $ Alert
+}
+
+// passwordURLFormatted formats a URL with a password into the query of another one.
+func (c *keyClient) passwordURLFormatted(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, fmt.Sprintf("%s?next=%s", c.base, u.String())) // $ Alert
+}
+
+// passwordURLFormattedAfterText formats a URL with a password after a fixed text.
+func (c *keyClient) passwordURLFormattedAfterText(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, fmt.Sprintf("https://example.com/?next=%s", u.String())) // $ Alert
+}
+
+// passwordURLFirst keeps the URL with the password at the start, where the Do error hides it.
+func (c *keyClient) passwordURLFirst(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, fmt.Sprintf("%s/status", u.String()+"/v1"))
+}
+
+// passwordURLRequestURI sends the path and query of a URL with a password.
+func (c *keyClient) passwordURLRequestURI(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, c.base+u.RequestURI())
+}
+
+// pointerNilReturned returns a pointer to a struct with the error only when it is nil.
+func (c *keyClient) pointerNilReturned(ctx context.Context) *callResult {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	o := &callResult{Err: err}
+	if o == nil {
+		return o // $ SPURIOUS: Alert
+	}
+	return nil
+}
+
+// closureLoggedBeforeWrite logs a struct in a closure that runs before the error is stored.
+func (c *keyClient) closureLoggedBeforeWrite(ctx context.Context) string {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	var o callResult
+	func() { log.Print(o) }() // $ SPURIOUS: Alert
+	o.Err = err
+	return o.status
+}
+
+// hostnameRead sends the Hostname of a URL that holds the key in its query.
+func (c *keyClient) hostnameRead(ctx context.Context) error {
+	u := c.keyedURL()
+	return c.sendTo(ctx, "https://"+u.Hostname()) // $ SPURIOUS: Alert
+}
+
+// escapedPathRead sends the EscapedPath of a URL that holds the key in its query.
+func (c *keyClient) escapedPathRead(ctx context.Context) error {
+	u := c.keyedURL()
+	return c.sendTo(ctx, c.base+u.EscapedPath()) // $ SPURIOUS: Alert
 }
