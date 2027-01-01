@@ -3,6 +3,10 @@
 // It reads Markdown as plain text and compares every docs/upstream/ name with the tracked pages, wherever the name stands.
 // tools/doc-links.mjs checks where links and HTML attributes lead.
 //
+// The make-target check reads only code in Markdown (code spans, indented blocks, and shell, session, or plain-text fenced blocks, skipping third_party/ paths):
+// every target of a `make` command must be a rule target of the root Makefile, read from `make`'s rule database. A name that only .PHONY lists is no definition.
+// A command is checked only when every word after `make` is a target, placeholder, assignment, or known flag.
+//
 // The state-ledger check looks only for the marker "Read-only session ->" with text after it. A reviewer
 // must still check that the text tells a read-only session to return its record instead of writing it.
 package main
@@ -65,7 +69,7 @@ func run(ctx context.Context, args []string, out io.Writer) (err error) {
 			err = fmt.Errorf("close %s: %w", args[1], closeErr)
 		}
 	}()
-	return check(root, files, out)
+	return check(ctx, args[1], root, files, out)
 }
 
 // trackedFiles lists every tracked path once, relative to root.
@@ -85,8 +89,8 @@ func trackedFiles(ctx context.Context, root string) ([]string, error) {
 	return files, nil
 }
 
-// check validates page names, page references, and the readonly ledger handoff.
-func check(root *os.Root, files []string, out io.Writer) error {
+// check validates page names, page references, Makefile targets, and the readonly ledger handoff.
+func check(ctx context.Context, dir string, root *os.Root, files []string, out io.Writer) error {
 	modules := moduleSlugs(files)
 	pages, findings := pageNames(files, modules)
 	if len(pages) == 0 {
@@ -96,17 +100,18 @@ func check(root *os.Root, files []string, out io.Writer) error {
 	if len(scanned) == 0 {
 		return errors.New("no tracked Markdown files to scan")
 	}
-	contents := make(map[string]string, len(scanned))
-	for _, file := range scanned {
-		body, err := readFile(root, file)
-		if err != nil {
-			return err
-		}
-		contents[file] = body
+	contents, err := readFiles(root, scanned)
+	if err != nil {
+		return err
+	}
+	targets, err := makeTargets(ctx, dir, files)
+	if err != nil {
+		return err
 	}
 	refs := 0
 	for _, file := range scanned {
 		refs += checkReferences(file, contents[file], pages, &findings)
+		checkMakeTargets(file, contents[file], targets, &findings)
 	}
 	checkReadonly(files, contents, &findings)
 	for _, finding := range findings[:min(len(findings), maxReported)] {
@@ -121,6 +126,19 @@ func check(root *os.Root, files []string, out io.Writer) error {
 		return fmt.Errorf("write report: %w", err)
 	}
 	return nil
+}
+
+// readFiles returns the text of every named file by name.
+func readFiles(root *os.Root, files []string) (map[string]string, error) {
+	contents := make(map[string]string, len(files))
+	for _, file := range files {
+		body, err := readFile(root, file)
+		if err != nil {
+			return nil, err
+		}
+		contents[file] = body
+	}
+	return contents, nil
 }
 
 // moduleSlugs returns flattened directory names for tracked go.mod files.

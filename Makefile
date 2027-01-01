@@ -143,7 +143,7 @@ absence-tests-check: ## Absence checks in Go tests also assert expected content 
 	cd tools/go && go run ./absenceonly -root ../..
 
 .PHONY: guide-refs-check
-guide-refs-check: ## Markdown names tracked upstream pages, and agent guides mark readonly ledger duties and link the nearest guide: planted cases, then tracked Markdown files
+guide-refs-check: ## Markdown names tracked upstream pages and Makefile targets, and agent guides mark readonly ledger duties and link the nearest guide: planted cases, then tracked Markdown files
 	bash tools/bootstrap-service-agents_test.sh
 	cd tools/go && go vet ./guiderefs/ && go test -count=1 ./guiderefs/
 	cd tools/go && go run ./guiderefs -root ../..
