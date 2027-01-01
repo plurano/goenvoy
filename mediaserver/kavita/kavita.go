@@ -86,7 +86,7 @@ func parseResponse(resp *http.Response, rb []byte, v any) error {
 		return nil
 	}
 	if resp.StatusCode == http.StatusNoContent {
-		// Why: Kavita answers 204 instead of 404 for the ID of a library or chapter it does not have.
+		// Why: Kavita can answer 204 without a body, instead of 404, for an ID it does not have.
 		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: "no such item"}
 	}
 	if err := json.Unmarshal(rb, v); err != nil {
@@ -157,7 +157,9 @@ func (c *Client) GetLibraries(ctx context.Context) ([]Library, error) {
 }
 
 // GetLibrary returns a single library by ID.
-// For an unknown ID it returns an [APIError] with status 204, which is what Kavita answers.
+// Kavita 0.8.9 answers only admins and gives other users status 403.
+// Kavita 0.9 leaves FolderPath and LastScanned empty for users who are not admins.
+// For an unknown ID it returns an [APIError] with the status of the server: 204, or 404 for such users on 0.9.
 func (c *Client) GetLibrary(ctx context.Context, id int) (*Library, error) {
 	var row libraryRow
 	if err := c.do(ctx, http.MethodGet, "/api/Library?libraryId="+strconv.Itoa(id), nil, &row); err != nil {
@@ -184,6 +186,7 @@ func (c *Client) GetSeries(ctx context.Context, libraryID int) ([]Series, error)
 }
 
 // GetOneSeries returns a single series by ID.
+// For an unknown ID it returns an [APIError] with the status of the server: 204 on Kavita 0.8.9 and 404 on 0.9.
 func (c *Client) GetOneSeries(ctx context.Context, id int) (*Series, error) {
 	var s Series
 	if err := c.do(ctx, http.MethodGet, "/api/Series/"+strconv.Itoa(id), nil, &s); err != nil {
@@ -202,7 +205,8 @@ func (c *Client) GetVolumes(ctx context.Context, seriesID int) ([]Volume, error)
 }
 
 // GetChapter returns a single chapter by ID.
-// For an unknown ID it returns an [APIError] with status 204, which is what Kavita answers.
+// For an unknown ID it returns an [APIError] with the status of the server: 204, or 404 for users of Kavita 0.9
+// who are not admins.
 func (c *Client) GetChapter(ctx context.Context, id int) (*Chapter, error) {
 	var ch Chapter
 	if err := c.do(ctx, http.MethodGet, "/api/Chapter?chapterId="+strconv.Itoa(id), nil, &ch); err != nil {

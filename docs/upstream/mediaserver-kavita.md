@@ -26,6 +26,21 @@ Kavita accepts the `X-Api-Key` header since version 0.8.9. Versions 0.8.8 and ol
 | Reading lists | `POST /api/ReadingList/lists` |
 | Version of the server, admins only | `GET /api/Server/server-info-slim` |
 
+## What users who are not admins get
+
+Checked with version 0.8.9 and 0.9.2, once with the key of an admin and once with the key of a normal user.
+
+| Request | Admin | Normal user, 0.8.9 | Normal user, 0.9.2 |
+| :--- | :--- | :--- | :--- |
+| All libraries | all fields | all fields, only libraries with access | all fields, only libraries with access |
+| One library | all fields | 403 | `id`, `name` and `type` only |
+| Unknown library | 204 | 403 | 404 |
+| Unknown chapter | 204 | 204 | 404 |
+| Unknown series | 204 on 0.8.9, 404 on 0.9.2 | 204 | 404 |
+| Users, server version, library scan | allowed | 403 | 403 |
+
+An answer with status 204 has no body. The client turns it into an `APIError`, like any status outside the 2xx range.
+
 ## Series of one library
 
 `POST /api/Series/v2` takes a filter object, `SeriesFilterV2Dto`, in the request body. The library is a filter statement; the object has no `libraryId` field, and the server ignores keys it does not know.

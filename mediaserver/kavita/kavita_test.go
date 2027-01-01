@@ -156,14 +156,21 @@ func TestGetLibrary(t *testing.T) {
 func TestUnknownID(t *testing.T) {
 	t.Parallel()
 
-	c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	_, libErr := c.GetLibrary(context.Background(), 99)
-	_, chapterErr := c.GetChapter(context.Background(), 99)
-	for _, err := range []error{libErr, chapterErr} {
-		var apiErr *APIError
-		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNoContent {
-			t.Errorf("err = %v, want an APIError with status 204", err)
-		}
+	// Why: the status depends on the version of Kavita and on whether the user is an admin.
+	for _, status := range []int{http.StatusNoContent, http.StatusNotFound} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+			_, libErr := c.GetLibrary(context.Background(), 99)
+			_, seriesErr := c.GetOneSeries(context.Background(), 99)
+			_, chapterErr := c.GetChapter(context.Background(), 99)
+			for _, err := range []error{libErr, seriesErr, chapterErr} {
+				var apiErr *APIError
+				if !errors.As(err, &apiErr) || apiErr.StatusCode != status {
+					t.Errorf("err = %v, want an APIError with status %d", err, status)
+				}
+			}
+		})
 	}
 }
 
