@@ -37,6 +37,9 @@ var (
 	ErrInvalidPodcastRequest = errors.New("podcast request requires libraryId, folderId, and path")
 	// ErrIncompleteSessions is returned when [Client.GetAllSessions] could not read every session.
 	ErrIncompleteSessions = errors.New("not every session was read")
+	// ErrUserFilterIgnored is returned when the server answers a request for the sessions of one user with
+	// a session of another user, as it does for a user ID that is not a UUID.
+	ErrUserFilterIgnored = errors.New("the server ignored the user filter")
 )
 
 // Option configures a [Client].
@@ -462,24 +465,61 @@ func (o *SessionsOptions) values() url.Values {
 }
 
 // GetSessionsPage returns one page of listening sessions with the total and the page count (admin only).
-// Without options the server sends the first 10 sessions, the least recently updated first
-// (server/controllers/SessionController.js, getAllWithUserData).
+// Without options the server sends the first 10 sessions, the least recently updated first.
+// It returns an error that wraps [ErrUserFilterIgnored] when a user is requested and the page holds a session
+// of another user (server/controllers/SessionController.js, getAllWithUserData).
 func (c *Client) GetSessionsPage(ctx context.Context, opts *SessionsOptions) (*SessionsPage, error) {
+	resp, err := c.readSessionsPage(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &resp.SessionsPage, nil
+}
+
+// sessionsPayload is a [SessionsPage] that tells an absent field from a zero one.
+type sessionsPayload struct {
+	SessionsPage
+	Total    *int               `json:"total"`
+	NumPages *int               `json:"numPages"`
+	Sessions *[]PlaybackSession `json:"sessions"`
+}
+
+// readSessionsPage requests one page, copies the fields that are present into its SessionsPage and checks the user filter.
+func (c *Client) readSessionsPage(ctx context.Context, opts *SessionsOptions) (*sessionsPayload, error) {
 	data, err := c.get(ctx, "/sessions", opts.values())
 	if err != nil {
 		return nil, err
 	}
-	var resp SessionsPage
+	var resp sessionsPayload
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, fmt.Errorf("audiobookshelf: decode sessions: %w", err)
+	}
+	if resp.Total != nil {
+		resp.SessionsPage.Total = *resp.Total
+	}
+	if resp.NumPages != nil {
+		resp.SessionsPage.NumPages = *resp.NumPages
+	}
+	if resp.Sessions != nil {
+		resp.SessionsPage.Sessions = *resp.Sessions
+	}
+	if opts == nil || opts.UserID == "" {
+		return &resp, nil
+	}
+	for i := range resp.SessionsPage.Sessions {
+		if resp.SessionsPage.Sessions[i].UserID != opts.UserID {
+			return nil, fmt.Errorf("audiobookshelf: get sessions: %w", ErrUserFilterIgnored)
+		}
 	}
 	return &resp, nil
 }
 
 // GetAllSessions reads the listening sessions of all users page by page, the oldest first (admin only).
-// It returns an error that wraps [ErrIncompleteSessions] when the server repeats a page, when the total
-// drops during the read, when the sessions read are fewer than the total, or when more pages remain after 1000
-// pages of 100 sessions. The total does not show a deletion when a new session arrives before the next page;
+// It returns an error that wraps [ErrIncompleteSessions] when a page lacks its total, page count or sessions,
+// when the server repeats a page, when the total drops during the read, when the sessions read are fewer than
+// the total, or when more pages remain after 1000 pages of 100 sessions. The server sorts by creation time alone,
+// so sessions created in the same millisecond can change places between two pages; the read then fails the same way
+// and can be repeated. The total does not show a deletion when a new session arrives before the next page;
 // one session can then be missing from the result without an error.
 func (c *Client) GetAllSessions(ctx context.Context) ([]PlaybackSession, error) {
 	var all []PlaybackSession
@@ -487,13 +527,14 @@ func (c *Client) GetAllSessions(ctx context.Context) ([]PlaybackSession, error) 
 	seen := make(map[string]struct{})
 	for page := range allSessionsMaxPages {
 		// Why: createdAt stays the same, while a session that is playing changes updatedAt and would move between pages.
-		resp, err := c.GetSessionsPage(ctx, &SessionsOptions{Page: page, ItemsPerPage: allSessionsPageSize, Sort: "createdAt"})
+		payload, err := c.readSessionsPage(ctx, &SessionsOptions{Page: page, ItemsPerPage: allSessionsPageSize, Sort: "createdAt"})
 		if err != nil {
 			return nil, err
 		}
+		resp := &payload.SessionsPage
 		known := len(all)
 		all = appendNewSessions(all, seen, resp.Sessions)
-		if err := checkSessionsPage(resp, page, len(all)-known, total); err != nil {
+		if err := checkSessionsPage(payload, page, len(all)-known, total); err != nil {
 			return nil, err
 		}
 		total = resp.Total
@@ -508,9 +549,13 @@ func (c *Client) GetAllSessions(ctx context.Context) ([]PlaybackSession, error) 
 	return nil, fmt.Errorf("audiobookshelf: get all sessions: more than %d pages: %w", allSessionsMaxPages, ErrIncompleteSessions)
 }
 
-// checkSessionsPage returns an error when resp shows that the read cannot be complete: added is the number of
+// checkSessionsPage returns an error when payload shows that the read cannot be complete: added is the number of
 // sessions that no earlier page held, total is the total of the page before.
-func checkSessionsPage(resp *SessionsPage, page, added, total int) error {
+func checkSessionsPage(payload *sessionsPayload, page, added, total int) error {
+	if payload.Total == nil || payload.NumPages == nil || payload.Sessions == nil {
+		return fmt.Errorf("audiobookshelf: get all sessions: page %d lacks total, numPages or sessions: %w", page, ErrIncompleteSessions)
+	}
+	resp := &payload.SessionsPage
 	// Why: a deletion moves the later sessions one place forward, so one of them is on neither page.
 	if resp.Total < total {
 		return fmt.Errorf("audiobookshelf: get all sessions: total fell from %d to %d: %w", total, resp.Total, ErrIncompleteSessions)

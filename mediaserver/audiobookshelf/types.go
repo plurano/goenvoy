@@ -207,7 +207,8 @@ type SessionsOptions struct {
 	Sort string
 	// Desc reverses the order, which is ascending otherwise.
 	Desc bool
-	// UserID limits the result to one user; the server ignores a value that is not a UUID.
+	// UserID limits the result to one user. The server ignores a value that is not a UUID;
+	// the call then fails with [ErrUserFilterIgnored] instead of returning the sessions of other users.
 	UserID string
 }
 

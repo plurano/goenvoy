@@ -24,7 +24,7 @@ Audiobookshelf — audiobook + podcast server. Bearer token. Pinned server: v2.3
 | `itemsPerPage` | rows on a page | `10` |
 | `sort` | `displayTitle`, `duration`, `playMethod`, `startTime`, `currentTime`, `timeListening`, `updatedAt` or `createdAt` | `updatedAt` |
 | `desc` | `1` reverses the order | ascending |
-| `user` | UUID of one user | all users |
+| `user` | UUID of one user; the server ignores any other value and sends all users | all users |
 
 Source: `getAllWithUserData` in [`server/controllers/SessionController.js`](https://github.com/advplyr/audiobookshelf/blob/edb1f7efc92ecacdef51aafb4d9d5054ce10604f/server/controllers/SessionController.js) at the pinned commit.
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -12,6 +13,78 @@ import (
 
 	"github.com/plurano/goenvoy/mediaserver/audiobookshelf/v2"
 )
+
+// sessionsExample is the example response of GET /api/sessions?user=root&itemsPerPage=1 in the upstream API
+// documentation (https://api.audiobookshelf.org/#get-all-sessions), with fewer mediaMetadata fields.
+const sessionsExample = `{
+  "total": 37,
+  "numPages": 37,
+  "page": 0,
+  "itemsPerPage": 1,
+  "sessions": [
+    {
+      "id": "play_4oq00chunexu9s03jw",
+      "userId": "root",
+      "libraryId": "lib_p9wkw2i85qy9oltijt",
+      "libraryItemId": "li_bufnnmp4y5o2gbbxfm",
+      "episodeId": "ep_lh6ko39pumnrma3dhv",
+      "mediaType": "podcast",
+      "mediaMetadata": {"title": "Welcome to Night Vale", "author": "Night Vale Presents", "explicit": false, "language": null},
+      "chapters": [],
+      "displayTitle": "1 - Pilot",
+      "displayAuthor": "Night Vale Presents",
+      "coverPath": "/metadata/items/li_bufnnmp4y5o2gbbxfm/cover.jpg",
+      "duration": 1454.18449,
+      "playMethod": 0,
+      "mediaPlayer": "html5",
+      "deviceInfo": {
+        "ipAddress": "192.168.1.118",
+        "browserName": "Firefox",
+        "browserVersion": "106.0",
+        "osName": "Linux",
+        "osVersion": "x86_64",
+        "serverVersion": "2.2.3"
+      },
+      "date": "2022-11-13",
+      "dayOfWeek": "Sunday",
+      "timeListening": 15,
+      "startTime": 596.779402,
+      "currentTime": 611.590717,
+      "startedAt": 1668330137087,
+      "updatedAt": 1668330152157
+    }
+  ],
+  "userFilter": "root"
+}`
+
+// noSessions is the payload getAllWithUserData builds for a server without sessions.
+const noSessions = `{"total":0,"numPages":0,"page":0,"itemsPerPage":10,"sessions":[]}`
+
+// exampleSession is the session of sessionsExample as the client returns it.
+func exampleSession() audiobookshelf.PlaybackSession {
+	return audiobookshelf.PlaybackSession{
+		ID: "play_4oq00chunexu9s03jw", UserID: "root", LibraryItemID: "li_bufnnmp4y5o2gbbxfm",
+		EpisodeID: "ep_lh6ko39pumnrma3dhv", MediaType: "podcast", DisplayTitle: "1 - Pilot",
+		DisplayAuthor: "Night Vale Presents", Duration: 1454.18449, StartTime: 596.779402, CurrentTime: 611.590717,
+		StartedAt: 1668330137087, UpdatedAt: 1668330152157,
+	}
+}
+
+// bodyClient returns a client of a server that answers every request with body, and the queries it received.
+func bodyClient(t *testing.T, body string) (client *audiobookshelf.Client, queries <-chan string) {
+	t.Helper()
+	received := make(chan string, 1)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received <- r.URL.RawQuery
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(ts.Close)
+	c, err := audiobookshelf.New(ts.URL, "test-token")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return c, received
+}
 
 // queryInt returns the query parameter key as a number, or fallback when it is absent.
 func queryInt(r *http.Request, key string, fallback int) int {
@@ -50,10 +123,19 @@ func sessionClient(t *testing.T, total int, change func(page int, payload map[st
 }
 
 // sessionRows returns the sessions s<from> up to, but not including, s<to>.
+// Each one is the session of sessionsExample with another ID.
 func sessionRows(from, to int) []map[string]any {
+	var example struct {
+		Sessions []map[string]any `json:"sessions"`
+	}
+	if err := json.Unmarshal([]byte(sessionsExample), &example); err != nil {
+		panic(err)
+	}
 	rows := []map[string]any{}
 	for i := from; i < to; i++ {
-		rows = append(rows, map[string]any{"id": "s" + strconv.Itoa(i), "userId": "u1", "displayTitle": "Test Book"})
+		row := maps.Clone(example.Sessions[0])
+		row["id"] = "s" + strconv.Itoa(i)
+		rows = append(rows, row)
 	}
 	return rows
 }
@@ -94,6 +176,70 @@ func checkSessionsError(t *testing.T, err error, isAPI bool) {
 	var apiErr *audiobookshelf.APIError
 	if errors.As(err, &apiErr) != isAPI {
 		t.Errorf("err = %v, APIError wanted: %v", err, isAPI)
+	}
+}
+
+// TestGetSessions checks the sessions of the default page, an empty one included, and that no query is sent.
+func TestGetSessions(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		body string
+		want []audiobookshelf.PlaybackSession
+	}{
+		{"documented response", sessionsExample, []audiobookshelf.PlaybackSession{exampleSession()}},
+		{"no sessions", noSessions, []audiobookshelf.PlaybackSession{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, queries := bodyClient(t, tt.body)
+			got, err := c.GetSessions(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("sessions = %+v, want %+v", got, tt.want)
+			}
+			if query := <-queries; query != "" {
+				t.Errorf("query = %q, want none", query)
+			}
+		})
+	}
+}
+
+// TestGetSessionsPageUser checks that the sessions of other users are refused when one user is requested.
+func TestGetSessionsPageUser(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		userID string
+		body   string
+		want   *audiobookshelf.SessionsPage
+		err    error
+	}{
+		{"sessions of the user", "root", sessionsExample, &audiobookshelf.SessionsPage{
+			Total: 37, NumPages: 37, ItemsPerPage: 1, Sessions: []audiobookshelf.PlaybackSession{exampleSession()},
+		}, nil},
+		{"user without sessions", "6f1c2d3e-0000-4000-8000-000000000001", noSessions, &audiobookshelf.SessionsPage{
+			ItemsPerPage: 10, Sessions: []audiobookshelf.PlaybackSession{},
+		}, nil},
+		{"filter ignored", "not-a-uuid", sessionsExample, nil, audiobookshelf.ErrUserFilterIgnored},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, _ := bodyClient(t, tt.body)
+			got, err := c.GetSessionsPage(context.Background(), &audiobookshelf.SessionsOptions{UserID: tt.userID})
+			if !errors.Is(err, tt.err) {
+				t.Errorf("err = %v, want %v", err, tt.err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("page = %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -149,16 +295,7 @@ func TestGetSessionsPageQuery(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			queries := make(chan string, 1)
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				queries <- r.URL.RawQuery
-				_, _ = w.Write([]byte(`{"total":0,"numPages":0,"page":0,"itemsPerPage":10,"sessions":[]}`))
-			}))
-			defer ts.Close()
-			c, err := audiobookshelf.New(ts.URL, "test-token")
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
+			c, queries := bodyClient(t, noSessions)
 			if _, err := c.GetSessionsPage(context.Background(), tt.opts); err != nil {
 				t.Fatal(err)
 			}
@@ -230,16 +367,7 @@ func TestGetAllSessionsPages(t *testing.T) {
 func TestGetAllSessionsOrder(t *testing.T) {
 	t.Parallel()
 
-	queries := make(chan string, 1)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		queries <- r.URL.RawQuery
-		_, _ = w.Write([]byte(`{"total":0,"numPages":0,"page":0,"itemsPerPage":100,"sessions":[]}`))
-	}))
-	defer ts.Close()
-	c, err := audiobookshelf.New(ts.URL, "test-token")
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	c, queries := bodyClient(t, noSessions)
 	if _, err := c.GetAllSessions(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -291,6 +419,35 @@ func TestGetAllSessionsIncomplete(t *testing.T) {
 			checkIncomplete(t, got, err, tt.want)
 		})
 	}
+}
+
+// TestGetAllSessionsMetadata checks that a page without its total, page count or sessions fails the read.
+func TestGetAllSessionsMetadata(t *testing.T) {
+	t.Parallel()
+
+	for _, field := range []string{"total", "numPages", "sessions"} {
+		t.Run(field, func(t *testing.T) {
+			t.Parallel()
+			got, err := sessionClient(t, 250, func(_ int, payload map[string]any) {
+				delete(payload, field)
+			}).GetAllSessions(context.Background())
+			checkIncomplete(t, got, err,
+				"audiobookshelf: get all sessions: page 0 lacks total, numPages or sessions: not every session was read")
+		})
+	}
+}
+
+// TestGetAllSessionsTies checks that rows that change places between two pages fail the read.
+func TestGetAllSessionsTies(t *testing.T) {
+	t.Parallel()
+
+	got, err := sessionClient(t, 101, func(page int, payload map[string]any) {
+		if page == 1 {
+			payload["sessions"] = sessionRows(99, 100)
+		}
+	}).GetAllSessions(context.Background())
+	checkIncomplete(t, got, err,
+		"audiobookshelf: get all sessions: page 1 holds no new session: not every session was read")
 }
 
 // TestSessionsErrors checks that a refused request and a broken body reach the caller as errors.
