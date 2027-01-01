@@ -208,6 +208,7 @@ release-config-check: ## Release-please config matches its generator and carries
 .PHONY: pr-body-check
 pr-body-check: ## PR body checker: planted Renovate-shaped and incomplete bodies fail, a filled template passes
 	bash tools/pr-body_test.sh
+	bash tools/pr-text_test.sh
 
 .PHONY: pr-template-check
 pr-template-check: ## PR template module boxes match the top-level module directories: planted cases, then the repository
