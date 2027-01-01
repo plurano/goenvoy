@@ -557,8 +557,11 @@ func TestAPIErrorFormat(t *testing.T) {
 	}
 
 	e2 := &deezer.APIError{StatusCode: 500, Status: "500 Internal Server Error", Body: "fail"}
-	if got := e2.Error(); got != "deezer: 500 Internal Server Error: fail" {
+	if got := e2.Error(); got != "deezer: 500 Internal Server Error" {
 		t.Errorf("Error() = %q", got)
+	}
+	if e2.Body != "fail" {
+		t.Errorf("Body = %q, want fail", e2.Body)
 	}
 }
 

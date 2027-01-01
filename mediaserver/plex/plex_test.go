@@ -437,7 +437,7 @@ func TestAPIErrorMessage(t *testing.T) {
 		err  plex.APIError
 		want string
 	}{
-		{"with body", plex.APIError{StatusCode: 401, RawBody: "Unauthorized"}, "plex: HTTP 401: Unauthorized"},
+		{"with body omitted", plex.APIError{StatusCode: 401, RawBody: "Unauthorized"}, "plex: HTTP 401"},
 		{"code only", plex.APIError{StatusCode: 500}, "plex: HTTP 500"},
 	}
 	for _, tt := range tests {

@@ -39,7 +39,7 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("googlebooks: %s: %s", e.Status, e.Body)
+	return fmt.Sprintf("googlebooks: %s", statusText(e.StatusCode))
 }
 
 // New creates a Google Books [Client] with the given API key.
@@ -79,7 +79,7 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, v any)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(body)}
+		return &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(body)}
 	}
 
 	if err := json.Unmarshal(body, v); err != nil {
@@ -119,7 +119,7 @@ func (c *Client) post(ctx context.Context, path string, params url.Values) error
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(body)}
+		return &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(body)}
 	}
 	return nil
 }
@@ -1339,4 +1339,12 @@ func boundedTransport(value any) transportWalk {
 	var walk transportWalk
 	walk.visit(value)
 	return walk
+}
+
+// statusText returns the canonical HTTP status line without the server reason phrase.
+func statusText(code int) string {
+	if text := http.StatusText(code); text != "" {
+		return fmt.Sprintf("%d %s", code, text)
+	}
+	return fmt.Sprintf("%d", code)
 }

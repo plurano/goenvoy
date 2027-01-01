@@ -200,7 +200,7 @@ type HTTPError struct {
 }
 
 func (e *HTTPError) Error() string {
-	return "anilist: HTTP " + e.Status
+	return "anilist: HTTP " + statusText(e.StatusCode)
 }
 
 // Studio represents an animation studio.

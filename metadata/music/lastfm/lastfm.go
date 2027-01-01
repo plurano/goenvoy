@@ -39,7 +39,7 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("lastfm: %s: %s", e.Status, e.Body)
+	return fmt.Sprintf("lastfm: %s", statusText(e.StatusCode))
 }
 
 // Error represents an error returned by the Last.fm API.
@@ -62,7 +62,7 @@ func New(apiKey string, opts ...metadata.Option) *Client {
 // decodeResponse verifies HTTP status, checks for Last.fm API errors, and unmarshals.
 func decodeResponse(resp *http.Response, body []byte, v any) error {
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(body)}
+		return &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(body)}
 	}
 
 	// Check for Last.fm API error in JSON body.
@@ -1324,4 +1324,12 @@ func boundedTransport(value any) transportWalk {
 	var walk transportWalk
 	walk.visit(value)
 	return walk
+}
+
+// statusText returns the canonical HTTP status line without the server reason phrase.
+func statusText(code int) string {
+	if text := http.StatusText(code); text != "" {
+		return fmt.Sprintf("%d %s", code, text)
+	}
+	return fmt.Sprintf("%d", code)
 }

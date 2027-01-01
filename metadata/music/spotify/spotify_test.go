@@ -512,8 +512,11 @@ func TestAPIErrorFormat(t *testing.T) {
 	t.Parallel()
 
 	e := &spotify.APIError{StatusCode: 404, Status: "404 Not Found", Body: "not found"}
-	if got := e.Error(); got != "spotify: 404 Not Found: not found" {
+	if got := e.Error(); got != "spotify: 404 Not Found" {
 		t.Errorf("Error() = %q", got)
+	}
+	if e.Body != "not found" {
+		t.Errorf("Body = %q, want not found", e.Body)
 	}
 }
 

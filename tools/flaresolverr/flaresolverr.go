@@ -66,9 +66,6 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	if e.Body != "" {
-		return fmt.Sprintf("flaresolverr: HTTP %d: %s", e.StatusCode, e.Body)
-	}
 	return fmt.Sprintf("flaresolverr: HTTP %d", e.StatusCode)
 }
 
@@ -102,7 +99,7 @@ func (c *Client) do(ctx context.Context, reqBody, v any) error {
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(data)}
+		return &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(data)}
 	}
 
 	if v != nil {
@@ -197,4 +194,12 @@ func (c *Client) DestroySession(ctx context.Context, session string) (*Response,
 		return nil, err
 	}
 	return &out, nil
+}
+
+// statusText returns the canonical HTTP status line without the server reason phrase.
+func statusText(code int) string {
+	if text := http.StatusText(code); text != "" {
+		return fmt.Sprintf("%d %s", code, text)
+	}
+	return fmt.Sprintf("%d", code)
 }

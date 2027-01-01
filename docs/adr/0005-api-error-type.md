@@ -17,6 +17,16 @@ Each module defines its own `APIError` struct with at least
 `StatusCode int`, `Message string`, and a raw `Body string`. It
 implements `error` and is returned wrapped via `fmt.Errorf("<mod>: ... %w", apiErr)`.
 
+`Error()` must not expose credentials from the raw response body
+(`Body`/`RawBody`): a server, proxy or error page can echo a
+credential-bearing request URL in a non-2xx response. Modules either
+omit the raw body from `Error()` (the field stays for callers that
+explicitly inspect it; error text keeps only status and parsed
+structured fields) or scrub every credential value from the stored
+body before formatting, as the API-key clients already do. Error text
+and the status field use the status code with canonical
+`http.StatusText`, never the server-controlled reason phrase.
+
 Callers use `errors.As(err, &sonarr.APIError{})` to distinguish.
 
 ## Consequences

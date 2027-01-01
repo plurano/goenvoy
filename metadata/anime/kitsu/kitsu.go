@@ -59,10 +59,7 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	if e.Body != "" {
-		return "kitsu: HTTP " + strconv.Itoa(e.StatusCode) + ": " + e.Body
-	}
-	return "kitsu: HTTP " + e.Status
+	return "kitsu: HTTP " + strconv.Itoa(e.StatusCode)
 }
 
 // jsonAPIResource is the JSON:API single-resource envelope.
@@ -117,7 +114,7 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(body)}
+		return nil, &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(body)}
 	}
 
 	return body, nil
@@ -310,7 +307,7 @@ func (c *Client) tokenRequest(ctx context.Context, data url.Values) (*Token, err
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(body)}
+		return nil, &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(body)}
 	}
 
 	var token Token
@@ -322,4 +319,12 @@ func (c *Client) tokenRequest(ctx context.Context, data url.Values) (*Token, err
 		cb(token)
 	}
 	return &token, nil
+}
+
+// statusText returns the canonical HTTP status line without the server reason phrase.
+func statusText(code int) string {
+	if text := http.StatusText(code); text != "" {
+		return fmt.Sprintf("%d %s", code, text)
+	}
+	return fmt.Sprintf("%d", code)
 }

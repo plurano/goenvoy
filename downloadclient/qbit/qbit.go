@@ -81,9 +81,6 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	if e.RawBody != "" {
-		return fmt.Sprintf("qbit: HTTP %d: %s", e.StatusCode, e.RawBody)
-	}
 	return fmt.Sprintf("qbit: HTTP %d", e.StatusCode)
 }
 

@@ -21,7 +21,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 )
 
 const (
@@ -282,7 +281,7 @@ func (c *BaseClient) readResponse(body io.Reader) ([]byte, error) {
 type APIError struct {
 	// StatusCode is the HTTP response status code.
 	StatusCode int `json:"-"`
-	// RawBody holds the raw response body.
+	// RawBody holds the raw response body. Error omits it.
 	RawBody string `json:"-"`
 	// pkgName is the provider package name for error formatting.
 	pkgName string
@@ -290,17 +289,6 @@ type APIError struct {
 
 // Error implements the error interface.
 func (e *APIError) Error() string {
-	if e.RawBody != "" {
-		body := e.RawBody
-		if len(body) > 512 {
-			end := 512
-			for end > 0 && !utf8.RuneStart(body[end]) {
-				end--
-			}
-			body = body[:end] + "... (truncated)"
-		}
-		return e.pkgName + ": HTTP " + strconv.Itoa(e.StatusCode) + ": " + body
-	}
 	return e.pkgName + ": HTTP " + strconv.Itoa(e.StatusCode)
 }
 

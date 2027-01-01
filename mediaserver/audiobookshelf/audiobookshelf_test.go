@@ -1078,8 +1078,11 @@ func TestAPIError(t *testing.T) {
 	if apiErr.StatusCode != http.StatusForbidden {
 		t.Errorf("StatusCode = %d, want %d", apiErr.StatusCode, http.StatusForbidden)
 	}
-	if got := apiErr.Error(); got != "audiobookshelf: HTTP 403: Forbidden" {
-		t.Errorf("Error() = %q, want audiobookshelf: HTTP 403: Forbidden", got)
+	if apiErr.RawBody != "Forbidden" {
+		t.Errorf("RawBody = %q, want Forbidden", apiErr.RawBody)
+	}
+	if got := apiErr.Error(); got != "audiobookshelf: HTTP 403" {
+		t.Errorf("Error() = %q, want audiobookshelf: HTTP 403", got)
 	}
 	if got := (&audiobookshelf.APIError{StatusCode: http.StatusNotFound}).Error(); got != "audiobookshelf: HTTP 404" {
 		t.Errorf("Error() without body = %q, want audiobookshelf: HTTP 404", got)

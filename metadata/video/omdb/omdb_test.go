@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/plurano/goenvoy/metadata"
@@ -354,11 +357,18 @@ func TestAPIErrorResponse(t *testing.T) {
 	}
 }
 
+// TestHTTPError checks a 401 echoing the request URL keeps the body out of Error() and the API key out of text.
 func TestHTTPError(t *testing.T) {
 	t.Parallel()
 
-	c := setup(t, func(w http.ResponseWriter, _ *http.Request) {
+	echoed := make(chan string, 1)
+	c := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		body := "401 Unauthorized for " + r.URL.RequestURI()
+		echoed <- body
 		w.WriteHeader(http.StatusUnauthorized)
+		if _, err := io.WriteString(w, body); err != nil {
+			t.Errorf("write echo: %v", err)
+		}
 	})
 
 	_, err := c.GetByIMDbID(context.Background(), "tt0111161", "")
@@ -371,6 +381,29 @@ func TestHTTPError(t *testing.T) {
 	}
 	if apiErr.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("got status %d", apiErr.StatusCode)
+	}
+	body := <-echoed
+	if apiErr.Message != body {
+		t.Errorf("Message = %q, want echoed response %q", apiErr.Message, body)
+	}
+	text := apiErr.Error()
+	if want := "omdb: HTTP 401"; text != want {
+		t.Errorf("Error() = %q, want %q", text, want)
+	}
+	_, rawQuery, ok := strings.Cut(body, "?")
+	if !ok {
+		t.Fatalf("echoed response lacks request query: %q", body)
+	}
+	query, parseErr := url.ParseQuery(rawQuery)
+	if parseErr != nil {
+		t.Fatalf("parse echoed query: %v", parseErr)
+	}
+	key := query.Get("apikey")
+	if key != "test-key" {
+		t.Fatalf("request API key = %q, want test-key", key)
+	}
+	if strings.Contains(text, key) {
+		t.Errorf("Error() = %q leaks the API key", text)
 	}
 }
 

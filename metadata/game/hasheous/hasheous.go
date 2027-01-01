@@ -29,7 +29,7 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("hasheous: %s: %s", e.Status, e.Body)
+	return fmt.Sprintf("hasheous: %s", statusText(e.StatusCode))
 }
 
 // New creates a Hasheous [Client]. No authentication is required for lookups.
@@ -66,7 +66,7 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, v any)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(data)}
+		return &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(data)}
 	}
 
 	if err := json.Unmarshal(data, v); err != nil {
@@ -109,7 +109,7 @@ func (c *Client) post(ctx context.Context, path string, params url.Values, body,
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(data)}
+		return &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(data)}
 	}
 
 	if err := json.Unmarshal(data, v); err != nil {
@@ -193,4 +193,12 @@ func (c *Client) GetPlatforms(ctx context.Context, page, pageSize int) ([]string
 		return nil, err
 	}
 	return result, nil
+}
+
+// statusText returns the canonical HTTP status line without the server reason phrase.
+func statusText(code int) string {
+	if text := http.StatusText(code); text != "" {
+		return fmt.Sprintf("%d %s", code, text)
+	}
+	return fmt.Sprintf("%d", code)
 }

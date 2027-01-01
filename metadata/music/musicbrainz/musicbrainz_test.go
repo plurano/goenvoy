@@ -840,8 +840,8 @@ func TestAPIErrorRawBody(t *testing.T) {
 	if apiErr.RawBody != "service unavailable" {
 		t.Errorf("RawBody = %q, want %q", apiErr.RawBody, "service unavailable")
 	}
-	if got := apiErr.Error(); got != "musicbrainz: HTTP 503: service unavailable" {
-		t.Errorf("Error() = %q, want musicbrainz: HTTP 503: service unavailable", got)
+	if got := apiErr.Error(); got != "musicbrainz: HTTP 503" {
+		t.Errorf("Error() = %q, want musicbrainz: HTTP 503", got)
 	}
 	if got := (&musicbrainz.APIError{StatusCode: http.StatusTooManyRequests}).Error(); got != "musicbrainz: HTTP 429" {
 		t.Errorf("Error() without body = %q, want musicbrainz: HTTP 429", got)

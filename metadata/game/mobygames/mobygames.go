@@ -39,7 +39,7 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("mobygames: %s: %s", e.Status, e.Body)
+	return fmt.Sprintf("mobygames: %s", statusText(e.StatusCode))
 }
 
 // New creates a MobyGames [Client] with the given API key.
@@ -83,7 +83,7 @@ func (c *Client) get(ctx context.Context, endpoint string, params url.Values, v 
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(data)}
+		return &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(data)}
 	}
 
 	if err := json.Unmarshal(data, v); err != nil {
@@ -1233,4 +1233,12 @@ func boundedTransport(value any) transportWalk {
 	var walk transportWalk
 	walk.visit(value)
 	return walk
+}
+
+// statusText returns the canonical HTTP status line without the server reason phrase.
+func statusText(code int) string {
+	if text := http.StatusText(code); text != "" {
+		return fmt.Sprintf("%d %s", code, text)
+	}
+	return fmt.Sprintf("%d", code)
 }

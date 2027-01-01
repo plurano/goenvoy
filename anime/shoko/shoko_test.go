@@ -538,7 +538,7 @@ func TestAPIErrorMessage(t *testing.T) {
 		want string
 	}{
 		{"with title", shoko.APIError{StatusCode: 404, Title: "Not Found"}, "shoko: HTTP 404: Not Found"},
-		{"raw body", shoko.APIError{StatusCode: 502, RawBody: "gateway error"}, "shoko: HTTP 502: gateway error"},
+		{"raw body", shoko.APIError{StatusCode: 502, RawBody: "gateway error"}, "shoko: HTTP 502"},
 		{"code only", shoko.APIError{StatusCode: 500}, "shoko: HTTP 500"},
 	}
 	for _, tt := range tests {

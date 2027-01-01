@@ -450,9 +450,12 @@ func TestAPIErrorString(t *testing.T) {
 	t.Parallel()
 
 	e := &rawg.APIError{StatusCode: 403, Status: "403 Forbidden", Body: "invalid key"}
-	want := "rawg: 403 Forbidden: invalid key"
+	want := "rawg: 403 Forbidden"
 	if got := e.Error(); got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
+	}
+	if e.Body != "invalid key" {
+		t.Errorf("Body = %q, want invalid key", e.Body)
 	}
 }
 

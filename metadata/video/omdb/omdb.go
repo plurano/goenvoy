@@ -49,8 +49,9 @@ type APIError struct {
 	Message    string
 }
 
+// Error returns the parsed OMDb error message for API-level errors, or the trusted HTTP status for non-2xx responses.
 func (e *APIError) Error() string {
-	if e.Message != "" {
+	if e.StatusCode >= 200 && e.StatusCode < 300 && e.Message != "" {
 		return "omdb: " + e.Message
 	}
 	return "omdb: HTTP " + strconv.Itoa(e.StatusCode)

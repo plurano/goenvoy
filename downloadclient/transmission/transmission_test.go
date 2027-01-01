@@ -494,8 +494,11 @@ func TestHTTPError(t *testing.T) {
 	if httpErr.StatusCode != http.StatusInternalServerError {
 		t.Errorf("StatusCode = %d, want %d", httpErr.StatusCode, http.StatusInternalServerError)
 	}
-	if got := httpErr.Error(); got != "transmission: HTTP 500: server error" {
-		t.Errorf("Error() = %q, want transmission: HTTP 500: server error", got)
+	if httpErr.RawBody != "server error" {
+		t.Errorf("RawBody = %q, want %q", httpErr.RawBody, "server error")
+	}
+	if got := httpErr.Error(); got != "transmission: HTTP 500" {
+		t.Errorf("Error() = %q, want transmission: HTTP 500", got)
 	}
 	if got := (&transmission.HTTPError{StatusCode: http.StatusBadGateway}).Error(); got != "transmission: HTTP 502" {
 		t.Errorf("Error() without body = %q, want transmission: HTTP 502", got)

@@ -118,9 +118,6 @@ func (e *APIError) Error() string {
 	if e.Message != "" {
 		return fmt.Sprintf("jellyfin: HTTP %d: %s", e.StatusCode, e.Message)
 	}
-	if e.RawBody != "" {
-		return fmt.Sprintf("jellyfin: HTTP %d: %s", e.StatusCode, e.RawBody)
-	}
 	return fmt.Sprintf("jellyfin: HTTP %d", e.StatusCode)
 }
 

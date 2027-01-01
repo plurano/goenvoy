@@ -51,9 +51,6 @@ func (e *APIError) Error() string {
 	if e.ErrorMessage != "" {
 		return "fanart: " + strconv.Itoa(e.StatusCode) + ": " + e.ErrorMessage
 	}
-	if e.RawBody != "" {
-		return "fanart: " + strconv.Itoa(e.StatusCode) + ": " + e.RawBody
-	}
 	return "fanart: HTTP " + strconv.Itoa(e.StatusCode)
 }
 

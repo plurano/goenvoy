@@ -96,9 +96,6 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	if e.RawBody != "" {
-		return fmt.Sprintf("plex: HTTP %d: %s", e.StatusCode, e.RawBody)
-	}
 	return fmt.Sprintf("plex: HTTP %d", e.StatusCode)
 }
 

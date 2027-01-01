@@ -103,9 +103,6 @@ func (e *APIError) Error() string {
 	if e.Message != "" {
 		return fmt.Sprintf("emby: HTTP %d: %s", e.StatusCode, e.Message)
 	}
-	if e.RawBody != "" {
-		return fmt.Sprintf("emby: HTTP %d: %s", e.StatusCode, e.RawBody)
-	}
 	return fmt.Sprintf("emby: HTTP %d", e.StatusCode)
 }
 

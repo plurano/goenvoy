@@ -45,7 +45,7 @@ func (e *APIError) Error() string {
 	if e.Message != "" {
 		return fmt.Sprintf("deezer: %s: %s (code %d)", e.Type, e.Message, e.Code)
 	}
-	return fmt.Sprintf("deezer: %s: %s", e.Status, e.Body)
+	return fmt.Sprintf("deezer: %s", statusText(e.StatusCode))
 }
 
 // New creates a Deezer [Client].
@@ -63,7 +63,7 @@ func NewWithToken(accessToken string, opts ...metadata.Option) *Client {
 // decodeResponse verifies HTTP status, checks for Deezer inline errors, and unmarshals.
 func decodeResponse(resp *http.Response, body []byte, v any) error {
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(body)}
+		return &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(body)}
 	}
 
 	// Deezer returns 200 with error field for API-level errors.
@@ -71,7 +71,7 @@ func decodeResponse(resp *http.Response, body []byte, v any) error {
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error != nil {
 		return &APIError{
 			StatusCode: resp.StatusCode,
-			Status:     resp.Status,
+			Status:     statusText(resp.StatusCode),
 			Type:       errResp.Error.Type,
 			Message:    errResp.Error.Message,
 			Code:       errResp.Error.Code,
@@ -1270,4 +1270,12 @@ func boundedTransport(value any) transportWalk {
 	var walk transportWalk
 	walk.visit(value)
 	return walk
+}
+
+// statusText returns the canonical HTTP status line without the server reason phrase.
+func statusText(code int) string {
+	if text := http.StatusText(code); text != "" {
+		return fmt.Sprintf("%d %s", code, text)
+	}
+	return fmt.Sprintf("%d", code)
 }

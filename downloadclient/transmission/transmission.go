@@ -120,9 +120,6 @@ type HTTPError struct {
 }
 
 func (e *HTTPError) Error() string {
-	if e.RawBody != "" {
-		return fmt.Sprintf("transmission: HTTP %d: %s", e.StatusCode, e.RawBody)
-	}
 	return fmt.Sprintf("transmission: HTTP %d", e.StatusCode)
 }
 

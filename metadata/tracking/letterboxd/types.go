@@ -18,9 +18,6 @@ func (e *APIError) Error() string {
 	if e.Message != "" {
 		return fmt.Sprintf("letterboxd: HTTP %d: %s", e.StatusCode, e.Message)
 	}
-	if e.RawBody != "" {
-		return fmt.Sprintf("letterboxd: HTTP %d: %s", e.StatusCode, e.RawBody)
-	}
 	return fmt.Sprintf("letterboxd: HTTP %d", e.StatusCode)
 }
 

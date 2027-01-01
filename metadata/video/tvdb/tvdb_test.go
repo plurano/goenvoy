@@ -1985,25 +1985,28 @@ func checkLoginResponseLimitError(t *testing.T, err error) {
 	}
 }
 
-// TestAPIErrorTruncation checks byte limits, rune boundaries, and preserved raw bodies.
-func TestAPIErrorTruncation(t *testing.T) {
+// TestAPIErrorBodyOmitted checks long, short, and multibyte raw bodies stay in RawBody and out of Error().
+func TestAPIErrorBodyOmitted(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body string
-		want string
 	}{
-		{"511", strings.Repeat("x", 511), strings.Repeat("x", 511)},
-		{"512", strings.Repeat("x", 512), strings.Repeat("x", 512)},
-		{"513", strings.Repeat("x", 513), strings.Repeat("x", 512) + "... (truncated)"},
-		{"rune", strings.Repeat("x", 511) + "界", strings.Repeat("x", 511) + "... (truncated)"},
+		{"short", "error"},
+		{"511", strings.Repeat("x", 511)},
+		{"512", strings.Repeat("x", 512)},
+		{"513", strings.Repeat("x", 513)},
+		{"rune", strings.Repeat("x", 511) + "界"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			err := &tvdb.APIError{StatusCode: http.StatusBadRequest, RawBody: tc.body}
 			got := err.Error()
-			if got != "tvdb: HTTP 400 Bad Request: "+tc.want || !utf8.ValidString(got) {
-				t.Errorf("Error() = %q, want valid UTF-8 and expected body", got)
+			if got != "tvdb: HTTP 400 Bad Request" || !utf8.ValidString(got) {
+				t.Errorf("Error() = %q, want valid UTF-8 and status only", got)
+			}
+			if strings.Contains(got, tc.body) {
+				t.Errorf("Error() = %q, want raw body omitted", got)
 			}
 			if err.RawBody != tc.body {
 				t.Error("RawBody changed")

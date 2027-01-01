@@ -384,9 +384,6 @@ func (e *APIError) Error() string {
 	if e.StatusMessage != "" {
 		return fmt.Sprintf("tmdb: HTTP %d: %s (code %d)", e.StatusCode, e.StatusMessage, e.ErrorCode)
 	}
-	if e.RawBody != "" {
-		return fmt.Sprintf("tmdb: HTTP %d: %s", e.StatusCode, e.RawBody)
-	}
 	return fmt.Sprintf("tmdb: HTTP %d", e.StatusCode)
 }
 

@@ -565,7 +565,7 @@ func TestAPIErrorMessage(t *testing.T) {
 	}{
 		{"full", trakt.APIError{StatusCode: 401, Error_: "Unauthorized", Description: "bad key"}, "trakt: HTTP 401: Unauthorized: bad key"},
 		{"error only", trakt.APIError{StatusCode: 404, Error_: "Not Found"}, "trakt: HTTP 404: Not Found"},
-		{"raw body", trakt.APIError{StatusCode: 502, RawBody: "gateway error"}, "trakt: HTTP 502: gateway error"},
+		{"raw body omitted", trakt.APIError{StatusCode: 502, RawBody: "gateway error"}, "trakt: HTTP 502"},
 		{"code only", trakt.APIError{StatusCode: 500}, "trakt: HTTP 500"},
 	}
 	for _, tt := range tests {

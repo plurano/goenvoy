@@ -83,9 +83,6 @@ func (e *APIError) Error() string {
 	if e.Error_ != "" {
 		return fmt.Sprintf("trakt: HTTP %d: %s", e.StatusCode, e.Error_)
 	}
-	if e.RawBody != "" {
-		return fmt.Sprintf("trakt: HTTP %d: %s", e.StatusCode, e.RawBody)
-	}
 	return fmt.Sprintf("trakt: HTTP %d", e.StatusCode)
 }
 

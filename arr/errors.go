@@ -12,11 +12,11 @@ type APIError struct {
 	Method string
 	// Path is the request path that produced the error.
 	Path string
-	// Body is the raw response body, useful for debugging.
+	// Body is the raw response body. Error omits it.
 	Body []byte
 }
 
 // Error implements the error interface.
 func (e *APIError) Error() string {
-	return fmt.Sprintf("arr: %s %s returned %d: %s", e.Method, e.Path, e.StatusCode, string(e.Body))
+	return fmt.Sprintf("arr: %s %s returned %d", e.Method, e.Path, e.StatusCode)
 }

@@ -91,9 +91,6 @@ func (e *APIError) Error() string {
 	if e.Err != "" {
 		return fmt.Sprintf("mal: HTTP %d: %s", e.StatusCode, e.Err)
 	}
-	if e.RawBody != "" {
-		return fmt.Sprintf("mal: HTTP %d: %s", e.StatusCode, e.RawBody)
-	}
 	return fmt.Sprintf("mal: HTTP %d", e.StatusCode)
 }
 

@@ -30,7 +30,7 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("listenbrainz: %s: %s", e.Status, e.Body)
+	return fmt.Sprintf("listenbrainz: %s", statusText(e.StatusCode))
 }
 
 // ErrCloseBody indicates that the HTTP request reached the server and the response
@@ -120,7 +120,7 @@ func (c *Client) do(req *http.Request, v any) (err error) {
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(body)}
+		return &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(body)}
 	}
 
 	if v != nil {
@@ -261,4 +261,12 @@ func (c *Client) GetLatestImport(ctx context.Context, userName string) (int64, e
 
 func statsQuery(timeRange string, count int) string {
 	return "count=" + strconv.Itoa(count) + "&range=" + url.QueryEscape(timeRange)
+}
+
+// statusText returns the canonical HTTP status line without the server reason phrase.
+func statusText(code int) string {
+	if text := http.StatusText(code); text != "" {
+		return fmt.Sprintf("%d %s", code, text)
+	}
+	return fmt.Sprintf("%d", code)
 }

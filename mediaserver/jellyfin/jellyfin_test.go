@@ -409,7 +409,7 @@ func TestAPIErrorMessage(t *testing.T) {
 		want string
 	}{
 		{"with message", jellyfin.APIError{StatusCode: 401, Message: "Unauthorized"}, "jellyfin: HTTP 401: Unauthorized"},
-		{"raw body", jellyfin.APIError{StatusCode: 502, RawBody: "gateway error"}, "jellyfin: HTTP 502: gateway error"},
+		{"raw body omitted", jellyfin.APIError{StatusCode: 502, RawBody: "gateway error"}, "jellyfin: HTTP 502"},
 		{"code only", jellyfin.APIError{StatusCode: 500}, "jellyfin: HTTP 500"},
 	}
 	for _, tt := range tests {

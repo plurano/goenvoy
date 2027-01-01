@@ -453,7 +453,7 @@ func TestAPIError_Error(t *testing.T) {
 				Path:       "/api/v3/system/status",
 				Body:       []byte(`{"message":"Unauthorized"}`),
 			},
-			want: `arr: GET /api/v3/system/status returned 401: {"message":"Unauthorized"}`,
+			want: "arr: GET /api/v3/system/status returned 401",
 		},
 		{
 			name: "empty body",
@@ -463,14 +463,14 @@ func TestAPIError_Error(t *testing.T) {
 				Path:       "/api/v3/command",
 				Body:       nil,
 			},
-			want: "arr: POST /api/v3/command returned 500: ",
+			want: "arr: POST /api/v3/command returned 500",
 		},
 		{
 			name: "status code only",
 			err: arr.APIError{
 				StatusCode: 404,
 			},
-			want: "arr:   returned 404: ",
+			want: "arr:   returned 404",
 		},
 	}
 

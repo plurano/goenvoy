@@ -39,7 +39,7 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("launchbox: %s: %s", e.Status, e.Body)
+	return fmt.Sprintf("launchbox: %s", statusText(e.StatusCode))
 }
 
 // New creates a LaunchBox [Client].
@@ -80,7 +80,7 @@ func (c *Client) Download(ctx context.Context) (err error) {
 		if err != nil {
 			return fmt.Errorf("launchbox: HTTP %d: read body: %w", resp.StatusCode, err)
 		}
-		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(body)}
+		return &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(body)}
 	}
 
 	data, err := io.ReadAll(resp.Body)
@@ -231,4 +231,12 @@ func (c *Client) GameCount() int {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return len(c.games)
+}
+
+// statusText returns the canonical HTTP status line without the server reason phrase.
+func statusText(code int) string {
+	if text := http.StatusText(code); text != "" {
+		return fmt.Sprintf("%d %s", code, text)
+	}
+	return fmt.Sprintf("%d", code)
 }

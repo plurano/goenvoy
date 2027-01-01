@@ -30,7 +30,7 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("discogs: %s: %s", e.Status, e.Body)
+	return fmt.Sprintf("discogs: %s", statusText(e.StatusCode))
 }
 
 // New creates a new Discogs client.
@@ -77,7 +77,7 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, v any)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(body)}
+		return &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(body)}
 	}
 
 	if err := json.Unmarshal(body, v); err != nil {
@@ -118,7 +118,7 @@ func (c *Client) newJSONRequest(ctx context.Context, method, targetURL string, p
 // decodeResponse checks HTTP status code and unmarshals the response body.
 func decodeResponse(resp *http.Response, body []byte, v any) error {
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(body)}
+		return &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(body)}
 	}
 
 	if v != nil && len(body) > 0 {
@@ -725,7 +725,15 @@ func (c *Client) DownloadExport(ctx context.Context, exportID int) ([]byte, erro
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(body)}
+		return nil, &APIError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode), Body: string(body)}
 	}
 	return body, nil
+}
+
+// statusText returns the canonical HTTP status line without the server reason phrase.
+func statusText(code int) string {
+	if text := http.StatusText(code); text != "" {
+		return fmt.Sprintf("%d %s", code, text)
+	}
+	return fmt.Sprintf("%d", code)
 }

@@ -87,9 +87,6 @@ func (e *APIError) Error() string {
 	if e.Title != "" {
 		return fmt.Sprintf("shoko: HTTP %d: %s", e.StatusCode, e.Title)
 	}
-	if e.RawBody != "" {
-		return fmt.Sprintf("shoko: HTTP %d: %s", e.StatusCode, e.RawBody)
-	}
 	return fmt.Sprintf("shoko: HTTP %d", e.StatusCode)
 }
 

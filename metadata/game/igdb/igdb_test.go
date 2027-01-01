@@ -446,9 +446,12 @@ func TestAPIErrorString(t *testing.T) {
 	t.Parallel()
 
 	e := &igdb.APIError{StatusCode: 401, Status: "401 Unauthorized", Body: "bad token"}
-	want := "igdb: 401 Unauthorized: bad token"
+	want := "igdb: 401 Unauthorized"
 	if got := e.Error(); got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
+	}
+	if e.Body != "bad token" {
+		t.Errorf("Body = %q, want bad token", e.Body)
 	}
 }
 

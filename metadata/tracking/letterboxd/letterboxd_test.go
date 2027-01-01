@@ -159,7 +159,7 @@ func TestAPIErrorString(t *testing.T) {
 	if got := (&letterboxd.APIError{StatusCode: http.StatusBadRequest, Message: "bad"}).Error(); got != "letterboxd: HTTP 400: bad" {
 		t.Fatalf("message Error() = %q", got)
 	}
-	if got := (&letterboxd.APIError{StatusCode: http.StatusBadGateway, RawBody: "gateway"}).Error(); got != "letterboxd: HTTP 502: gateway" {
+	if got := (&letterboxd.APIError{StatusCode: http.StatusBadGateway, RawBody: "gateway"}).Error(); got != "letterboxd: HTTP 502" {
 		t.Fatalf("raw Error() = %q", got)
 	}
 	if got := (&letterboxd.APIError{StatusCode: http.StatusTeapot}).Error(); got != "letterboxd: HTTP 418" {

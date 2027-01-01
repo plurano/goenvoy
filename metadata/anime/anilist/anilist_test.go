@@ -436,6 +436,12 @@ func TestHTTPError(t *testing.T) {
 	if httpErr.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("got status %d", httpErr.StatusCode)
 	}
+	if httpErr.Status != "500 Internal Server Error" {
+		t.Errorf("Status = %q, want 500 Internal Server Error", httpErr.Status)
+	}
+	if got := httpErr.Error(); got != "anilist: HTTP 500 Internal Server Error" {
+		t.Errorf("Error() = %q, want anilist: HTTP 500 Internal Server Error", got)
+	}
 }
 
 func TestWithAccessToken(t *testing.T) {

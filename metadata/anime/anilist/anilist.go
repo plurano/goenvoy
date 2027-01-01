@@ -133,7 +133,7 @@ func decodeGraphQLResponse(resp *http.Response, body []byte, dst any) error {
 	var gqlResp graphQLResponse
 	if err := json.Unmarshal(body, &gqlResp); err != nil {
 		if resp.StatusCode >= 400 {
-			return &HTTPError{StatusCode: resp.StatusCode, Status: resp.Status}
+			return &HTTPError{StatusCode: resp.StatusCode, Status: statusText(resp.StatusCode)}
 		}
 		return fmt.Errorf("anilist: decode response: %w", err)
 	}
@@ -317,4 +317,12 @@ func (c *Client) GetTags(ctx context.Context) ([]MediaTag, error) {
 		return nil, err
 	}
 	return resp.MediaTagCollection, nil
+}
+
+// statusText returns the canonical HTTP status line without the server reason phrase.
+func statusText(code int) string {
+	if text := http.StatusText(code); text != "" {
+		return fmt.Sprintf("%d %s", code, text)
+	}
+	return fmt.Sprintf("%d", code)
 }

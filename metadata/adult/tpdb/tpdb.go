@@ -44,9 +44,6 @@ func (e *APIError) Error() string {
 	if e.Message != "" {
 		return fmt.Sprintf("tpdb: HTTP %d: %s", e.StatusCode, e.Message)
 	}
-	if e.RawBody != "" {
-		return fmt.Sprintf("tpdb: HTTP %d: %s", e.StatusCode, e.RawBody)
-	}
 	return fmt.Sprintf("tpdb: HTTP %d", e.StatusCode)
 }
 

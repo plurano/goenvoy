@@ -133,9 +133,6 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	if e.RawBody != "" {
-		return fmt.Sprintf("stashbox: HTTP %d: %s", e.StatusCode, e.RawBody)
-	}
 	return fmt.Sprintf("stashbox: HTTP %d", e.StatusCode)
 }
 

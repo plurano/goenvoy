@@ -407,7 +407,7 @@ func TestAPIErrorMessage(t *testing.T) {
 		want string
 	}{
 		{"with message", emby.APIError{StatusCode: 401, Message: "Unauthorized"}, "emby: HTTP 401: Unauthorized"},
-		{"raw body", emby.APIError{StatusCode: 502, RawBody: "gateway error"}, "emby: HTTP 502: gateway error"},
+		{"raw body omitted", emby.APIError{StatusCode: 502, RawBody: "gateway error"}, "emby: HTTP 502"},
 		{"code only", emby.APIError{StatusCode: 500}, "emby: HTTP 500"},
 	}
 	for _, tt := range tests {

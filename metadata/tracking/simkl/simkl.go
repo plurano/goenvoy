@@ -90,9 +90,6 @@ func (e *APIError) Error() string {
 	if e.Error_ != "" {
 		return fmt.Sprintf("simkl: HTTP %d: %s", e.StatusCode, e.Error_)
 	}
-	if e.RawBody != "" {
-		return fmt.Sprintf("simkl: HTTP %d: %s", e.StatusCode, e.RawBody)
-	}
 	return fmt.Sprintf("simkl: HTTP %d", e.StatusCode)
 }
 
