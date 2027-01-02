@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.4.0](https://github.com/plurano/goenvoy/compare/metadata/tracking/trakt/v1.3.13...metadata/tracking/trakt/v1.4.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* the module path starts with `github.com/plurano/goenvoy` instead of `github.com/golusoris/goenvoy`. To switch an import, here for `arr/sonarr`, run `gofmt -w -r '"github.com/golusoris/goenvoy/arr/sonarr" -> "github.com/plurano/goenvoy/arr/sonarr"' .`, then `go get github.com/plurano/goenvoy/arr/sonarr` and `go mod tidy`. If your project has a `vendor` directory, run `go mod vendor` after them. The command changes every double-quoted string that equals the old path, so check the diff. Switch all goenvoy imports of a project together.
+
+### Code Refactoring
+
+* publish the remaining modules under plurano ([240d072](https://github.com/plurano/goenvoy/commit/240d072e1c60a6d876556837337f35f61d490ea9))
+
 ## [1.3.13](https://github.com/plurano/goenvoy/compare/metadata/tracking/trakt/v1.3.12...metadata/tracking/trakt/v1.3.13) (2026-12-30)
 
 

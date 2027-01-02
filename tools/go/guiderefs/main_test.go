@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +27,641 @@ type runCase struct {
 	wantOut   []string
 }
 
+// TestMakeTargets checks make targets that guides name in code.
+func TestMakeTargets(t *testing.T) {
+	t.Parallel()
+	noMake := cleanFiles()
+	delete(noMake, "Makefile")
+	noTargets := withFile("Makefile", "CC := gcc\n.PHONY: build\n")
+	runCases(t, makeTargetReportCases())
+	runCases(t, makeTargetComputedOptionCases())
+	runCases(t, makeTargetSkippedCases())
+	runCases(t, makeTargetSilentCases())
+	runCases(t, []runCase{
+		{name: "no_makefile", tracked: noMake, wantErr: "no tracked root Makefile"},
+		{name: "makefile_without_targets", tracked: noTargets, wantErr: "defines no targets"},
+	})
+}
+
+// TestMakefileTargets checks target discovery from GNU Make's rule database across Makefile constructs.
+func TestMakefileTargets(t *testing.T) {
+	t.Parallel()
+	runCases(t, makefileReportedCases())
+	runCases(t, makefileSilentCases())
+}
+
+// makefileReportedCases returns Makefile constructs that define no target and must be reported when named.
+func makefileReportedCases() []runCase {
+	return []runCase{
+		{
+			name:    "recipe_continuation_column_zero",
+			tracked: withMakefileAndDoc("build:\n\tdocker run a \\\nghost: b \\\nc\n", "`make build` and `make ghost`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target ghost is not defined"},
+		},
+		{
+			name:    "custom_recipe_prefix",
+			tracked: withMakefileAndDoc(".RECIPEPREFIX = >\nbuild:\n> @echo ghost: x\n", "`make build` and `make ghost`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target ghost is not defined"},
+		},
+		{
+			name:    "escaped_colon_target",
+			tracked: withMakefileAndDoc("foo\\:bar:\n\t@echo ok\n", "`make foo`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target foo is not defined"},
+		},
+		{
+			name:    "catch_all_rule",
+			tracked: withMakefileAndDoc("all:\n%:\n\t@:\n", "`make all` and `make nope`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target nope is not defined"},
+		},
+		{
+			name:    "variable_only",
+			tracked: withMakefileAndDoc("deploy: FLAGS += -x\nbuild:\n\t@echo ok\n", "`make deploy`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target deploy is not defined"},
+		},
+		{
+			name:    "phony_only",
+			tracked: withMakefileAndDoc(".PHONY: deploy\nbuild:\n\t@echo ok\n", "`make deploy`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target deploy is not defined"},
+		},
+		{
+			name:    "phony_with_variable",
+			tracked: withMakefileAndDoc(".PHONY: deploy\ndeploy: FLAGS += -x\nbuild:\n\t@echo ok\n", "`make deploy`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target deploy is not defined"},
+		},
+		{
+			name:    "info_call",
+			tracked: withMakefileAndDoc("$(info note: here)\nbuild:\n\t@echo ok\n", "`make note`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target note is not defined"},
+		},
+		{
+			name:    "variable_value",
+			tracked: withMakefileAndDoc("V := a:b\nbuild:\n\t@echo ok\n", "`make V`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target V is not defined"},
+		},
+	}
+}
+
+// makefileSilentCases returns Makefile rule forms that define real targets and produce no finding.
+func makefileSilentCases() []runCase {
+	included := withMakefileAndDoc("include rules.mk\n", "`make inc`")
+	included["rules.mk"] = "inc:\n\t@echo ok\n"
+	return []runCase{
+		{
+			name:    "continued_target_list",
+			tracked: withMakefileAndDoc("alpha beta \\\n gamma:\n\t@echo ok\n", "`make alpha beta gamma`"),
+			wantOut: []string{"checked"},
+		},
+		{
+			name:    "space_indented_rule",
+			tracked: withMakefileAndDoc("ifndef SKIP\n  spaced:\n\t@echo ok\nendif\n", "`make spaced`"),
+			wantOut: []string{"checked"},
+		},
+		{
+			name:    "double_colon",
+			tracked: withMakefileAndDoc("build:\n\t@echo b\ndbl:: build\n\t@echo d\n", "`make dbl`"),
+			wantOut: []string{"checked"},
+		},
+		{
+			name:    "empty_rule",
+			tracked: withMakefileAndDoc("FORCE:\n", "`make FORCE`"),
+			wantOut: []string{"checked"},
+		},
+		{
+			name:    "phony_with_prerequisites",
+			tracked: withMakefileAndDoc(".PHONY: agg build\nagg: build\nbuild:\n\t@echo ok\n", "`make agg`"),
+			wantOut: []string{"checked"},
+		},
+		{
+			name:    "included_rule",
+			tracked: included,
+			wantOut: []string{"checked"},
+		},
+		{
+			name:    "generated_include_rule",
+			tracked: withMakefileAndDoc("build:\n\t@echo ok\ninclude gen.mk\ngen.mk:\n\t@printf 'made:\\n\\t@echo ok\\n' > $@\n", "`make made`"),
+			wantOut: []string{"checked"},
+		},
+	}
+}
+
+// TestMakeDatabaseRun checks recipe suppression and broken-Makefile error handling.
+func TestMakeDatabaseRun(t *testing.T) {
+	t.Parallel()
+	t.Run("plus_recipe_not_run", func(t *testing.T) {
+		t.Parallel()
+		makefile := ".PHONY: all sub other\nall: sub\n\t+@touch RAN\nsub:\n\t$(MAKE) other\nother:\n\t@touch RAN\n"
+		dir := repo(t, withMakefileAndDoc(makefile, "`make all sub other`"), nil)
+		assertRun(t, []string{"-root", dir}, "", []string{"checked"})
+		if _, err := os.Stat(filepath.Join(dir, "RAN")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("stat RAN after run: err = %v, want os.ErrNotExist", err)
+		}
+	})
+	t.Run("section_text_in_recipe", func(t *testing.T) {
+		t.Parallel()
+		makefile := "first:\n\t@printf x \\\n# files hash-table stats:\n\nbuild:\n\t@printf y \\\n# Files\n\nlast:\n\t@:\n"
+		dir := repo(t, withMakefileAndDoc(makefile, "`make first build last nope`"), nil)
+		assertRun(t, []string{"-root", dir}, "1 finding(s)", []string{"make target nope is not defined"})
+	})
+	t.Run("header_text_in_pattern_recipe", func(t *testing.T) {
+		t.Parallel()
+		makefile := "build:\n\t@:\nx/%.o:\n\t@printf x \\\n# Files\n\nlast:\n\t@:\n"
+		dir := repo(t, withMakefileAndDoc(makefile, "`make build last nope`"), nil)
+		assertRun(t, []string{"-root", dir}, "1 finding(s)", []string{"make target nope is not defined"})
+	})
+	t.Run("broken_makefile", func(t *testing.T) {
+		t.Parallel()
+		dir := repo(t, withMakefileAndDoc("ifeq (\nbuild:\n\t@echo ok\n", "`make nope`"), nil)
+		var out bytes.Buffer
+		err := run(t.Context(), []string{"-root", dir}, &out)
+		if err == nil || !strings.Contains(err.Error(), "make") {
+			t.Fatalf("run error = %v, want one naming make", err)
+		}
+		if strings.Contains(err.Error(), "finding") || out.Len() != 0 {
+			t.Fatalf("broken Makefile produced findings: err = %v, out = %q", err, out.String())
+		}
+	})
+}
+
+// TestInheritedMakeflags checks that inherited MAKEFLAGS and LC_ALL values do not alter target discovery.
+func TestInheritedMakeflags(t *testing.T) {
+	dir := repo(t, withDoc("`make build` and `make nope`"), nil)
+	var wantOut bytes.Buffer
+	wantErr := run(t.Context(), []string{"-root", dir}, &wantOut)
+	if wantErr == nil || !strings.Contains(wantErr.Error(), "1 finding(s)") {
+		t.Fatalf("baseline error = %v, want 1 finding(s)", wantErr)
+	}
+	t.Setenv("MAKEFLAGS", "--no-such-flag -C /nonexistent")
+	t.Setenv("MFLAGS", "--no-such-flag")
+	t.Setenv("GNUMAKEFLAGS", "--no-such-flag")
+	t.Setenv("MAKEFILES", "/nonexistent")
+	t.Setenv("MAKELEVEL", "3")
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	t.Setenv("LANGUAGE", "de")
+	var gotOut bytes.Buffer
+	gotErr := run(t.Context(), []string{"-root", dir}, &gotOut)
+	if gotErr == nil || gotErr.Error() != wantErr.Error() {
+		t.Fatalf("error with MAKEFLAGS/LC_ALL = %v, want %v", gotErr, wantErr)
+	}
+	if gotOut.String() != wantOut.String() {
+		t.Fatalf("output with MAKEFLAGS/LC_ALL = %q, want %q", gotOut.String(), wantOut.String())
+	}
+}
+
+// parseDBCase describes one unit-test input and expected result for parseMakeDatabase.
+type parseDBCase struct {
+	name    string
+	db      string
+	want    []string
+	wantErr string
+}
+
+// TestParseMakeDatabase checks missing section boundaries, Make 3.81 recipe wording, and entry filtering.
+func TestParseMakeDatabase(t *testing.T) {
+	t.Parallel()
+	for _, tc := range append(parseMakeDatabaseCases(), parseRecipeTextCases()...) {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, _, err := parseMakeDatabase(tc.db)
+			assertParsedTargets(t, got, err, tc.want, tc.wantErr)
+		})
+	}
+}
+
+// parseMakeDatabaseCases returns unit-test cases for the GNU Make # Files database parser.
+func parseMakeDatabaseCases() []parseDBCase {
+	return []parseDBCase{
+		{
+			name:    "missing_files_line",
+			db:      "# Make data base\n\nbuild:\n\t@echo ok\n\n# files hash-table stats:\n",
+			wantErr: "# Files",
+		},
+		{
+			name:    "missing_end_line",
+			db:      "# Files\n\nbuild:\n#  recipe to execute (from 'Makefile', line 1):\n\t@echo ok\n",
+			wantErr: "# files hash-table stats",
+		},
+		{
+			name: "commands_to_execute_wording",
+			db: "# Files\n\n" +
+				"legacy:\n#  Phony target (prerequisite of .PHONY).\n#  commands to execute (from `Makefile', line 2):\n\t@echo ok\n\n" +
+				"undeclared:\n#  Phony target (prerequisite of .PHONY).\n\n" +
+				"# files hash-table stats:\n",
+			want: []string{"legacy"},
+		},
+		{
+			name: "blank_looking_recipe_and_crlf",
+			db: "# Files\r\n\r\n" +
+				".PHONY: build only\r\n\r\n" +
+				"guiderefs-list-targets:\r\n\r\n" +
+				"# makefile (from 'Makefile', line 2)\r\n" +
+				"only: FLAGS += -x\r\n" +
+				"only:\r\n" +
+				"#  Phony target (prerequisite of .PHONY).\r\n\r\n" +
+				"build:\r\n" +
+				"#  Phony target (prerequisite of .PHONY).\r\n" +
+				"#  recipe to execute (from 'Makefile', line 5):\r\n" +
+				"\t@echo a\r\n" +
+				"\t\r\n" +
+				"\tnamed: inside_recipe\r\n\r\n" +
+				"# files hash-table stats:\r\n",
+			want: []string{"build"},
+		},
+	}
+}
+
+// parseRecipeTextCases returns the cases where recipe text or a target name holds a colon.
+func parseRecipeTextCases() []parseDBCase {
+	return []parseDBCase{
+		{
+			name: "recipe_continuation_column_zero",
+			db: "# Files\n\nbuild:\n#  recipe to execute (from 'Makefile', line 2):\n" +
+				"\tdocker run a \\\nghost: b \\\nc\n\n# files hash-table stats:\n",
+			want: []string{"build"},
+		},
+		{
+			name: "recipe_continuation_spaces",
+			db: "# Files\n\nbuild:\n#  recipe to execute (from 'Makefile', line 2):\n" +
+				"\tdocker run a \\\n  img:latest\n\n# files hash-table stats:\n",
+			want: []string{"build"},
+		},
+		{
+			name: "custom_recipe_prefix",
+			db: "# Files\n\nbuild:\n#  recipe to execute (from 'Makefile', line 3):\n" +
+				"> @echo ghost: x\n\n# files hash-table stats:\n",
+			want: []string{"build"},
+		},
+		{
+			name: "commands_continuation_column_zero",
+			db: "# Files\n\nbuild:\n#  commands to execute (from `Makefile', line 2):\n" +
+				"\tdocker run a \\\nghost: b \\\nc\n\n# files hash-table stats:\n",
+			want: []string{"build"},
+		},
+		{
+			name: "last_database_counts",
+			db:   "# Files\n\nold:\n#  recipe to execute (from 'Makefile', line 1):\n\t@:\n\n# files hash-table stats:\n# Files\n\nnew:\n#  recipe to execute (from 'gen.mk', line 1):\n\t@:\n\n# files hash-table stats:\n",
+			want: []string{"new"},
+		},
+		{
+			name: "header_text_in_recipe",
+			db:   "# Files\n\nbuild:\n#  recipe to execute (from 'Makefile', line 2):\n\t@printf x \\\n# Files\n\nother:\n#  recipe to execute (from 'Makefile', line 6):\n\t@:\n\n# files hash-table stats:\n",
+			want: []string{"build", "other"},
+		},
+		{
+			name: "footer_text_in_recipe",
+			db:   "# Files\n\nbuild:\n#  recipe to execute (from 'Makefile', line 2):\n\t@printf x \\\n# files hash-table stats:\n\nother:\n#  recipe to execute (from 'Makefile', line 6):\n\t@:\n\n# files hash-table stats:\n",
+			want: []string{"build", "other"},
+		},
+		{
+			name: "colon_in_target",
+			db:   "# Files\n\nfoo:bar: a:b\n\ntwo::\n#  recipe to execute (from 'Makefile', line 1):\n\t@:\n\n# files hash-table stats:\n",
+			want: []string{"foo:bar", "two"},
+		},
+	}
+}
+
+// assertParsedTargets compares the target set and error from parseMakeDatabase against expected values.
+func assertParsedTargets(t *testing.T, got map[string]bool, err error, want []string, wantErr string) {
+	t.Helper()
+	if wantErr != "" {
+		if err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("parseMakeDatabase error = %v, want substring %q", err, wantErr)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("parseMakeDatabase unexpected error: %v", err)
+	}
+	names := make([]string, 0, len(got))
+	for name := range got {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	slices.Sort(want)
+	if !slices.Equal(names, want) {
+		t.Fatalf("parseMakeDatabase targets = %q, want %q", names, want)
+	}
+}
+
+// TestEmptyPhonyRules checks that a .PHONY target with an empty rule is defined and a name that only .PHONY lists is not.
+func TestEmptyPhonyRules(t *testing.T) {
+	t.Parallel()
+	included := withMakefileAndDoc(".PHONY: inc\ninclude rules.mk\n", "`make inc`")
+	included["rules.mk"] = "inc:\n"
+	runCases(t, []runCase{
+		{name: "root_file", tracked: withMakefileAndDoc(".PHONY: empty\nempty:\n", "`make empty`"), wantOut: []string{"checked"}},
+		{name: "included_file", tracked: included, wantOut: []string{"checked"}},
+		{name: "name_from_variable", tracked: withMakefileAndDoc("N := empty\n.PHONY: $(N)\n$(N):\n", "`make empty`"), wantOut: []string{"checked"}},
+		{name: "leading_dot", tracked: withMakefileAndDoc(".PHONY: .empty\n.empty:\n", "`make .empty`"), wantOut: []string{"checked"}},
+		{name: "leading_slash", tracked: withMakefileAndDoc(".PHONY: /empty\n/empty:\n", "`make /empty`"), wantOut: []string{"checked"}},
+		{name: "leading_plus", tracked: withMakefileAndDoc(".PHONY: +empty\n+empty:\n", "`make +empty`"), wantOut: []string{"checked"}},
+		{
+			name:    "bare_leading_dot",
+			tracked: withMakefileAndDoc(".PHONY: .bare\nbuild:\n", "`make .bare`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target .bare is not defined"},
+		},
+		{
+			name:    "percent_name_beside_empty_rule",
+			tracked: withMakefileAndDoc(".PHONY: a%b empty\nempty:\n", "`make a%b empty`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target a%b is not defined"},
+		},
+		{name: "double_colon", tracked: withMakefileAndDoc(".PHONY: empty\nempty::\n", "`make empty`"), wantOut: []string{"checked"}},
+		{
+			name:    "several_rules_and_one_bare_name",
+			tracked: withMakefileAndDoc(".PHONY: a b bare c\na:\nb:\nc:\n", "`make a b bare c`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target bare is not defined"},
+		},
+		{
+			name:    "rule_in_false_condition",
+			tracked: withMakefileAndDoc(".PHONY: off\nbuild:\nifdef NOT_SET\noff:\nendif\n", "`make off`"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:1: make target off is not defined"},
+		},
+		{name: "name_that_needs_quoting", tracked: withMakefileAndDoc(".PHONY: a\\:b empty\nempty:\n", "`make empty`"), wantOut: []string{"checked"}},
+		{
+			name:    "make_fails_on_second_read",
+			tracked: withMakefileAndDoc("$(if $(wildcard seen),$(error second read))$(shell touch seen)\n.PHONY: bare\nbuild:\n", "`make build`"),
+			wantErr: "second read",
+		},
+	})
+}
+
+// TestEmptyPhonyRuleNames checks discovery of empty phony rules whose names contain punctuation.
+func TestEmptyPhonyRuleNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		makefile string
+		want     []string
+	}{
+		{name: "embedded_punctuation", makefile: ".PHONY: check@local a,b\ncheck@local:\na,b:\n", want: []string{"check@local", "a,b"}},
+		{name: "leading_punctuation", makefile: ".PHONY: @local ,local\n@local:\n,local:\n", want: []string{"@local", ",local"}},
+		{name: "single_character", makefile: ".PHONY: @ ,\n@:\n,:\n", want: []string{"@", ","}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := repo(t, withFile("Makefile", tc.makefile), nil)
+			targets, err := makeTargets(t.Context(), dir, []string{"Makefile"})
+			assertParsedTargets(t, targets, err, tc.want, "")
+		})
+	}
+}
+
+// TestMakeEnv checks case-insensitive removal of inherited make and locale variables and LC_ALL=C injection.
+func TestMakeEnv(t *testing.T) {
+	t.Parallel()
+	in := []string{
+		"PATH=/usr/bin",
+		"MAKEFLAGS=-j4",
+		"mflags=-k",
+		"MAKELEVEL=2",
+		"Makefiles=extra.mk",
+		"GNUMAKEFLAGS=--trace",
+		"LC_ALL=de_DE.UTF-8",
+		"language=de",
+		"HOME=/tmp/home",
+	}
+	want := []string{"PATH=/usr/bin", "HOME=/tmp/home", "LC_ALL=C"}
+	if got := makeEnv(in); !slices.Equal(got, want) {
+		t.Fatalf("makeEnv() = %q, want %q", got, want)
+	}
+}
+
+// TestFallbackContinuedLines checks backslash-continued commands inside code blocks that fall back to line parsing.
+func TestFallbackContinuedLines(t *testing.T) {
+	t.Parallel()
+	runCases(t, []runCase{
+		{
+			name:    "continued_command_reports_target_line",
+			tracked: withDoc("```sh\nmake test-<module>\nmake build \\\n  nope\n```"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:4: make target nope is not defined"},
+		},
+		{
+			name:    "continued_unparsed_silent_and_next_line_read",
+			tracked: withDoc("```sh\nmake test-<module>\nmake bad \\\n  (\nmake nope\n```"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:5: make target nope is not defined"},
+		},
+		{
+			name:    "continued_unparsed_silent",
+			tracked: withDoc("```sh\nmake test-<module>\nmake nope \\\n  (\nmake build\n```"),
+			wantOut: []string{"checked"},
+		},
+		{
+			name:    "even_backslashes_not_continued",
+			tracked: withDoc("```sh\nmake test-<module>\nmake nope FOO=a\\\\\nmake (\n```"),
+			wantErr: "1 finding(s)",
+			wantOut: []string{"README.md:3: make target nope is not defined"},
+		},
+		{
+			name:    "continued_unparsed_cd_stops_block",
+			tracked: withDoc("```sh\nmake test-<module>\necho ok && \\\n  (cd web\nmake nope\n```"),
+			wantOut: []string{"checked"},
+		},
+	})
+}
+
+// TestFallbackDataRegions checks that fallback distinguishes shell data from commands and console prose.
+func TestFallbackDataRegions(t *testing.T) {
+	t.Parallel()
+	runCases(t, []runCase{
+		{name: "heredoc", tracked: withDoc("```sh\ncat > worker.sh <<'EOF'\nmake nope\nEOF\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "tab_stripped_heredoc", tracked: withDoc("```sh\ncat > worker.sh <<-EOF\nmake nope\n\tEOF\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "multiline_quote", tracked: withDoc("```sh\necho \"first\nmake nope\nlast\"\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "target_after_heredoc", tracked: withDoc("```sh\ncat > worker.sh <<'EOF'\nmake nope\nEOF\nmake nope\nmake test-<module>\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:5: make target nope is not defined"}},
+		{name: "unclosed_heredoc", tracked: withDoc("```sh\ncat > worker.sh <<'EOF'\nmake nope\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "unclosed_heredoc_after_error", tracked: withDoc("```sh\nmake test-<module>\ncat <<'EOF'\nmake nope\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "console_apostrophes", tracked: withDoc("```console\ndon't\nmake nope\ncan't\nmake test-<module>\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:3: make target nope is not defined"}},
+		{name: "console_heredoc", tracked: withDoc("```console\ncat > worker.sh <<'EOF'\nmake nope\nEOF\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "target_in_joined_command", tracked: withDoc("```sh\necho \"first\nlast\" && make nope\nmake test-<module>\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:3: make target nope is not defined"}},
+		{name: "quote_at_bound", tracked: withDoc("```sh\necho \"first\nmake nope\n" + strings.Repeat("body\n", 62) + "last\"\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "quote_beyond_bound", tracked: withDoc("```sh\necho \"first\nmake nope\n" + strings.Repeat("body\n", 63) + "last\"\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "single_quote_beyond_bound", tracked: withDoc("```sh\necho 'first\n" + strings.Repeat("body\n", 70) + "make nope\nlast'\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "unclosed_quote_after_error", tracked: withDoc("```sh\nmake test-<module>\necho \"first\nmake nope\n```"), wantOut: []string{"checked"}},
+		{name: "command_before_open_quote", tracked: withDoc("```sh\nmake nope\nmake test-<module>\necho \"first\nmake build\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:2: make target nope is not defined"}},
+		{name: "open_group_is_no_quote", tracked: withDoc("```sh\nmake test-<module>\n(echo first\nmake nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:4: make target nope is not defined"}},
+		{name: "console_quote_beyond_bound", tracked: withDoc("```console\ncan't open\n" + strings.Repeat("body\n", 70) + "make nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:73: make target nope is not defined"}},
+		{name: "heredoc_at_bound", tracked: withDoc("```sh\ncat <<'EOF'\nmake nope\n" + strings.Repeat("body\n", 62) + "EOF\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "heredoc_beyond_bound", tracked: withDoc("```sh\ncat <<'EOF'\nmake nope\n" + strings.Repeat("body\n", 63) + "EOF\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "unclosed_heredoc_beyond_bound", tracked: withDoc("```sh\ncat <<'EOF'\n" + strings.Repeat("body\n", 65) + "make nope\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "unclosed_heredoc_after_error_beyond_bound", tracked: withDoc("```sh\nmake test-<module>\ncat <<'EOF'\n" + strings.Repeat("body\n", 65) + "make nope\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "command_with_heredoc_beyond_bound", tracked: withDoc("```sh\nmake nope <<'EOF'\n" + strings.Repeat("body\n", 64) + "EOF\nmake test-<module>\n```"), wantOut: []string{"checked"}},
+		{name: "multiple_heredocs", tracked: withDoc("```sh\ncat <<'ONE' <<-'TWO'\nmake nope\nONE\nmake nope\n\tTWO\nmake nope\nmake test-<module>\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:7: make target nope is not defined"}},
+	})
+}
+
+// makeTargetReportCases returns cases where one undefined make target is reported on its source line.
+func makeTargetReportCases() []runCase {
+	return []runCase{
+		{name: "span_undefined", tracked: withDoc("run `make nope` now"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined in Makefile; name a target the Makefile defines"}},
+		{name: "fence_undefined", tracked: withDoc("text\n```sh\n$ make build\nmake nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:4: make target nope is not defined"}},
+		{name: "tilde_fence_undefined", tracked: withDoc("~~~\nGOWORK=off make nope # make other\n~~~"), wantErr: "1 finding(s)", wantOut: []string{"README.md:2: make target nope is not defined"}},
+		{name: "second_target", tracked: withDoc("`make build nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "escaped_backslash_ends_command", tracked: withDoc("```sh\nmake nope; echo \\\\\n)\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:2: make target nope is not defined"}},
+		{name: "shell_quote_longer_than_lookahead", tracked: withDoc("```sh\necho \"first\n" + strings.Repeat("make inside\n", fallbackLookahead+1) + "last\"\nmake nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:69: make target nope is not defined"}},
+		{name: "chained_command", tracked: withDoc("`make build && make nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "fence_continued_line", tracked: withDoc("```sh\nmake \\\n  nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:3: make target nope is not defined"}},
+		{name: "blockquote_fence", tracked: withDoc("> ```sh\n> make build\n> make nope\n> ```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:3: make target nope is not defined"}},
+		{name: "triple_backtick_span_then_prose", tracked: withDoc("```make nope```\nmake nope"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "multiline_code_span", tracked: withDoc("run `make\nnope` now"), wantErr: "1 finding(s)", wantOut: []string{"README.md:2: make target nope is not defined"}},
+		{name: "stray_backtick_before_double_span", tracked: withDoc("stray ` then ``make nope``"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "double_quoted_target", tracked: withDoc("`make \"nope\"`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "redirect_before_target", tracked: withDoc("`make >build.log nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "redirect_between_targets", tracked: withDoc("`make build >build.log nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "input_redirect_before_target", tracked: withDoc("`make <input.txt nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "spaced_input_redirect", tracked: withDoc("`make < input.txt nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "input_redirect_between_targets", tracked: withDoc("`make build <input.txt nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "input_redirect_after_target", tracked: withDoc("`make nope <input.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "input_and_output_redirect", tracked: withDoc("`make <input.txt nope >out.log`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "background_make", tracked: withDoc("`make build & make nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "subshell_make", tracked: withDoc("`(make nope)`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "if_cond_make", tracked: withDoc("`if make nope; then echo x; fi`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "fence_parse_error_fallback", tracked: withDoc("```sh\nmake (\nmake nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:3: make target nope is not defined"}},
+		{name: "indented_code_block", tracked: withDoc("paragraph\n\n    make nope"), wantErr: "1 finding(s)", wantOut: []string{"README.md:3: make target nope is not defined"}},
+		{name: "list_item_fence", tracked: withDoc("- item\n\n  ```bash\n  make nope\n  ```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:4: make target nope is not defined"}},
+		{name: "shell_fence", tracked: withDoc("```shell\nmake nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:2: make target nope is not defined"}},
+		{name: "zsh_fence", tracked: withDoc("```zsh\nmake nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:2: make target nope is not defined"}},
+		{name: "console_fence", tracked: withDoc("```console\n$ make nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:2: make target nope is not defined"}},
+		{name: "text_fence", tracked: withDoc("```text\nmake nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:2: make target nope is not defined"}},
+		{name: "quote_across_lines_console", tracked: withDoc("```console\n$ make build\nerror: can't open cache\n$ make nope\nit won't retry\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:4: make target nope is not defined"}},
+		{name: "quote_across_lines_text", tracked: withDoc("```text\n$ make build\nerror: can't open cache\n$ make nope\nit won't retry\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:4: make target nope is not defined"}},
+		{name: "quote_across_lines_double_text", tracked: withDoc("```text\n$ make build\nerror: \"cache unavailable\n$ make nope\nretry later\"\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:4: make target nope is not defined"}},
+		{name: "quote_across_lines_no_language", tracked: withDoc("```\n$ make build\nerror: can't open cache\n$ make nope\nit won't retry\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:4: make target nope is not defined"}},
+		{name: "quote_across_lines_indented", tracked: withDoc("    $ make build\n    error: can't open cache\n    $ make nope\n    it won't retry\n"), wantErr: "1 finding(s)", wantOut: []string{"README.md:3: make target nope is not defined"}},
+		{name: "bash_fence_uppercase", tracked: withDoc("```Bash\nmake nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:2: make target nope is not defined"}},
+		{name: "shell_session_fence", tracked: withDoc("```shell-session\nmake nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:2: make target nope is not defined"}},
+		{name: "sh_session_fence", tracked: withDoc("```sh-session\nmake nope\n```"), wantErr: "1 finding(s)", wantOut: []string{"README.md:2: make target nope is not defined"}},
+		{name: "command_substitution_make", tracked: withDoc("`echo $(make nope)`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "time_make", tracked: withDoc("`time make nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "pipe_make", tracked: withDoc("`make nope | cat`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "redirect_merge_stderr", tracked: withDoc("`make nope > out.txt 2>&1`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "redirect_direct_merge", tracked: withDoc("`make nope >& out.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "phony_only", tracked: withDoc("`make deploy`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target deploy is not defined"}},
+		{name: "variable_is_no_target", tracked: withDoc("`make CC`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target CC is not defined"}},
+		{name: "assignment_quoted_single", tracked: withDoc("`make 'V=1' nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "assignment_quoted_double_spaces", tracked: withDoc("`make \"ARGS=-run X\" nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "assignment_quoted_double_dynamic", tracked: withDoc("`make \"ARGS=$X\" nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "assignment_hyphen_name", tracked: withDoc("`make go-flags=1 nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "assignment_dot_name", tracked: withDoc("`make a.b=1 nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "assignment_double_colon", tracked: withDoc("`make X::=1 nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "assignment_triple_colon", tracked: withDoc("`make X:::=1 nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "assignment_append_operator", tracked: withDoc("`make X+=1 nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "assignment_shell_operator", tracked: withDoc("`make X!=cmd nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+	}
+}
+
+// makeTargetComputedOptionCases returns cases where an option takes a computed value and the target after it is still reported.
+func makeTargetComputedOptionCases() []runCase {
+	return []runCase{
+		{name: "dynamic_short_jobs", tracked: withDoc("`make -j$(nproc) nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_short_jobs_quoted", tracked: withDoc("`make -j\"$(nproc)\" nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_short_jobs_following_number", tracked: withDoc("`make -j$N 4 nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_short_jobs_static_operand", tracked: withDoc("`make -j4$N 8 nope`"), wantErr: "2 finding(s)", wantOut: []string{"README.md:1: make target 8 is not defined", "README.md:1: make target nope is not defined"}},
+		{name: "dynamic_short_load", tracked: withDoc("`make -l$LOAD nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_short_load_following_number", tracked: withDoc("`make -l$N 2.5 nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_short_include_static_operand", tracked: withDoc("`make -Iinc/$X nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_short_include_quoted_static_operand", tracked: withDoc("`make -I\"inc/$X\" nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_short_old_file_static_operand", tracked: withDoc("`make -oobj/$X nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_short_what_if_static_operand", tracked: withDoc("`make -Wsrc/$X nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_long_jobs", tracked: withDoc("`make --jobs=$(nproc) nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_long_load_average", tracked: withDoc("`make --load-average=$X nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_long_max_load", tracked: withDoc("`make --max-load=$X nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_short_output_sync", tracked: withDoc("`make -O$X nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_long_output_sync", tracked: withDoc("`make --output-sync=$X nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "dynamic_long_include", tracked: withDoc("`make --include-dir=$X nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+	}
+}
+
+// makeTargetSkippedCases returns cases where non-target words are skipped and the undefined target is still reported.
+func makeTargetSkippedCases() []runCase {
+	return []runCase{
+		{name: "understood_placeholders", tracked: withDoc("`make '<target>' 'a<b' 'c>d' a*b {x y} ... nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "understood_current_dir_prefix", tracked: withDoc("`make ./build .//build ././build ./nope a/./build`"), wantErr: "2 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined", "README.md:1: make target a/./build is not defined"}},
+		{name: "current_dir_goal_defined", tracked: withMakefileAndDoc("./: ;\n", "`make ./ ././ .// nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "empty_argument", tracked: withDoc("`make '' nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "current_dir_goal_undefined", tracked: withDoc("`make ./`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target ./ is not defined"}},
+		{name: "understood_plain_assignments", tracked: withDoc("`make CC=x CXX:=g++ FLAGS+=-O2 SUB?=a/b-1.2 DYN=$V nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "understood_short_options", tracked: withDoc("`make -B -s -BeiknpqrRsStw -O -Oline nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "understood_short_jobs_two", tracked: withDoc("`make -j 2 nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "understood_short_jobs", tracked: withDoc("`make -j -j4 -j 2 nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "understood_long_options", tracked: withDoc("`make --always-make --dry-run --just-print --recon --keep-going --no-keep-going --stop --ignore-errors --question --quiet --silent --touch --no-print-directory --print-directory --no-builtin-rules --no-builtin-variables --environment-overrides --warn-undefined-variables --print-data-base --trace --jobs --jobs=4 --jobs 2 --load-average --load-average=2 --max-load=2.5 --output-sync --output-sync=line --include-dir=inc --old-file=old --assume-old=old --what-if=main.go --new-file=main.go --assume-new=main.go nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "include_option_reports_target", tracked: withDoc("`make -I inc nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "old_file_option_reports_target", tracked: withDoc("`make -o foo nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "what_if_option_reports_target", tracked: withDoc("`make -W main.go nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "load_option_reports_target", tracked: withDoc("`make -l 2.5 nope`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+	}
+}
+
+// makeTargetSilentCases returns cases where valid targets, consumed operands, unread flags, or non-shell fences produce no finding.
+func makeTargetSilentCases() []runCase {
+	return []runCase{
+		{name: "after_fence_is_prose", tracked: withDoc("```\nmake build\n```\nmake nope"), wantOut: []string{"checked"}},
+		{name: "defined_target", tracked: withDoc("`make build` and `cd x && make test`"), wantOut: []string{"checked"}},
+		{name: "prose_make", tracked: withDoc("make the change, then make nope happen"), wantOut: []string{"checked"}},
+		{name: "assignment_single_quoted_make", tracked: withDoc("`make build MESSAGE='ok && make nope && ok'`"), wantOut: []string{"checked"}},
+		{name: "subst_assignment_spaces", tracked: withDoc("`make build X=$(git rev-parse HEAD)`"), wantOut: []string{"checked"}},
+		{name: "quoted_assignment_spaces", tracked: withDoc("`make build ARGS=\"run this now\"`"), wantOut: []string{"checked"}},
+		{name: "long_jobs_two_build", tracked: withDoc("`make --jobs 2 build`"), wantOut: []string{"checked"}},
+		{name: "long_jobs_value", tracked: withDoc("`make --jobs 4 build`"), wantOut: []string{"checked"}},
+		{name: "short_load_two_build", tracked: withDoc("`make -l 2 build`"), wantOut: []string{"checked"}},
+		{name: "short_include_build", tracked: withDoc("`make -I inc build`"), wantOut: []string{"checked"}},
+		{name: "short_old_file_nope_build", tracked: withDoc("`make -o nope build`"), wantOut: []string{"checked"}},
+		{name: "short_what_if_build", tracked: withDoc("`make -W main.go build`"), wantOut: []string{"checked"}},
+		{name: "bundled_short_c", tracked: withDoc("`make -sC web nope`"), wantOut: []string{"checked"}},
+		{name: "bundled_short_f", tracked: withDoc("`make -kf other.mk nope`"), wantOut: []string{"checked"}},
+		{name: "dynamic_flags_unread", tracked: withDoc("`make $FLAGS nope`"), wantOut: []string{"checked"}},
+		{name: "dynamic_jobs_unattached_unread", tracked: withDoc("`make -j $(nproc) nope`"), wantOut: []string{"checked"}},
+		{name: "dynamic_short_include_quoted_unread", tracked: withDoc("`make -I\"$X\" nope build`"), wantOut: []string{"checked"}},
+		{name: "dynamic_short_include_unread", tracked: withDoc("`make -I$X nope`"), wantOut: []string{"checked"}},
+		{name: "dynamic_short_include_bundle_unread", tracked: withDoc("`make -kI$X nope`"), wantOut: []string{"checked"}},
+		{name: "dynamic_short_old_file_unread", tracked: withDoc("`make -o$X nope`"), wantOut: []string{"checked"}},
+		{name: "dynamic_short_what_if_unread", tracked: withDoc("`make -W$X nope`"), wantOut: []string{"checked"}},
+		{name: "dynamic_short_include_discards_earlier_target", tracked: withDoc("`make nope -I$X build`"), wantOut: []string{"checked"}},
+		{name: "placeholder_assignment_unread", tracked: withDoc("`make <x>=1 build`"), wantOut: []string{"checked"}},
+		{name: "quote_in_shell_block", tracked: withDoc("```sh\necho 'first\nmake nope\nlast'\n```"), wantOut: []string{"checked"}},
+		{name: "cd_before_make_undefined", tracked: withDoc("`cd web && make nope`"), wantOut: []string{"checked"}},
+		{name: "pushd_before_make_undefined", tracked: withDoc("`pushd web && make nope`"), wantOut: []string{"checked"}},
+		{name: "unquoted_placeholder", tracked: withDoc("`make test-<module> nope`"), wantOut: []string{"checked"}},
+		{name: "whole_word_placeholder", tracked: withDoc("`make <module> nope`"), wantOut: []string{"checked"}},
+		{name: "spaced_placeholder", tracked: withDoc("`make <target name> nope`"), wantOut: []string{"checked"}},
+		{name: "spaced_placeholder_glued", tracked: withDoc("`make test-<module name> nope`"), wantOut: []string{"checked"}},
+		{name: "three_word_placeholder", tracked: withDoc("`make nope <the target name>`"), wantOut: []string{"checked"}},
+		{name: "spaced_placeholder_value", tracked: withDoc("`make PKG=<pkg path> nope`"), wantOut: []string{"checked"}},
+		{name: "spaced_placeholder_suffix", tracked: withDoc("`make <module name>-test nope`"), wantOut: []string{"checked"}},
+		{name: "two_spaced_placeholders", tracked: withDoc("`make <first one> <second one> nope`"), wantOut: []string{"checked"}},
+		{name: "spaced_placeholder_in_fence", tracked: withDoc("```sh\nmake <target name> nope\nV=<the value>\n```"), wantOut: []string{"checked"}},
+		{name: "redirections_with_spaces", tracked: withDoc("`make nope < in.txt > out.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "glued_input_spaced_output", tracked: withDoc("`make nope <in.txt >out.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "glued_output", tracked: withDoc("`make nope>out.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "two_glued_inputs", tracked: withDoc("`make nope <a.txt<b.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "two_glued_outputs", tracked: withDoc("`make nope >a.txt>b.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "spaced_input_glued_output", tracked: withDoc("`make nope < in.txt>out.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "output_before_input", tracked: withDoc("`make nope >out.txt <in.txt`"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: make target nope is not defined"}},
+		{name: "input_redirect_defined_target", tracked: withDoc("`make <input.txt build`"), wantOut: []string{"checked"}},
+		{name: "unparsed_cd_line", tracked: withDoc("```sh\n(cd web\nmake nope\n```"), wantOut: []string{"checked"}},
+		{name: "go_fence_ignored", tracked: withDoc("```go\nmake nope\n```"), wantOut: []string{"checked"}},
+		{name: "background_wait", tracked: withDoc("`make build & wait`"), wantOut: []string{"checked"}},
+		{name: "backslash_line_end", tracked: withDoc("```\nmake nope \\\n```"), wantOut: []string{"checked"}},
+		{name: "backslash_after_redirect", tracked: withDoc("```\nmake nope > out.txt \\\n```"), wantOut: []string{"checked"}},
+		{name: "unread_discards_earlier_target", tracked: withDoc("`make nope $(T)` `make nope ${T}` ``make nope `cmd` ``"), wantOut: []string{"checked"}},
+		{name: "unread_parens_and_backslash", tracked: withDoc("`make nope (sub` `make nope sub)` `make nope a\\ b ok`"), wantOut: []string{"checked"}},
+		{name: "other_makefile", tracked: withDoc("`make -C sub nope` and `make nope -f other.mk`"), wantOut: []string{"checked"}},
+		{name: "third_party", tracked: withFile("third_party/x/README.md", "`make nope`\n"), wantOut: []string{"checked"}},
+	}
+}
+
 // TestRun checks valid references, bad references, page names, readonly guidance, and refusals.
 func TestRun(t *testing.T) {
 	t.Parallel()
@@ -35,9 +673,9 @@ func TestRun(t *testing.T) {
 		{name: "nested_placeholder", tracked: withDoc("docs/upstream/<category>/<service>.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/<category>/<service>.md"}},
 		{name: "missing_page_name", tracked: withDoc("docs/upstream/nope.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope.md"}},
 		{name: "second_bad_token", tracked: withDoc("docs/upstream/foo.md and docs/upstream/arr-bar.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/arr-bar.md"}},
-		{name: "nested_page", tracked: map[string]string{"go.mod": "module x\n", "docs/upstream/a-b/page.md": "page\n", "AGENTS.readonly.md": "guide\n"}, wantErr: "1 finding(s)", wantOut: []string{"docs/upstream/a-b/page.md:1: upstream page is nested"}},
-		{name: "nested_page_reference", tracked: map[string]string{"go.mod": "module x\n", "docs/upstream/a-b/page.md": "page\n", "AGENTS.readonly.md": "guide\n", "README.md": "docs/upstream/a-b/page.md\n"}, wantErr: "2 finding(s)", wantOut: []string{"docs/upstream/a-b/page.md:1: upstream page is nested", "README.md:1: reference to docs/upstream/a-b/page.md"}},
-		{name: "page_without_module", tracked: map[string]string{"docs/upstream/no-module.md": "page\n", "AGENTS.readonly.md": "guide\n"}, wantErr: "1 finding(s)", wantOut: []string{"docs/upstream/no-module.md:1: upstream page has no matching tracked go.mod directory"}},
+		{name: "nested_page", tracked: map[string]string{"Makefile": makefileBody, "go.mod": "module x\n", "docs/upstream/a-b/page.md": "page\n", "AGENTS.readonly.md": "guide\n"}, wantErr: "1 finding(s)", wantOut: []string{"docs/upstream/a-b/page.md:1: upstream page is nested"}},
+		{name: "nested_page_reference", tracked: map[string]string{"Makefile": makefileBody, "go.mod": "module x\n", "docs/upstream/a-b/page.md": "page\n", "AGENTS.readonly.md": "guide\n", "README.md": "docs/upstream/a-b/page.md\n"}, wantErr: "2 finding(s)", wantOut: []string{"docs/upstream/a-b/page.md:1: upstream page is nested", "README.md:1: reference to docs/upstream/a-b/page.md"}},
+		{name: "page_without_module", tracked: map[string]string{"Makefile": makefileBody, "docs/upstream/no-module.md": "page\n", "AGENTS.readonly.md": "guide\n"}, wantErr: "1 finding(s)", wantOut: []string{"docs/upstream/no-module.md:1: upstream page has no matching tracked go.mod directory"}},
 		{name: "https_good_and_bad_page", tracked: withDoc("](https://example.test/docs/upstream/foo.md) and https://example.test/docs/upstream/nope.md", "docs/upstream/foo.md"), wantErr: "1 finding(s)", wantOut: []string{"README.md:1: reference to docs/upstream/nope.md"}},
 		{name: "readonly_without_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn.\n"), wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: private-state ledger duty lacks a read-only handoff"}},
 		{name: "readonly_with_handoff", tracked: readonlyFiles("- append to `.workingdir/STATE.md` same turn. Read-only session -> report it.\n"), wantOut: []string{", 0 reference(s) checked"}},
@@ -48,7 +686,7 @@ func TestRun(t *testing.T) {
 		{name: "changelog_ignored", tracked: changelogFiles(), wantOut: []string{", 0 reference(s) checked"}},
 		{name: "untracked_ignored", tracked: cleanFiles(), untracked: map[string]string{"untracked.md": "docs/upstream/nope.md\n"}, wantOut: []string{", 0 reference(s) checked"}},
 		{name: "no_pages", tracked: map[string]string{"README.md": "plain\n", "AGENTS.readonly.md": "guide\n"}, wantErr: "no tracked docs/upstream pages"},
-		{name: "no_readonly", tracked: map[string]string{"foo/go.mod": "module x\n", "docs/upstream/foo.md": "page\n"}, wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: no tracked AGENTS.readonly.md"}},
+		{name: "no_readonly", tracked: map[string]string{"Makefile": makefileBody, "foo/go.mod": "module x\n", "docs/upstream/foo.md": "page\n"}, wantErr: "1 finding(s)", wantOut: []string{"AGENTS.readonly.md:1: no tracked AGENTS.readonly.md"}},
 		{name: "bad_args", args: []string{"-root"}, wantErr: "usage: guiderefs -root DIR"},
 		{name: "not_a_repository", args: []string{"-root", filepath.Join(t.TempDir(), "missing")}, wantErr: "list tracked files in"},
 	})
@@ -245,6 +883,46 @@ type longLineTree struct {
 	files []string
 }
 
+// TestFallbackQuoteGrowth checks proportional work for repeated incomplete quotes in shell and console blocks.
+func TestFallbackQuoteGrowth(t *testing.T) {
+	t.Parallel()
+	const shortLines = 64
+	const longLines = 16 * shortLines
+	for _, language := range []string{"sh", "console"} {
+		t.Run(language, func(t *testing.T) {
+			t.Parallel()
+			prefix := "```" + language + "\n"
+			short := []byte(prefix + strings.Repeat("echo \"$(\n", shortLines) + "make nope\nmake test-<module>\n```")
+			long := []byte(prefix + strings.Repeat("echo \"$(\n", longLines) + "make nope\nmake test-<module>\n```")
+			want := []targetRef{{name: "nope", line: longLines + 2}}
+			if got := markdownMakeTargets(long); !slices.Equal(got, want) {
+				t.Fatalf("markdownMakeTargets = %v, want %v", got, want)
+			}
+			assertProportional(t, len(short), len(long),
+				func() { _ = markdownMakeTargets(short) },
+				func() { _ = markdownMakeTargets(long) },
+			)
+		})
+	}
+}
+
+// TestPlaceholderGrowth checks proportional work for one make command with many redirections.
+func TestPlaceholderGrowth(t *testing.T) {
+	t.Parallel()
+	const shortPairs = 1024
+	const longPairs = 16 * shortPairs
+	short := []byte("```sh\nmake nope" + strings.Repeat(" <in >out", shortPairs) + "\n```")
+	long := []byte("```sh\nmake nope" + strings.Repeat(" <in >out", longPairs) + "\n```")
+	want := []targetRef{{name: "nope", line: 2}}
+	if got := markdownMakeTargets(long); !slices.Equal(got, want) {
+		t.Fatalf("markdownMakeTargets = %v, want %v", got, want)
+	}
+	assertProportional(t, len(short), len(long),
+		func() { _ = markdownMakeTargets(short) },
+		func() { _ = markdownMakeTargets(long) },
+	)
+}
+
 // TestLedgerPathLongLine checks that one very long line of folder names costs time in proportion to its length.
 func TestLedgerPathLongLine(t *testing.T) {
 	t.Parallel()
@@ -290,8 +968,8 @@ func TestRunLongLines(t *testing.T) {
 			var shortErr, longErr error
 			assertProportional(
 				t, shortSize, longSize,
-				func() { shortErr = check(short.root, short.files, io.Discard) },
-				func() { longErr = check(long.root, long.files, io.Discard) },
+				func() { shortErr = check(t.Context(), short.dir, short.root, short.files, io.Discard) },
+				func() { longErr = check(t.Context(), long.dir, long.root, long.files, io.Discard) },
 			)
 			assertCheckError(t, "short", tc.wantErr, shortErr)
 			assertCheckError(t, "long", tc.wantErr, longErr)
@@ -663,9 +1341,12 @@ func changelogFiles() map[string]string {
 	return files
 }
 
+// makefileBody is the root Makefile of the shared fixture: it defines build and test, and names deploy only in .PHONY.
+const makefileBody = ".PHONY: build test deploy\nCC := gcc\n# comment: not a target\nbuild test: ## help\n\techo ok\n"
+
 // cleanFiles returns a minimal valid tracked tree.
 func cleanFiles() map[string]string {
-	return map[string]string{"foo/go.mod": "module x\n", "docs/upstream/foo.md": "page\n", "AGENTS.readonly.md": "guide\n"}
+	return map[string]string{"Makefile": makefileBody, "foo/go.mod": "module x\n", "docs/upstream/foo.md": "page\n", "AGENTS.readonly.md": "guide\n"}
 }
 
 // withFile returns the clean tree with one more tracked file.
@@ -734,9 +1415,28 @@ func gitInput(t *testing.T, dir, input string, args ...string) {
 	}
 }
 
+// withMakefileAndDoc returns a clean tracked tree with the given Makefile and README.md line.
+func withMakefileAndDoc(makefile, doc string) map[string]string {
+	files := withDoc(doc)
+	files["Makefile"] = makefile
+	return files
+}
+
+// requireMake locates make in PATH, failing on Linux and skipping with a reason on other systems.
+func requireMake(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("make"); err != nil {
+		if runtime.GOOS == "linux" {
+			t.Fatalf("make is not in PATH on Linux: %v", err)
+		}
+		t.Skipf("skip: make is not in PATH on %s: %v", runtime.GOOS, err)
+	}
+}
+
 // repo creates a Git repository containing tracked and untracked fixture files.
 func repo(t *testing.T, tracked, untracked map[string]string) string {
 	t.Helper()
+	requireMake(t)
 	dir := t.TempDir()
 	git(t, dir, "init", "-q")
 	write := func(files map[string]string) {
