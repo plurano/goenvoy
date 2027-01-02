@@ -4,6 +4,7 @@ import go
 import semmle.go.dataflow.GlobalValueNumbering
 private import codeql.controlflow.SuccessorType
 private import semmle.go.controlflow.ControlFlowGraphImpl
+private import semmle.go.dataflow.internal.DataFlowPrivate as DataFlowPrivate
 
 /** Holds if `call` is a `net/http` request constructor with URL argument `url`. */
 predicate isRequestConstructor(DataFlow::CallNode call, DataFlow::Node url) {
@@ -40,19 +41,27 @@ private predicate writesText(DataFlow::Node text, Field f, DataFlow::Node base, 
   )
 }
 
-/** Holds if `text` is written to a part of the URL `base` that the error of Do repeats. */
-private predicate writesUrl(DataFlow::Node text, DataFlow::Node base, DataFlow::Node after) {
-  exists(Field f, string name | f.hasQualifiedName("net/url", "URL", name) |
-    name = ["Fragment", "Host", "Opaque", "Path", "RawPath", "RawQuery"] and
-    writesText(text, f, base, after)
-    or
-    // Why: the error hides the password, but not the user name
-    exists(DataFlow::CallNode user, DataFlow::Node stored | DataFlow::localFlow(user, stored) |
-      name = "User" and
-      writesText(stored, f, base, after) and
-      user.getTarget().hasQualifiedName("net/url", ["User", "UserPassword"]) and
-      text = user.getArgument(0)
-    )
+/** Holds if `made` is the user part of a URL with the password `text`. */
+predicate makesPassword(DataFlow::Node text, DataFlow::Node made) {
+  exists(DataFlow::CallNode call | call.getTarget().hasQualifiedName("net/url", "UserPassword") |
+    text = call.getArgument(1) and made = call.getResult()
+  )
+}
+
+/** Holds if `t` is `url.URL` or a pointer to it. */
+predicate isUrl(Type t) {
+  t.hasQualifiedName("net/url", "URL") or
+  t.(PointerType).getBaseType().hasQualifiedName("net/url", "URL")
+}
+
+/** Holds if `text` is written to the part `name` of the URL `base`, which the error of Do repeats. */
+private predicate writesUrl(DataFlow::Node text, string name, DataFlow::Node base) {
+  exists(Field f | f.hasQualifiedName("net/url", "URL", name) |
+    name =
+      [
+        "Fragment", "Host", "Opaque", "Path", "RawFragment", "RawPath", "RawQuery", "Scheme", "User"
+      ] and
+    writesText(text, f, base, _)
   )
 }
 
@@ -63,7 +72,7 @@ predicate writesRequestUrl(DataFlow::Node text, DataFlow::Node request) {
     or
     exists(DataFlow::FieldReadNode url, DataFlow::Node base |
       url.getField() = f and
-      writesUrl(text, base, _) and
+      writesUrl(text, _, base) and
       DataFlow::localFlow(url, base) and
       request.(DataFlow::PostUpdateNode).getPreUpdateNode() = valueBehind(url.getBase())
     )
@@ -77,17 +86,56 @@ predicate holdsNoText(DataFlow::Node node) {
   )
 }
 
-/** Holds if text in `pred` is part of the text in `succ`. */
-predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
-  TaintTracking::localTaintStep(pred, succ)
-  or
-  writesUrl(pred, _, succ)
-  or
+/**
+ * Holds if `node` has a container or pointer type, other than `*http.Request` or `*url.URL`.
+ */
+predicate isContainer(DataFlow::Node node) {
+  exists(Type t | t = node.getType().getUnderlyingType() |
+    t instanceof StructType
+    or
+    t instanceof ArrayType
+    or
+    t instanceof SliceType
+    or
+    t instanceof MapType
+    or
+    t instanceof ChanType
+    or
+    t instanceof PointerType and
+    not t.(PointerType).getBaseType().hasQualifiedName("net/http", "Request") and
+    not t.(PointerType).getBaseType().hasQualifiedName("net/url", "URL")
+  )
+}
+
+/**
+ * Holds if taint, but not plain data flow, passes from `pred` to `succ`. The library makes the plain
+ * steps itself and keeps the fields apart; made here, one use of a value would taint all its fields.
+ */
+predicate taintOnlyStep(DataFlow::Node pred, DataFlow::Node succ) {
+  TaintTracking::localTaintStep(pred, succ) and not DataFlow::localFlowStep(pred, succ)
+}
+
+/** Holds if `text` is set as a query value, and `after` is the `url.Values` with it. */
+private predicate setsQueryValue(DataFlow::Node text, DataFlow::Node after) {
   exists(DataFlow::MethodCallNode call |
     call.getTarget().hasQualifiedName("net/url", "Values", ["Set", "Add"]) and
-    pred = call.getArgument(1) and
-    succ.(DataFlow::PostUpdateNode).getPreUpdateNode() = call.getReceiver()
+    text = call.getArgument(1) and
+    after.(DataFlow::PostUpdateNode).getPreUpdateNode() = call.getReceiver()
   )
+}
+
+/** Holds if text in `pred` is part of the text in `succ`. */
+predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
+  taintOnlyStep(pred, succ) and
+  // Why: the error hides a password, but not the user name; the steps of the library inside the
+  // function do not tell them apart
+  not makesPassword(pred, succ) and
+  not pred.(DataFlowPrivate::FlowSummaryNode)
+      .getSummarizedCallable()
+      .asFunction()
+      .hasQualifiedName("net/url", "UserPassword")
+  or
+  setsQueryValue(pred, succ)
   or
   // Why: a server accepts the hash or encoding of a credential in its place
   exists(DataFlow::CallNode call, string name | name = call.getTarget().getQualifiedName() |
@@ -95,6 +143,106 @@ predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
     pred = call.getArgument(0) and
     succ = call.getResult()
   )
+}
+
+/** Holds if `node` is an argument of a `fmt` function, which calls its method `String`. */
+private predicate isFormatted(DataFlow::Node node) {
+  exists(DataFlow::CallNode call | node = call.getASyntacticArgument() |
+    call.getTarget().getPackage().getPath() = "fmt"
+  )
+}
+
+/** Holds if the text that `call` formats begins with its first operand, and has it nowhere else. */
+private predicate beginsWithOperand(DataFlow::CallNode call) {
+  call.getTarget().hasQualifiedName("fmt", ["Sprint", "Sprintln"])
+  or
+  call.getTarget().hasQualifiedName("fmt", "Sprintf") and
+  call.getArgument(0).getStringValue().regexpMatch("(?s)%[sv](?!.*\\[1\\]).*")
+}
+
+/** Holds if the first result of `f` begins with the URL or text in its first argument. */
+private predicate keepsFirstArgument(Function f) {
+  f.hasQualifiedName("net/url", ["JoinPath", "Parse", "ParseRequestURI"]) or
+  f.hasQualifiedName("strings", ["TrimRight", "TrimSpace", "TrimSuffix"])
+}
+
+/** Holds if `call` resolves a full URL, visible in the same function, which takes nothing from the base. */
+private predicate resolvesFullUrl(DataFlow::MethodCallNode call) {
+  call.getTarget().hasQualifiedName("net/url", "URL", "ResolveReference") and
+  exists(Write write, Field host, DataFlow::Node literal, DataFlow::AddressOperationNode made |
+    host.hasQualifiedName("net/url", "URL", "Host") and
+    write.writesField(literal, host, _) and
+    made.getOperand() = literal and
+    literal.asExpr() instanceof StructLit and
+    DataFlow::localFlow(made, call.getArgument(0))
+  )
+  or
+  call.getTarget().hasQualifiedName("net/url", "URL", "Parse") and
+  call.getArgument(0).getStringValue().regexpMatch("([A-Za-z][A-Za-z0-9+.-]*:)?//.*")
+}
+
+/**
+ * Holds if `succ` is a URL or text that begins with the URL or URL text `pred`. The error of Do
+ * hides a password there, and nowhere else, so each step that is not listed here exposes it.
+ */
+predicate keepsUrlStart(DataFlow::Node pred, DataFlow::Node succ) {
+  exists(DataFlow::MethodCallNode call | pred = call.getReceiver() and succ = call.getResult(0) |
+    // Why: by name, because the receiver can be a `fmt.Stringer`
+    call.getCalleeName() = "String"
+    or
+    call.getTarget()
+        .hasQualifiedName("net/url", "URL", ["JoinPath", "MarshalBinary", "Parse", "ResolveReference"]) and
+    not resolvesFullUrl(call)
+  )
+  or
+  // Why: a full URL as the reference takes the place of the base URL
+  exists(DataFlow::MethodCallNode call | pred = call.getArgument(0) and succ = call.getResult(0) |
+    call.getTarget().hasQualifiedName("net/url", "URL", ["Parse", "ResolveReference"])
+  )
+  or
+  exists(DataFlow::CallNode call | succ = call.getResult(0) |
+    pred = call.getArgument(0) and
+    (
+      keepsFirstArgument(call.getTarget())
+      or
+      call.getTarget().hasQualifiedName("fmt", "Sprintf")
+    )
+    or
+    pred = call.getImplicitVarargsArgument(0) and beginsWithOperand(call)
+  )
+  or
+  exists(DataFlow::BinaryOperationNode joined | joined = succ |
+    joined.getOperator() = "+" and pred = joined.getLeftOperand()
+  )
+  or
+  exists(SliceExpr slice | succ.asExpr() = slice |
+    pred.asExpr() = slice.getBase() and not exists(slice.getLow())
+  )
+  or
+  TaintTracking::referenceStep([pred, pred.(DataFlow::PostUpdateNode).getPreUpdateNode()], succ)
+}
+
+/** Holds if `succ` holds the text of the URL or URL text `pred` where no user part can be. */
+predicate exposesUrl(DataFlow::Node pred, DataFlow::Node succ) {
+  textStep(pred, succ) and
+  not keepsUrlStart(pred, succ) and
+  // Why: the library has the steps inside a modeled function too, without the call; those of a
+  // function with one input and result are made at the call as well, where it can be judged
+  not exists(Function f | f = pred.(DataFlowPrivate::FlowSummaryNode).getSummarizedCallable().asFunction() |
+    keepsFirstArgument(f) or
+    f.hasQualifiedName("fmt", ["Sprint", "Sprintf", "Sprintln"]) or
+    f.(Method).hasQualifiedName("net/url", "URL", "Parse") or
+    f.(Method).hasQualifiedName("net/url", "Userinfo", "Username")
+  ) and
+  // Why: the other methods and fields of a URL, such as `RequestURI`, leave the password out
+  (isUrl(pred.getType()) implies isFormatted(pred)) and
+  // Why: the user name leaves the password out
+  not exists(DataFlow::MethodCallNode call | pred = call.getReceiver() |
+    call.getTarget().hasQualifiedName("net/url", "Userinfo", "Username")
+  )
+  or
+  // Why: a part of another URL; the write keeps the fields apart, so the text changes before it
+  exists(string name | writesUrl(succ, name, _) and name != "User") and pred = succ
 }
 
 /**
@@ -246,20 +394,55 @@ private predicate isLocalUse(Expr use) {
   )
 }
 
-/** Holds if the closure `f` was handed on before `node`, to code that can keep it and run it later. */
+/** Gets the outermost function around `f`, or `f`. Only code in it sees the variables that `f` captures. */
+private FuncDef outermost(FuncDef f) {
+  if exists(f.(FuncLit).getEnclosingFunction())
+  then result = outermost(f.(FuncLit).getEnclosingFunction())
+  else result = f
+}
+
+/** Holds if `use` hands on the closure `f`, which captures a variable, to code that can keep it. */
+private predicate handsOn(FuncLit f, Expr use) {
+  isClosure(f, use) and
+  not isLocalUse(use) and
+  exists(SsaSourceVariable v | sees(f, v) and v.getDeclaringFunction() != f)
+}
+
+/** Holds if `call` runs the closure `f`, and both are in the outermost function `outer`. */
+private predicate runsWithin(CallExpr call, FuncLit f, FuncDef outer) {
+  runs(call, f) and outer = outermost(f) and outer = outermost(call.getEnclosingFunction())
+}
+
+/**
+ * Holds if the closure `f` was handed on before `node`, to code that can keep it and run it later.
+ * Covers only nodes in the outermost function of `f`: a pair for each node of the program is slow.
+ */
 private predicate runsLater(FuncLit f, ControlFlow::Node node) {
   exists(Expr use |
-    isClosure(f, use) and not isLocalUse(use) and node = IR::evalExprInstruction(use)
+    handsOn(f, use) and
+    node = IR::evalExprInstruction(use) and
+    outermost(node.getRoot()) = outermost(f)
+  )
+  or
+  // Why: code elsewhere can run another closure of the function after it got `f`
+  exists(CallExpr call, FuncLit other |
+    handsOn(f, _) and
+    runs(call, other) and
+    outermost(other) = outermost(f) and
+    outermost(call.getEnclosingFunction()) != outermost(f) and
+    node.(ControlFlow::EntryNode).getRoot() = other
   )
   or
   exists(ControlFlow::Node previous | runsLater(f, previous) |
     node = previous.getASuccessor()
     or
-    exists(CallExpr call | runs(call, node.(ControlFlow::EntryNode).getRoot()) |
+    exists(CallExpr call |
+      runsWithin(call, node.(ControlFlow::EntryNode).getRoot(), outermost(f)) and
       previous.getASuccessor() = IR::evalExprInstruction(call)
     )
     or
-    exists(CallExpr call | runs(call, previous.(ControlFlow::ExitNode).getRoot()) |
+    exists(CallExpr call |
+      runsWithin(call, previous.(ControlFlow::ExitNode).getRoot(), outermost(f)) and
       node = IR::evalExprInstruction(call)
     )
   )
@@ -294,6 +477,22 @@ private predicate replaces(ControlFlow::Node node, SsaSourceVariable v) {
   )
 }
 
+/** Holds if `pred` sets or updates the captured variable `v` at `write`. */
+private predicate updatesCaptured(DataFlow::Node pred, IR::Instruction write, SsaSourceVariable v) {
+  v.isCaptured() and
+  (
+    exists(SsaExplicitWrite def |
+      v = def.getSourceVariable() and
+      write = def.getDefinition() and
+      // Why: the definition, because a captured parameter has no right-hand side
+      pred = DataFlow::ssaNode(def)
+    )
+    or
+    write = pred.(DataFlow::PostUpdateNode).getPreUpdateNode().asInstruction() and
+    write.reads(v)
+  )
+}
+
 /**
  * Holds if the captured variable `v` holds the value of `write` right after `node`. If `entered` is
  * true, `node` is in a closure that began to run with that value, so its end leads nowhere new.
@@ -301,7 +500,7 @@ private predicate replaces(ControlFlow::Node node, SsaSourceVariable v) {
 private predicate holdsAfter(
   IR::Instruction write, SsaSourceVariable v, ControlFlow::Node node, boolean entered
 ) {
-  v.isCaptured() and write.writes(v, _) and node = write and entered = false
+  updatesCaptured(_, write, v) and node = write and entered = false
   or
   exists(ControlFlow::Node previous |
     holdsAfter(write, v, previous, entered) and keeps(previous, v, node) and not replaces(node, v)
@@ -348,16 +547,9 @@ private predicate leaves(IR::Instruction write, SsaSourceVariable v, FuncLit f, 
 
 /** Holds if the value that `pred` writes to a captured variable can be read at `succ`. */
 predicate captureStep(DataFlow::Node pred, DataFlow::Node succ) {
-  exists(
-    SsaExplicitWrite write, SsaUncertainWrite read, SsaSourceVariable v, BasicBlock block, int i
-  |
-    v = write.getSourceVariable() and
-    read.definesAt(v, block, i) and
-    holdsAfter(write.getDefinition(), v, block.getNode(i), _) and
-    // Why: the definition, because a captured parameter has no right-hand side
-    pred = DataFlow::ssaNode(write)
-  |
-    DataFlow::localFlowStep(DataFlow::ssaNode(read), succ) or
-    nonNilStep(DataFlow::ssaNode(read), succ)
+  exists(IR::Instruction write, SsaSourceVariable v |
+    updatesCaptured(pred, write, v) and
+    succ.asInstruction().reads(v) and
+    holdsAfter(write, v, succ.asInstruction(), _)
   )
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 )
 
 // closeRedacted joins a close error to a named result that never held the Do error.
@@ -214,6 +215,24 @@ func (c *keyClient) replacedBeforeDefer(ctx context.Context) {
 	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
 }
 
+// urlReplacedBeforeDefer replaces the URL before the deferred closure sends it.
+func (c *keyClient) urlReplacedBeforeDefer(ctx context.Context) {
+	u, _ := url.Parse(c.base + "?key=" + c.apiKey)
+	defer func() {
+		_, err := c.http.Do((&http.Request{Method: http.MethodGet, URL: u}).WithContext(ctx))
+		log.Print(err)
+	}()
+	u, _ = url.Parse(c.base)
+}
+
+// bytesReplacedBeforeDefer replaces the error text before the deferred closure logs it.
+func (c *keyClient) bytesReplacedBeforeDefer(ctx context.Context) {
+	_, err := c.http.Do(c.request(ctx))
+	text := []byte(err.Error())
+	defer func() { log.Print(text) }()
+	text = []byte("failed")
+}
+
 // deferOrder cleans the error between two deferred logs; the last one deferred runs first.
 func (c *keyClient) deferOrder(ctx context.Context) {
 	var err error
@@ -272,6 +291,14 @@ func (c *keyClient) runsLater(ctx context.Context) *hooks {
 	return kept
 }
 
+// sentElsewhere hands on the closure that logs before run, elsewhere, calls the one that sends.
+func (c *keyClient) sentElsewhere(ctx context.Context, h *hooks, keep func(func())) {
+	var last error
+	h.send = func() { _, last = c.http.Do(c.request(ctx)) }
+	last = nil
+	keep(func() { log.Print(last) }) // $ Alert
+}
+
 // notSeen runs closures through a slice and through run, which the check does not follow.
 func (c *keyClient) notSeen(ctx context.Context, h *hooks, run func()) error {
 	var first, last error
@@ -299,4 +326,42 @@ func (c *keyClient) handedOnInside(ctx context.Context, keep func(func())) {
 	_, first = c.http.Do(c.request(ctx))
 	show := func() func() { return func() { log.Print(last) } }() // $ Alert
 	func() { _, last = c.http.Do(c.request(ctx)); show(); last = c.redactError(last) }()
+}
+
+// resultResetInside logs a result after a closure replaces the struct holding the Do error.
+func (c *keyClient) resultResetInside(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	res := struct{ Err error }{Err: err}
+	reset := func() { res = struct{ Err error }{} }
+	reset()
+	log.Print(res) // $ SPURIOUS: Alert
+}
+
+// urlValueResetInside sends a URL after a second closure replaces the value holding the query.
+func (c *keyClient) urlValueResetInside(ctx context.Context) error {
+	var u url.URL
+	prepare := func() { u.RawQuery = "key=" + c.apiKey }
+	reset := func() { u = url.URL{Scheme: "http", Host: "127.0.0.1:1"} }
+	prepare()
+	reset()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+	_, err := c.http.Do(req)
+	return err
+}
+
+// urlValueReplacedInClosure sends a URL, held by value, that a closure replaced by one without the key.
+func (c *keyClient) urlValueReplacedInClosure(ctx context.Context) error {
+	u := url.URL{Scheme: "https", Host: "example.com", RawQuery: "key=" + c.apiKey}
+	reset := func() { u = url.URL{Scheme: "https", Host: "example.org"} }
+	reset()
+	return c.sendTo(ctx, u.String()) // $ SPURIOUS: Alert
+}
+
+// urlPartsInClosure sends, from a closure, only the parts of a URL that do not hold the key.
+func (c *keyClient) urlPartsInClosure(ctx context.Context) (err error) {
+	u := &url.URL{Scheme: "https", Host: "example.org"}
+	u.RawQuery = "key=" + c.apiKey
+	func() { err = c.sendTo(ctx, u.Scheme+"://"+u.Host) }()
+	return err // $ SPURIOUS: Alert
 }
