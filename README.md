@@ -1,5 +1,8 @@
 <!-- markdownlint-disable MD013 MD023 MD033 MD036 MD041 -->
-<img src="docs/assets/goenvoy-readme-banner.svg" alt="goenvoy — pure-stdlib Go client libraries for media automation, metadata, and download APIs" height="120" />
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/readme-phone.png">
+  <img src="docs/assets/readme.png" width="100%" alt="goenvoy — Go clients for media services. A mail steamer carries messages between islands.">
+</picture>
 
 # goenvoy
 
@@ -279,6 +282,8 @@ Published releases and supply-chain attestations are available on the
 [GitHub Releases](https://github.com/plurano/goenvoy/releases) page.
 
 ## Upstream and licence
+
+The desktop and mobile illustrations come from [Lineamentum](https://github.com/plurano/lineamentum/blob/bca66120e008c6f4f83f6c74a0fbf8b6a6c73005/tools/look/projects/goenvoy.py) and are licensed under [EUPL-1.2](LICENSES/EUPL-1.2.txt).
 
 goenvoy is an original multi-module Go library collection released under the
 [MIT Licence](LICENSE). Target upstream service versions and documentation links

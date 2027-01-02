@@ -34,6 +34,14 @@ Migration:
 
 The `Migration:` block is **required** for breaking changes. CI (`apidiff`) fails without it.
 
+A breaking subject makes release-please raise the module to its next major version, and Go accepts that only for a module path ending in the same `/vN`. The `PR body` check therefore refuses a `!` title unless every changed module can take it. To ship the change without a new major version, keep the `!` title and put the released subject, without `!`, in the pull request text. The check is stricter than release-please: in that text, a `!` before a colon or `#` counts as breaking anywhere, and so do the words `BREAKING CHANGE` below the first line.
+
+```text
+BEGIN_COMMIT_OVERRIDE
+fix(mediaserver/jellyfin): keep the Quick Connect secret out of errors
+END_COMMIT_OVERRIDE
+```
+
 ## Review
 
 goenvoy has a single maintainer and no review bot. Pull requests merge once the required checks pass and need no approving review; the `praetor-main-protection` ruleset requires zero approvals, signed commits and linear history. This holds until a second maintainer joins.
