@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.1](https://github.com/plurano/goenvoy/compare/mediaserver/audiobookshelf/v2.2.0...mediaserver/audiobookshelf/v2.2.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **audiobookshelf:** read all pages of listening sessions ([#603](https://github.com/plurano/goenvoy/issues/603)) ([91a6ce2](https://github.com/plurano/goenvoy/commit/91a6ce2b6cc24ca1ebdc2dd09a4b54695e2d2bca))
+
 ## [2.2.0](https://github.com/plurano/goenvoy/compare/mediaserver/audiobookshelf/v2.1.3...mediaserver/audiobookshelf/v2.2.0) (2026-12-31)
 
 

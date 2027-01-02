@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.1](https://github.com/plurano/goenvoy/compare/mediaserver/kavita/v2.1.0...mediaserver/kavita/v2.1.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **kavita:** sign in with the API key header and call the live routes ([#610](https://github.com/plurano/goenvoy/issues/610)) ([7952d97](https://github.com/plurano/goenvoy/commit/7952d97784d71ff94e0641bf42531328ca9d4ea8))
+
 ## [2.1.0](https://github.com/plurano/goenvoy/compare/mediaserver/kavita/v2.0.6...mediaserver/kavita/v2.1.0) (2026-12-31)
 
 
