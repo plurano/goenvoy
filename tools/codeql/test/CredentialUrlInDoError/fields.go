@@ -1393,16 +1393,16 @@ func (c *keyClient) errorPrintedByVariable(ctx context.Context) {
 	emit(err) // $ Alert
 }
 
-// rawPathClearedAfterDo empties the Path only after the error holds the RawPath.
+// rawPathClearedAfterDo empties the Path after the Do call; the error repeats the Path, not the RawPath that differs.
 func (c *keyClient) rawPathClearedAfterDo() error {
 	u := &url.URL{Scheme: "http", Host: "127.0.0.1:1", Path: "/a"}
 	u.RawPath = c.apiKey
 	_, err := c.http.Do(&http.Request{URL: u})
 	u.Path = ""
-	return err // $ Alert
+	return err // $ SPURIOUS: Alert
 }
 
-// rawPathSometimesCleared empties the Path on one branch only.
+// rawPathSometimesCleared empties the Path on one branch; String ignores a RawPath that differs from the Path.
 func (c *keyClient) rawPathSometimesCleared(ctx context.Context, clear bool) error {
 	u, err := url.Parse(c.base)
 	if err != nil {
@@ -1412,7 +1412,7 @@ func (c *keyClient) rawPathSometimesCleared(ctx context.Context, clear bool) err
 		u.Path = ""
 	}
 	u.RawPath = c.apiKey
-	return c.sendTo(ctx, u.String()) // $ Alert
+	return c.sendTo(ctx, u.String()) // $ SPURIOUS: Alert
 }
 
 // rawPathMarshaled sends the JSON of a URL, which holds the RawPath without a Path too.
@@ -1470,6 +1470,193 @@ func (c *keyClient) passwordURLFirst(ctx context.Context) error {
 func (c *keyClient) passwordURLRequestURI(ctx context.Context) error {
 	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
 	return c.sendTo(ctx, c.base+u.RequestURI())
+}
+
+// passwordURLAppended appends the text of a URL with a password to another one.
+func (c *keyClient) passwordURLAppended(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	s := "https://example.com/?next="
+	s += u.String()
+	return c.sendTo(ctx, s) // $ Alert
+}
+
+// passwordURLInParentheses joins the text in parentheses.
+func (c *keyClient) passwordURLInParentheses(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, "https://example.com/?next="+(u.String())) // $ Alert
+}
+
+// passwordURLJoinedList joins a list of texts.
+func (c *keyClient) passwordURLJoinedList(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, strings.Join([]string{"https://example.com/?next=", u.String()}, "")) // $ Alert
+}
+
+// passwordURLPrinted formats the text as a later operand of fmt.Sprint.
+func (c *keyClient) passwordURLPrinted(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, fmt.Sprint("https://example.com/?next=", u.String())) // $ Alert
+}
+
+// passwordURLPointerPrinted formats the URL itself as a later operand.
+func (c *keyClient) passwordURLPointerPrinted(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, fmt.Sprint("https://example.com/?next=", u)) // $ Alert
+}
+
+// passwordURLPointerFormatted formats the URL itself as the only operand, after other text.
+func (c *keyClient) passwordURLPointerFormatted(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, fmt.Sprintf("https://example.com/?next=%s", u)) // $ Alert
+}
+
+// passwordURLPointerFirst formats the URL itself as the first operand, so the error hides the password.
+func (c *keyClient) passwordURLPointerFirst(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	s := fmt.Sprint(u, "?page=1")
+	return c.sendTo(ctx, fmt.Sprintf("%s&size=%d", s, 2))
+}
+
+// passwordURLValuesLiteral encodes a url.Values literal that holds the text.
+func (c *keyClient) passwordURLValuesLiteral(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	q := url.Values{"next": {u.String()}}
+	return c.sendTo(ctx, "https://example.com/?"+q.Encode()) // $ Alert
+}
+
+// passwordURLPathJoined joins the text as a path element.
+func (c *keyClient) passwordURLPathJoined(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	s, _ := url.JoinPath("https://example.com", u.String())
+	return c.sendTo(ctx, s) // $ Alert
+}
+
+// passwordURLRawQuery writes the text to the RawQuery of another URL.
+func (c *keyClient) passwordURLRawQuery(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	o := &url.URL{Scheme: "https", Host: "example.com"}
+	o.RawQuery = u.String()
+	return c.sendTo(ctx, o.String()) // $ Alert
+}
+
+// passwordURLRawQueryVariable writes the text to the RawQuery through a variable.
+func (c *keyClient) passwordURLRawQueryVariable(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	s := u.String()
+	o := &url.URL{Scheme: "https", Host: "example.com", RawQuery: s}
+	return c.sendTo(ctx, o.String()) // $ Alert
+}
+
+// keyURLLiteralText sends the text of a URL literal with the key in its query.
+func (c *keyClient) keyURLLiteralText(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.com", RawQuery: c.apiKey}
+	return c.sendTo(ctx, u.String()) // $ Alert
+}
+
+// passwordURLRequestQuery writes the text to the RawQuery of a request.
+func (c *keyClient) passwordURLRequestQuery(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+	req.URL.RawQuery = u.String()
+	_, err := c.http.Do(req)
+	return err // $ Alert
+}
+
+// passwordURLIndexed formats the operands in another order.
+func (c *keyClient) passwordURLIndexed(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, fmt.Sprintf("%[2]s?next=%[1]s", u.String(), c.base)) // $ Alert
+}
+
+// passwordURLCutStart sends the text without its scheme in a path.
+func (c *keyClient) passwordURLCutStart(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, u.String()[len("https://"):]) // $ Alert
+}
+
+// passwordURLPathAdded adds a path to the URL and sends its text in a query.
+func (c *keyClient) passwordURLPathAdded(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, "https://example.com/?next="+u.JoinPath("v1").String()) // $ Alert
+}
+
+// passwordURLParsedAgain parses the text again and sends it in a query.
+func (c *keyClient) passwordURLParsedAgain(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	p, err := url.Parse(u.String())
+	if err != nil {
+		return nil
+	}
+	return c.sendTo(ctx, "https://example.com/?next="+p.String()) // $ Alert
+}
+
+// passwordURLBinary sends the binary form of the URL in a query.
+func (c *keyClient) passwordURLBinary(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	b, _ := u.MarshalBinary()
+	return c.sendTo(ctx, "https://example.com/?next="+string(b)) // $ Alert
+}
+
+// passwordURLCopied copies the URL through its pointer and sends the text of the copy in a query.
+func (c *keyClient) passwordURLCopied(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	v := *u
+	return c.sendTo(ctx, "https://example.com/?next="+v.String()) // $ Alert
+}
+
+// passwordURLPointerKept reads the text through a pointer and sends it unchanged.
+func (c *keyClient) passwordURLPointerKept(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	s := u.String()
+	p := &s
+	return c.sendTo(ctx, *p)
+}
+
+// passwordURLStartKept keeps the URL with the password at the start through each listed step.
+func (c *keyClient) passwordURLStartKept(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	b, _ := u.JoinPath("v1").MarshalBinary()
+	s, _ := url.JoinPath(strings.TrimSuffix(string(b), "/"), "items")
+	p, err := url.Parse(fmt.Sprint(s, "/"))
+	if err != nil {
+		return nil
+	}
+	s = p.String()
+	s += "?page=1"
+	return c.sendTo(ctx, fmt.Sprintf(s[:len(s)-1]+"%d", 2))
+}
+
+// passwordURLBuilt writes the URL with the password to a builder first.
+func (c *keyClient) passwordURLBuilt(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	var b strings.Builder
+	b.WriteString(u.String())
+	b.WriteString("/v1")
+	return c.sendTo(ctx, b.String()) // $ SPURIOUS: Alert
+}
+
+// passwordURLListFirst joins a list that begins with the URL with the password.
+func (c *keyClient) passwordURLListFirst(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, strings.Join([]string{u.String(), "v1"}, "/")) // $ SPURIOUS: Alert
+}
+
+// printHook prints to the standard output through a package variable.
+var printHook = fmt.Println
+
+// errorPrintedByPackageVariable prints the Do error through a package variable.
+func (c *keyClient) errorPrintedByPackageVariable(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	printHook(err) // $ Alert
+}
+
+// errorPrintedByCapturedVariable prints the Do error through a captured variable.
+func (c *keyClient) errorPrintedByCapturedVariable(ctx context.Context) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"?key="+c.apiKey, http.NoBody)
+	_, err := c.http.Do(req)
+	emit := fmt.Println
+	func() { emit(err) }() // $ Alert
 }
 
 // pointerNilReturned returns a pointer to a struct with the error only when it is nil.

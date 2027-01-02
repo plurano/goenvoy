@@ -41,6 +41,11 @@ predicate sendsRequest(DataFlow::CallNode call, DataFlow::Node request) {
 predicate holdsPrinter(DataFlow::Node node) {
   exists(Function f | f.hasQualifiedName("fmt", ["Print", "Printf", "Println"]) |
     DataFlow::localFlow(f.getARead(), node)
+    or
+    // Why: local flow does not pass these variables, so any write counts
+    exists(Write write, Variable v | write.writes(v, f.getARead()) and node = v.getARead() |
+      v.getScope() instanceof PackageScope or v.(SsaSourceVariable).isCaptured()
+    )
   )
 }
 
@@ -249,9 +254,14 @@ module CredentialConfig implements DataFlow::StateConfigSig {
       or
       isInterfaceString(node)
     ) and
-    exists(Field f | f = c.asOneContent().(DataFlow::FieldContent).getField() |
-      // Why: also the raw fields, which `String` can omit, but JSON and some formats print
-      f.hasQualifiedName("net/url", "URL", _) and isTextField(f)
+    (
+      exists(Field f | f = c.asOneContent().(DataFlow::FieldContent).getField() |
+        // Why: also the raw fields, which `String` can omit, but JSON and some formats print
+        f.hasQualifiedName("net/url", "URL", _) and isTextField(f)
+      )
+      or
+      // Why: `&url.URL{...}` keeps its fields behind the pointer
+      isUrl(c.asOneContent().(DataFlow::PointerContent).getPointerType())
     )
     or
     (
@@ -296,9 +306,9 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     or
     predState = TText() and succState = TMasked() and writesPassword(pred, succ)
     or
-    predState = TMasked() and succState = TMasked() and urlTextStep(pred, succ)
+    predState = TMasked() and succState = TMasked() and keepsUrlStart(pred, succ)
     or
-    predState = TMasked() and succState = TText() and embedsUrl(pred, succ)
+    predState = TMasked() and succState = TText() and exposesUrl(pred, succ)
     or
     predState = TText() and
     succState = TRequest() and

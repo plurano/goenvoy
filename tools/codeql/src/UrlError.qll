@@ -4,6 +4,7 @@ import go
 import semmle.go.dataflow.GlobalValueNumbering
 private import codeql.controlflow.SuccessorType
 private import semmle.go.controlflow.ControlFlowGraphImpl
+private import semmle.go.dataflow.internal.DataFlowPrivate as DataFlowPrivate
 
 /** Holds if `call` is a `net/http` request constructor with URL argument `url`. */
 predicate isRequestConstructor(DataFlow::CallNode call, DataFlow::Node url) {
@@ -138,30 +139,6 @@ private predicate setsQueryValue(DataFlow::Node text, DataFlow::Node after) {
   )
 }
 
-/** Holds if `succ` is the text of the URL `pred`, or a text made from the text `pred`. */
-predicate urlTextStep(DataFlow::Node pred, DataFlow::Node succ) {
-  taintOnlyStep(pred, succ) and
-  // Why: the other methods of a URL, such as `RequestURI`, leave the password out
-  (isUrl(pred.getType()) implies succ.(DataFlow::MethodCallNode).getCalleeName() = "String")
-}
-
-/** Holds if `succ` holds the URL or URL text `pred` after other text, where no user part can be. */
-predicate embedsUrl(DataFlow::Node pred, DataFlow::Node succ) {
-  setsQueryValue(pred, succ)
-  or
-  succ.asExpr().(AddExpr).getRightOperand() = pred.asExpr()
-  or
-  exists(DataFlow::CallNode call | succ = call.getResult() |
-    call.getTarget().hasQualifiedName("net/url", ["QueryEscape", "PathEscape"]) and
-    pred = call.getArgument(0)
-    or
-    call.getTarget().hasQualifiedName("fmt", "Sprintf") and
-    exists(int i | pred = call.getImplicitVarargsArgument(i) |
-      i > 0 or not call.getArgument(0).getStringValue().matches("\\%%")
-    )
-  )
-}
-
 /** Holds if text in `pred` is part of the text in `succ`. */
 predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
   taintOnlyStep(pred, succ)
@@ -177,6 +154,84 @@ predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
     pred = call.getArgument(0) and
     succ = call.getResult()
   )
+}
+
+/** Holds if `operand` is the operand number `i` of `call`, a `fmt` function that returns text. */
+private predicate formats(DataFlow::CallNode call, int i, DataFlow::Node operand) {
+  call.getTarget().hasQualifiedName("fmt", ["Sprint", "Sprintf", "Sprintln"]) and
+  operand = call.getImplicitVarargsArgument(i)
+}
+
+/** Holds if the text that `call` formats begins with its first operand. */
+private predicate beginsWithOperand(DataFlow::CallNode call) {
+  call.getTarget().hasQualifiedName("fmt", ["Sprint", "Sprintln"])
+  or
+  call.getTarget().hasQualifiedName("fmt", "Sprintf") and
+  call.getArgument(0).getStringValue().regexpMatch("(?s)%[sv].*")
+}
+
+/** Holds if the first result of `f` begins with the URL or text in its first argument. */
+private predicate keepsFirstArgument(Function f) {
+  f.hasQualifiedName("net/url", ["JoinPath", "Parse", "ParseRequestURI"]) or
+  f.hasQualifiedName("strings", ["TrimRight", "TrimSpace", "TrimSuffix"])
+}
+
+/**
+ * Holds if `succ` is a URL or text that begins with the URL or URL text `pred`. The error of Do
+ * hides a password there, and nowhere else, so each step that is not listed here exposes it.
+ */
+predicate keepsUrlStart(DataFlow::Node pred, DataFlow::Node succ) {
+  exists(DataFlow::MethodCallNode call | pred = call.getReceiver() and succ = call.getResult(0) |
+    // Why: by name, because the receiver can be a `fmt.Stringer`
+    call.getCalleeName() = "String"
+    or
+    call.getTarget()
+        .hasQualifiedName("net/url", "URL", ["JoinPath", "MarshalBinary", "Parse", "ResolveReference"])
+  )
+  or
+  exists(DataFlow::CallNode call | succ = call.getResult(0) |
+    pred = call.getArgument(0) and
+    (
+      keepsFirstArgument(call.getTarget())
+      or
+      call.getTarget().hasQualifiedName("fmt", "Sprintf")
+    )
+    or
+    formats(call, 0, pred) and beginsWithOperand(call)
+  )
+  or
+  exists(DataFlow::BinaryOperationNode joined | joined = succ |
+    joined.getOperator() = "+" and pred = joined.getLeftOperand()
+  )
+  or
+  exists(SliceExpr slice | succ.asExpr() = slice |
+    pred.asExpr() = slice.getBase() and not exists(slice.getLow())
+  )
+  or
+  TaintTracking::referenceStep([pred, pred.(DataFlow::PostUpdateNode).getPreUpdateNode()], succ)
+}
+
+/** Holds if `succ` holds the text of the URL or URL text `pred` where no user part can be. */
+predicate exposesUrl(DataFlow::Node pred, DataFlow::Node succ) {
+  textStep(pred, succ) and
+  not keepsUrlStart(pred, succ) and
+  // Why: the library has the steps inside a modeled function too, without the call; those of a
+  // function with one input and result are made at the call as well, where it can be judged
+  not exists(Function f | f = pred.(DataFlowPrivate::FlowSummaryNode).getSummarizedCallable().asFunction() |
+    keepsFirstArgument(f) or
+    f.hasQualifiedName("fmt", ["Sprint", "Sprintf", "Sprintln"]) or
+    f.(Method).getName() = "String"
+  ) and
+  // Why: the other methods and fields of a URL, such as `RequestURI`, leave the password out
+  not isUrl(pred.getType())
+  or
+  exists(DataFlow::CallNode call, int i | formats(call, i, pred) and succ = call.getResult() |
+    i > 0 or not beginsWithOperand(call)
+  )
+  or
+  // Why: a part of another URL; the write keeps the fields apart, so the text changes before it
+  writesUrl(succ, _) and
+  (DataFlow::localFlowStep(pred, succ) or keepsUrlStart(pred, succ))
 }
 
 /**
