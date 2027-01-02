@@ -178,7 +178,7 @@ type User struct {
 	HasOpenIDLink                   bool            `json:"hasOpenIDLink,omitempty"`
 }
 
-// PlaybackSession represents an active listening session.
+// PlaybackSession represents a listening session, playing or finished.
 type PlaybackSession struct {
 	ID            string  `json:"id"`
 	UserID        string  `json:"userId"`
@@ -193,6 +193,35 @@ type PlaybackSession struct {
 	CurrentTime   float64 `json:"currentTime"`
 	StartedAt     int64   `json:"startedAt,omitempty"`
 	UpdatedAt     int64   `json:"updatedAt,omitempty"`
+}
+
+// SessionsOptions configures query parameters for [Client.GetSessionsPage]
+// (server/controllers/SessionController.js, getAllWithUserData).
+type SessionsOptions struct {
+	// Page is the page to read, starting at 0.
+	Page int
+	// ItemsPerPage is the page size; 0 leaves it to the server, which uses 10.
+	ItemsPerPage int
+	// Sort is one of displayTitle, duration, playMethod, startTime, currentTime, timeListening, updatedAt
+	// and createdAt; the server uses updatedAt when it is empty or unknown.
+	Sort string
+	// Desc reverses the order, which is ascending otherwise.
+	Desc bool
+	// UserID limits the result to one user. The server ignores a value that is not a UUID. The call fails with
+	// [ErrUserFilterIgnored] when the response holds a session of another user, or when it holds no session,
+	// reports a total and does not name the requested user.
+	UserID string
+}
+
+// SessionsPage is one page of listening sessions
+// (server/controllers/SessionController.js, getAllWithUserData).
+type SessionsPage struct {
+	Total        int               `json:"total"`
+	NumPages     int               `json:"numPages"`
+	Page         int               `json:"page"`
+	ItemsPerPage int               `json:"itemsPerPage"`
+	UserID       string            `json:"userId,omitempty"`
+	Sessions     []PlaybackSession `json:"sessions"`
 }
 
 // ServerInfo represents legacy Audiobookshelf server information.
