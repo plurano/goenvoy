@@ -39,11 +39,13 @@ predicate sendsRequest(DataFlow::CallNode call, DataFlow::Node request) {
 
 /** Holds if `node` holds a function that prints to the standard output, as `p` does after `p := fmt.Println`. */
 predicate holdsPrinter(DataFlow::Node node) {
-  exists(Function f | f.hasQualifiedName("fmt", ["Print", "Printf", "Println"]) |
-    DataFlow::localFlow(f.getARead(), node)
+  exists(Function f | f.hasQualifiedName("fmt", ["Print", "Printf", "Println"]) | node = f.getARead())
+  or
+  exists(DataFlow::Node previous | holdsPrinter(previous) |
+    DataFlow::localFlowStep(previous, node)
     or
     // Why: local flow does not pass these variables, so any write counts
-    exists(Write write, Variable v | write.writes(v, f.getARead()) and node = v.getARead() |
+    exists(Write write, Variable v | write.writes(v, previous) and node = v.getARead() |
       v.getScope() instanceof PackageScope or v.(SsaSourceVariable).isCaptured()
     )
   )
@@ -121,13 +123,23 @@ predicate isUsedType(DefinedType t) {
 /** Holds if `t` accepts a value of any type. */
 predicate isOpen(Type t) { not t.(InterfaceType).hasMethod(_, _) and t instanceof InterfaceType }
 
-/** Gets a pointer to a type of the scanned code, if that pointer implements the interface `t`. */
+/** Holds if the code has a literal of the unnamed struct type `s`, which gets methods from an embedded field. */
+predicate isUnnamedWithMethods(StructType s) {
+  exists(StructLit lit | lit.getType() = s) and s.hasOwnField(_, _, _, true)
+}
+
+/** Gets a type of the scanned code, or a pointer to one, that can implement the interface `t`. */
 pragma[nomagic]
-PointerType getAnImplementer(InterfaceType t) {
+Type getAnImplementer(InterfaceType t) {
   not isOpen(t) and
-  // Why: a pointer has the methods of its base type too, and `getAPart` leads on to that type
-  isUsedType(result.getBaseType()) and
-  result.implements(t)
+  (
+    // Why: a pointer has the methods of its base type too, and `getAPart` leads on to that type
+    isUsedType(result.(PointerType).getBaseType()) and
+    result.implements(t)
+    or
+    // Why: the library finds no methods of an unnamed struct, so each one counts
+    isUnnamedWithMethods([result, result.(PointerType).getBaseType()])
+  )
 }
 
 /** Gets a type that a value of type `t` can contain: its underlying type, an element, a pointee, a field or an implementer. */

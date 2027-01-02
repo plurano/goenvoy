@@ -349,3 +349,11 @@ func (c *keyClient) urlValueResetInside(ctx context.Context) error {
 	_, err := c.http.Do(req)
 	return err
 }
+
+// urlValueReplacedInClosure sends a URL, held by value, that a closure replaced by one without the key.
+func (c *keyClient) urlValueReplacedInClosure(ctx context.Context) error {
+	u := url.URL{Scheme: "https", Host: "example.com", RawQuery: "key=" + c.apiKey}
+	reset := func() { u = url.URL{Scheme: "https", Host: "example.org"} }
+	reset()
+	return c.sendTo(ctx, u.String()) // $ SPURIOUS: Alert
+}

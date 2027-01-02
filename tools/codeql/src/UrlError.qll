@@ -156,18 +156,19 @@ predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
   )
 }
 
-/** Holds if `operand` is the operand number `i` of `call`, a `fmt` function that returns text. */
-private predicate formats(DataFlow::CallNode call, int i, DataFlow::Node operand) {
-  call.getTarget().hasQualifiedName("fmt", ["Sprint", "Sprintf", "Sprintln"]) and
-  operand = call.getImplicitVarargsArgument(i)
+/** Holds if `node` is an argument of a `fmt` function, which calls its method `String`. */
+private predicate isFormatted(DataFlow::Node node) {
+  exists(DataFlow::CallNode call | node = call.getASyntacticArgument() |
+    call.getTarget().getPackage().getPath() = "fmt"
+  )
 }
 
-/** Holds if the text that `call` formats begins with its first operand. */
+/** Holds if the text that `call` formats begins with its first operand, and has it nowhere else. */
 private predicate beginsWithOperand(DataFlow::CallNode call) {
   call.getTarget().hasQualifiedName("fmt", ["Sprint", "Sprintln"])
   or
   call.getTarget().hasQualifiedName("fmt", "Sprintf") and
-  call.getArgument(0).getStringValue().regexpMatch("(?s)%[sv].*")
+  call.getArgument(0).getStringValue().regexpMatch("(?s)%[sv](?!.*\\[1\\]).*")
 }
 
 /** Holds if the first result of `f` begins with the URL or text in its first argument. */
@@ -197,7 +198,7 @@ predicate keepsUrlStart(DataFlow::Node pred, DataFlow::Node succ) {
       call.getTarget().hasQualifiedName("fmt", "Sprintf")
     )
     or
-    formats(call, 0, pred) and beginsWithOperand(call)
+    pred = call.getImplicitVarargsArgument(0) and beginsWithOperand(call)
   )
   or
   exists(DataFlow::BinaryOperationNode joined | joined = succ |
@@ -223,15 +224,10 @@ predicate exposesUrl(DataFlow::Node pred, DataFlow::Node succ) {
     f.(Method).getName() = "String"
   ) and
   // Why: the other methods and fields of a URL, such as `RequestURI`, leave the password out
-  not isUrl(pred.getType())
-  or
-  exists(DataFlow::CallNode call, int i | formats(call, i, pred) and succ = call.getResult() |
-    i > 0 or not beginsWithOperand(call)
-  )
+  (isUrl(pred.getType()) implies isFormatted(pred))
   or
   // Why: a part of another URL; the write keeps the fields apart, so the text changes before it
-  writesUrl(succ, _) and
-  (DataFlow::localFlowStep(pred, succ) or keepsUrlStart(pred, succ))
+  writesUrl(succ, _) and pred = succ
 }
 
 /**

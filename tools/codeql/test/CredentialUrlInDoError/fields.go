@@ -1691,3 +1691,89 @@ func (c *keyClient) escapedPathRead(ctx context.Context) error {
 	u := c.keyedURL()
 	return c.sendTo(ctx, c.base+u.EscapedPath()) // $ SPURIOUS: Alert
 }
+
+// passwordURLRepeated formats the text as the first operand and repeats it in the query.
+func (c *keyClient) passwordURLRepeated(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, fmt.Sprintf("%s?next=%[1]s", u.String())) // $ Alert
+}
+
+// passwordURLWritten formats the URL itself into a builder, after other text.
+func (c *keyClient) passwordURLWritten(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	var b strings.Builder
+	fmt.Fprintf(&b, "https://example.com/?next=%s", u)
+	return c.sendTo(ctx, b.String()) // $ Alert
+}
+
+// passwordURLInBytes formats the URL itself into bytes, after other text.
+func (c *keyClient) passwordURLInBytes(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, string(fmt.Appendf(nil, "https://example.com/?next=%s", u))) // $ Alert
+}
+
+// passwordURLFromHelper writes the text that a helper returns to RawQuery.
+func (c *keyClient) passwordURLFromHelper(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	outer := &url.URL{Scheme: "https", Host: "example.com"}
+	outer.RawQuery = urlText(u)
+	return c.sendTo(ctx, outer.String()) // $ Alert
+}
+
+// passwordURLFromElement writes the text in a slice element to RawQuery.
+func (c *keyClient) passwordURLFromElement(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	texts := []string{u.String()}
+	outer := &url.URL{Scheme: "https", Host: "example.com"}
+	outer.RawQuery = texts[0]
+	return c.sendTo(ctx, outer.String()) // $ Alert
+}
+
+// userPart returns the user part of a URL.
+func userPart(name string) *url.Userinfo { return url.User(name) }
+
+// userNameFromHelper sends the key as the user name in a user part that a helper made.
+func (c *keyClient) userNameFromHelper(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org"}
+	u.User = userPart(c.apiKey)
+	return c.sendTo(ctx, u.String()) // $ MISSING: Alert
+}
+
+// printedThroughCopy prints the error with a local copy of a package variable.
+func (c *keyClient) printedThroughCopy(ctx context.Context) {
+	_, err := c.http.Do(c.request(ctx))
+	show := printHook
+	show(err) // $ Alert
+}
+
+// printedThroughCapturedCopy prints the error with a copy of a captured variable.
+func (c *keyClient) printedThroughCapturedCopy(ctx context.Context) {
+	_, err := c.http.Do(c.request(ctx))
+	show := fmt.Println
+	func() {
+		again := show
+		again(err) // $ Alert
+	}()
+}
+
+// passwordURLMarshaled sends the JSON form of a URL, which leaves the user part empty.
+func (c *keyClient) passwordURLMarshaled(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	b, _ := json.Marshal(u)
+	return c.sendTo(ctx, "https://example.com/?next="+url.QueryEscape(string(b))) // $ SPURIOUS: Alert
+}
+
+// passwordURLResolved resolves a URL with a password against another one, which keeps its user part.
+func (c *keyClient) passwordURLResolved(ctx context.Context) error {
+	base := &url.URL{Scheme: "https", Host: "example.com"}
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, base.ResolveReference(u).String())
+}
+
+// printedThroughWrittenCopy prints the error with a captured variable that is set from a copy.
+func (c *keyClient) printedThroughWrittenCopy(ctx context.Context) {
+	_, err := c.http.Do(c.request(ctx))
+	show := fmt.Println
+	again := show
+	func() { again(err) }() // $ Alert
+}

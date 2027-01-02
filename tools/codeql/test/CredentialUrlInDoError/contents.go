@@ -79,3 +79,26 @@ func (c *keyClient) textInSecretLogged(ctx context.Context) {
 	_, err := c.http.Do(c.request(ctx))
 	log.Print(struct{ secret string }{secret: err.Error()}) // $ Alert
 }
+
+// summaryBase gives the structs that embed it the method of summary.
+type summaryBase struct{}
+
+// Summary returns a fixed text.
+func (summaryBase) Summary() string { return "ok" }
+
+// unnamedStructLogged logs an unnamed struct that holds the Do error through an interface.
+func (c *keyClient) unnamedStructLogged(ctx context.Context) {
+	_, err := c.http.Do(c.request(ctx))
+	var s summary = struct {
+		summaryBase
+		UniqueFailure error
+	}{UniqueFailure: err}
+	log.Print(s) // $ Alert
+}
+
+// unnamedPointerReturned returns a pointer to an unnamed struct that embeds the Do error.
+func (c *keyClient) unnamedPointerReturned(ctx context.Context) error {
+	_, err := c.http.Do(c.request(ctx))
+	var wrapped error = &struct{ error }{error: err}
+	return wrapped // $ Alert
+}
