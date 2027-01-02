@@ -1,0 +1,337 @@
+rules:
+  - id: request-url-in-later-error
+    message: This error text repeats the URL handed to the request constructor, which may hold a password or key; name the operation instead.
+    severity: ERROR
+    languages: [go]
+    paths:
+      exclude:
+        - "*_test.go"
+    mode: taint
+    # Why: request-url-error-in-message reads only the constructor's own error branch; this rule covers the rest of the function and follows the URL through assignments.
+    pattern-sources:
+      # Why: mark the URL until an assignment replaces it.
+      - label: URLTEXT
+        by-side-effect: true
+        exact: true
+        patterns:
+          - pattern-either:
+              - pattern: http.NewRequestWithContext($CTX, $METHOD, $URL, $BODY)
+              - pattern: newRequestWithContext($CTX, $METHOD, $URL, $BODY)
+              - pattern: http.NewRequestWithContext($CTX, $METHOD, $URL.String(), $BODY)
+              - pattern: newRequestWithContext($CTX, $METHOD, $URL.String(), $BODY)
+          - focus-metavariable: $URL
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^\w+(\.\w+)*$
+      # Why: mark the URL at a copy taken before the call, so the copy carries it and a later write to the copy clears it; a write to the constructor input between copy and call means the copy holds no URL.
+      - label: URLTEXT
+        exact: true
+        patterns:
+          - pattern-either:
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $URL, $BODY)
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $URL, $BODY)
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $URL.String(), $BODY)
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $URL.String(), $BODY)
+              - pattern: |
+                  $SAVED = $URL.String()
+                  ...
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $URL.String(), $BODY)
+              - pattern: |
+                  $SAVED = $URL.String()
+                  ...
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $URL.String(), $BODY)
+          - pattern-not: |
+              $SAVED = $COPIED
+              ...
+              $URL = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $COPIED
+              ...
+              $URL, $SECOND = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $COPIED
+              ...
+              $URL, $SECOND, $THIRD = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $COPIED
+              ...
+              $FIRST, $URL = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $COPIED
+              ...
+              $FIRST, $URL, $THIRD = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $COPIED
+              ...
+              $URL, $SECOND = $OTHER, $MORE
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $COPIED
+              ...
+              $FIRST, $URL = $MORE, $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $URL.String()
+              ...
+              $URL.$FIELD = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^\w+(\.\w+)*$
+          - focus-metavariable: $URL
+      # Why: a copy of compound URL text taken before a call built from the same text carries the URL; a write to one of its parts between them ends the match.
+      - label: URLTEXT
+        exact: true
+        patterns:
+          - pattern-either:
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $URL, $BODY)
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $URL, $BODY)
+          - pattern-not: |
+              $SAVED = $A + $B
+              ...
+              $A = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A + $B
+              ...
+              $B = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A + $B + $C
+              ...
+              $A = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A + $B + $C
+              ...
+              $B = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A + $B + $C
+              ...
+              $C = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $F(..., $A, ...)
+              ...
+              $A = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A.$M(...)
+              ...
+              $A = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A.$M(...)
+              ...
+              $A.$FIELD = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A.$M(...).$N(...)
+              ...
+              $A = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A.$M(...).$N(...)
+              ...
+              $A.$FIELD = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A + $B
+              ...
+              $A, $MORE = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A + $B
+              ...
+              $B, $MORE = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A + $B
+              ...
+              $MORE, $A = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $A + $B
+              ...
+              $MORE, $B = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^(?!\w+(\.\w+)*$).*\W
+          - focus-metavariable: $URL
+      # Why: when the copy builds the request, mark the original from the copy until a write replaces it; a write to either value before the call breaks the link.
+      - label: URLTEXT
+        by-side-effect: true
+        exact: true
+        patterns:
+          - pattern-either:
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $SAVED, $BODY)
+              - pattern: |
+                  $SAVED = $URL
+                  ...
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $SAVED, $BODY)
+          - pattern-not: |
+              $SAVED = $URL
+              ...
+              $SAVED = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - pattern-not: |
+              $SAVED = $URL
+              ...
+              $URL = $OTHER
+              ...
+              $REQ, $ERR = $CONSTRUCTOR(...)
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^\w+(\.\w+)*$
+          - focus-metavariable: $URL
+      # Why: the request variable carries its own mark, so an assignment clears it, WithContext keeps it and a new constructor call sets it again.
+      - label: REQUEST
+        by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $REQ, $ERR = http.NewRequestWithContext(...)
+              - pattern: $REQ, $ERR = newRequestWithContext(...)
+          - focus-metavariable: $REQ
+      # Why: the URL field of a marked request holds the text of the constructor argument.
+      - label: REQUESTURL
+        requires: REQUEST
+        pattern: $REQ.URL
+      # Why: compound expressions have no storage to mark, so match their repeated text.
+      - label: URLTEXT
+        patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $URL, $BODY)
+                  ...
+              - pattern-inside: |
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $URL, $BODY)
+                  ...
+          - pattern: $URL
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^(?!\w+(\.\w+)*$).*\W
+    pattern-sanitizers:
+      # Why: ignore the URL field's owner as a method receiver while still tracking URL arguments to that method.
+      - exact: true
+        patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $OWNER.$FIELD, $BODY)
+                  ...
+              - pattern-inside: |
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $OWNER.$FIELD, $BODY)
+                  ...
+              - pattern-inside: |
+                  $REQ, $ERR = http.NewRequestWithContext($CTX, $METHOD, $OWNER.$FIELD.String(), $BODY)
+                  ...
+              - pattern-inside: |
+                  $REQ, $ERR = newRequestWithContext($CTX, $METHOD, $OWNER.$FIELD.String(), $BODY)
+                  ...
+          - pattern: $OWNER.$CALL(...)
+          - focus-metavariable: $OWNER
+      # Why: the constructor error variable is reused for later errors, which carry no URL text.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $REQ, $ERR = http.NewRequestWithContext(...)
+              - pattern: $REQ, $ERR = newRequestWithContext(...)
+          - focus-metavariable: [$ERR]
+      # Why: a request field other than the URL holds no URL text, also when it is joined with other text.
+      - patterns:
+          - pattern: $REQ.$FIELD
+          - pattern-either:
+              - pattern-inside: |
+                  $REQ, $ERR = http.NewRequestWithContext(...)
+                  ...
+              - pattern-inside: |
+                  $REQ, $ERR = newRequestWithContext(...)
+                  ...
+          - metavariable-regex:
+              metavariable: $FIELD
+              regex: ^(Method|Host|ContentLength|Proto|Header)$
+      # Why: a call that takes the request, such as Do, returns no URL text.
+      - patterns:
+          - pattern: $CALL(..., $REQ, ...)
+          - pattern-either:
+              - pattern-inside: |
+                  $REQ, $ERR = http.NewRequestWithContext(...)
+                  ...
+              - pattern-inside: |
+                  $REQ, $ERR = newRequestWithContext(...)
+                  ...
+          - metavariable-regex:
+              metavariable: $CALL
+              regex: ^(?!fmt\.)
+      # Why: a host name or port holds no password, key or query text; the path stays marked, since some services put a token in it.
+      - pattern: $URL.Host
+      - pattern: $URL.Hostname()
+      - pattern: $URL.Port()
+      # Why: a length, a count or a yes-or-no answer does not repeat the URL.
+      - pattern: len(...)
+      - patterns:
+          - pattern: strings.$FUNC(...)
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: ^(Contains|ContainsAny|ContainsRune|HasPrefix|HasSuffix|EqualFold|Count|Compare|Index|IndexByte|LastIndex)$
+      - pattern-either:
+          - pattern: $A == $B
+          - pattern: $A != $B
+    pattern-sinks:
+      # Why: the built request, and everything made from it, carries both marks and holds the URL only in a field. Each argument is judged alone, so a request beside the URL does not hide it.
+      - requires: REQUESTURL or (URLTEXT and not REQUEST)
+        patterns:
+          - pattern-either:
+              - pattern: fmt.Errorf(..., $PART, ...)
+              - pattern: errors.New($PART)
+          - focus-metavariable: $PART
