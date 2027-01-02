@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strconv"
+	"sync/atomic"
 	"testing"
 
 	"github.com/plurano/goenvoy/mediaserver/audiobookshelf/v2"
@@ -59,6 +60,11 @@ const sessionsExample = `{
 
 // noSessions is the payload getAllWithUserData builds for a server without sessions.
 const noSessions = `{"total":0,"numPages":0,"page":0,"itemsPerPage":10,"sessions":[]}`
+
+// pastEnd is the payload getAllWithUserData builds for page 9 of 11 sessions, with the fields of echo appended.
+func pastEnd(echo string) string {
+	return `{"total":11,"numPages":2,"page":9,"itemsPerPage":10,"sessions":[]` + echo + `}`
+}
 
 // exampleSession is the session of sessionsExample as the client returns it.
 func exampleSession() audiobookshelf.PlaybackSession {
@@ -227,6 +233,14 @@ func TestGetSessionsPageUser(t *testing.T) {
 			ItemsPerPage: 10, Sessions: []audiobookshelf.PlaybackSession{},
 		}, nil},
 		{"filter ignored", "not-a-uuid", sessionsExample, nil, audiobookshelf.ErrUserFilterIgnored},
+		{"filter ignored past the end", "not-a-uuid", pastEnd(""), nil, audiobookshelf.ErrUserFilterIgnored},
+		{"another user named past the end", "root", pastEnd(`,"userId":"other","userFilter":"other"`), nil, audiobookshelf.ErrUserFilterIgnored},
+		{"past the end, user in userId", "root", pastEnd(`,"userId":"root"`), &audiobookshelf.SessionsPage{
+			Total: 11, NumPages: 2, Page: 9, ItemsPerPage: 10, UserID: "root", Sessions: []audiobookshelf.PlaybackSession{},
+		}, nil},
+		{"past the end, user in userFilter", "root", pastEnd(`,"userFilter":"root"`), &audiobookshelf.SessionsPage{
+			Total: 11, NumPages: 2, Page: 9, ItemsPerPage: 10, Sessions: []audiobookshelf.PlaybackSession{},
+		}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -258,6 +272,7 @@ func TestGetSessionsPage(t *testing.T) {
 		{"server defaults", nil, 0, audiobookshelf.SessionsPage{Total: 11, NumPages: 2, ItemsPerPage: 10}, 10},
 		{"last page", &audiobookshelf.SessionsOptions{Page: 1}, 10, audiobookshelf.SessionsPage{Total: 11, NumPages: 2, Page: 1, ItemsPerPage: 10}, 1},
 		{"page size", &audiobookshelf.SessionsOptions{Page: 2, ItemsPerPage: 4}, 8, audiobookshelf.SessionsPage{Total: 11, NumPages: 3, Page: 2, ItemsPerPage: 4}, 3},
+		{"rows of the user, no user named", &audiobookshelf.SessionsOptions{Page: 1, UserID: "root"}, 10, audiobookshelf.SessionsPage{Total: 11, NumPages: 2, Page: 1, ItemsPerPage: 10}, 1},
 		{"past the end", &audiobookshelf.SessionsOptions{Page: 9}, 0, audiobookshelf.SessionsPage{Total: 11, NumPages: 2, Page: 9, ItemsPerPage: 10}, 0},
 	}
 	for _, tt := range tests {
@@ -418,6 +433,39 @@ func TestGetAllSessionsIncomplete(t *testing.T) {
 			got, err := sessionClient(t, tt.total, tt.change).GetAllSessions(context.Background())
 			checkIncomplete(t, got, err, tt.want)
 		})
+	}
+}
+
+// TestGetAllSessionsBound checks that the read asks for 1000 pages and no more when the server never ends.
+func TestGetAllSessionsBound(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int64
+	_, err := sessionClient(t, 0, func(page int, payload map[string]any) {
+		requests.Add(1)
+		payload["total"], payload["numPages"] = page+2, page+2
+		payload["sessions"] = sessionRows(page, page+1)
+	}).GetAllSessions(context.Background())
+	if !errors.Is(err, audiobookshelf.ErrIncompleteSessions) {
+		t.Errorf("err = %v, want ErrIncompleteSessions", err)
+	}
+	if got := requests.Load(); got != 1000 {
+		t.Errorf("requests = %d, want 1000", got)
+	}
+}
+
+// TestSessionsCanceled checks that the context of the caller reaches the request of each session method.
+func TestSessionsCanceled(t *testing.T) {
+	t.Parallel()
+
+	c := sessionClient(t, 11, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.GetSessionsPage(ctx, nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("GetSessionsPage: err = %v, want context.Canceled", err)
+	}
+	if got, err := c.GetAllSessions(ctx); !errors.Is(err, context.Canceled) || got != nil {
+		t.Errorf("GetAllSessions = %d rows, %v, want none and context.Canceled", len(got), err)
 	}
 }
 

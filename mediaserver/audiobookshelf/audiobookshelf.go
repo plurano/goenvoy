@@ -38,7 +38,8 @@ var (
 	// ErrIncompleteSessions is returned when [Client.GetAllSessions] could not read every session.
 	ErrIncompleteSessions = errors.New("not every session was read")
 	// ErrUserFilterIgnored is returned when the server answers a request for the sessions of one user with
-	// a session of another user, as it does for a user ID that is not a UUID.
+	// a session of another user, or with an empty page that counts sessions without naming that user.
+	// The server ignores a user ID that is not a UUID.
 	ErrUserFilterIgnored = errors.New("the server ignored the user filter")
 )
 
@@ -467,7 +468,8 @@ func (o *SessionsOptions) values() url.Values {
 // GetSessionsPage returns one page of listening sessions with the total and the page count (admin only).
 // Without options the server sends the first 10 sessions, the least recently updated first.
 // It returns an error that wraps [ErrUserFilterIgnored] when a user is requested and the page holds a session
-// of another user (server/controllers/SessionController.js, getAllWithUserData).
+// of another user, or holds no session while the server reports a total and does not name the requested user
+// (server/controllers/SessionController.js, getAllWithUserData).
 func (c *Client) GetSessionsPage(ctx context.Context, opts *SessionsOptions) (*SessionsPage, error) {
 	resp, err := c.readSessionsPage(ctx, opts)
 	if err != nil {
@@ -482,6 +484,19 @@ type sessionsPayload struct {
 	Total    *int               `json:"total"`
 	NumPages *int               `json:"numPages"`
 	Sessions *[]PlaybackSession `json:"sessions"`
+	// UserFilter names the requested user in the documented response; the pinned server sends userId instead.
+	UserFilter string `json:"userFilter"`
+}
+
+// ignoresUser reports whether the response shows that the server did not limit it to userID.
+func (p *sessionsPayload) ignoresUser(userID string) bool {
+	for i := range p.SessionsPage.Sessions {
+		if p.SessionsPage.Sessions[i].UserID != userID {
+			return true
+		}
+	}
+	// Why: a page past the end has no rows to check, and its total would count the sessions of all users.
+	return len(p.SessionsPage.Sessions) == 0 && p.SessionsPage.Total > 0 && p.UserID != userID && p.UserFilter != userID
 }
 
 // readSessionsPage requests one page, copies the fields that are present into its SessionsPage and checks the user filter.
@@ -503,13 +518,8 @@ func (c *Client) readSessionsPage(ctx context.Context, opts *SessionsOptions) (*
 	if resp.Sessions != nil {
 		resp.SessionsPage.Sessions = *resp.Sessions
 	}
-	if opts == nil || opts.UserID == "" {
-		return &resp, nil
-	}
-	for i := range resp.SessionsPage.Sessions {
-		if resp.SessionsPage.Sessions[i].UserID != opts.UserID {
-			return nil, fmt.Errorf("audiobookshelf: get sessions: %w", ErrUserFilterIgnored)
-		}
+	if opts != nil && opts.UserID != "" && resp.ignoresUser(opts.UserID) {
+		return nil, fmt.Errorf("audiobookshelf: get sessions: %w", ErrUserFilterIgnored)
 	}
 	return &resp, nil
 }
@@ -520,7 +530,7 @@ func (c *Client) readSessionsPage(ctx context.Context, opts *SessionsOptions) (*
 // the total, or when more pages remain after 1000 pages of 100 sessions. The server sorts by creation time alone,
 // so sessions created in the same millisecond can change places between two pages; the read then fails the same way
 // and can be repeated. The total does not show a deletion when a new session arrives before the next page;
-// one session can then be missing from the result without an error.
+// for each such pair, one session can be missing from the result without an error.
 func (c *Client) GetAllSessions(ctx context.Context) ([]PlaybackSession, error) {
 	var all []PlaybackSession
 	total := 0
