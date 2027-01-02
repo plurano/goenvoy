@@ -17,6 +17,7 @@ import (
 const (
 	defaultTimeout   = 30 * time.Second
 	defaultUserAgent = "goenvoy/0.0.1"
+	maxRedirects     = 10
 )
 
 // Client is a Kavita API client.
@@ -31,6 +32,7 @@ type Client struct {
 type Option func(*Client)
 
 // WithHTTPClient sets a custom HTTP client.
+// Its CheckRedirect decides only on redirects to the scheme and host of the base URL; all others fail.
 func WithHTTPClient(c *http.Client) Option {
 	return func(cl *Client) { cl.http = c }
 }
@@ -44,6 +46,7 @@ func WithUserAgent(ua string) Option {
 //
 // The baseURL should include the protocol and host (e.g. "http://localhost:5000").
 // Every request sends the API key in the X-Api-Key header, which Kavita accepts since version 0.8.9.
+// A redirect to another scheme or host fails, so the key does not leave the server.
 // It returns an error if baseURL is not a valid HTTP/HTTPS URL.
 func New(baseURL, apiKey string, opts ...Option) (*Client, error) {
 	baseURL = strings.TrimRight(baseURL, "/")
@@ -72,8 +75,18 @@ func New(baseURL, apiKey string, opts ...Option) (*Client, error) {
 // Authenticate checks the API key with a request for the user that owns it.
 //
 // Calling it is optional: every request carries the key, and the client holds no session.
+// An answer that names no user, such as the login page of a proxy, is an error.
 func (c *Client) Authenticate(ctx context.Context) error {
-	return c.do(ctx, http.MethodGet, "/api/Account", nil, nil)
+	var account struct {
+		ID int `json:"id"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/Account", nil, &account); err != nil {
+		return err
+	}
+	if account.ID <= 0 {
+		return errors.New("kavita: authenticate: the answer names no user")
+	}
+	return nil
 }
 
 // parseResponse checks for error status codes and unmarshals the body.
@@ -87,7 +100,7 @@ func parseResponse(resp *http.Response, rb []byte, v any) error {
 	}
 	if resp.StatusCode == http.StatusNoContent {
 		// Why: Kavita can answer 204 without a body, instead of 404, for an ID it does not have.
-		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: "no such item"}
+		return &APIError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(rb)}
 	}
 	if err := json.Unmarshal(rb, v); err != nil {
 		return fmt.Errorf("kavita: decode response: %w", err)
@@ -109,6 +122,35 @@ func (c *Client) do(ctx context.Context, method, path string, body, v any) error
 	}
 
 	return parseResponse(resp, rb, v)
+}
+
+// keepOrigin returns a copy of hc that refuses redirects to another scheme or host.
+// Redirects within the origin follow the policy of hc.
+func keepOrigin(hc *http.Client) *http.Client {
+	kept := *hc
+	kept.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		// Why: net/http copies X-Api-Key to every redirect target, unlike Authorization.
+		if origin(req.URL) != origin(via[0].URL) {
+			return errors.New("redirect to another scheme or host refused")
+		}
+		if hc.CheckRedirect != nil {
+			return hc.CheckRedirect(req, via)
+		}
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxRedirects)
+		}
+		return nil
+	}
+	return &kept
+}
+
+// origin returns the scheme, host and port of u in one form, with the default port written out.
+func origin(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return u.Scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
 }
 
 // send sends a request with the API key in its header. The caller closes the body.
@@ -136,7 +178,7 @@ func (c *Client) send(ctx context.Context, method, path string, body any) (*http
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.http.Do(req)
+	resp, err := keepOrigin(c.http).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("kavita: %s %s: %w", method, path, err)
 	}
@@ -169,7 +211,7 @@ func (c *Client) GetLibrary(ctx context.Context, id int) (*Library, error) {
 	return &lib, nil
 }
 
-// ScanLibrary triggers a scan for the given library.
+// ScanLibrary triggers a scan for the given library. The user of the API key must be an admin.
 func (c *Client) ScanLibrary(ctx context.Context, id int) error {
 	return c.do(ctx, http.MethodPost, "/api/Library/scan?libraryId="+strconv.Itoa(id), nil, nil)
 }
@@ -196,6 +238,8 @@ func (c *Client) GetOneSeries(ctx context.Context, id int) (*Series, error) {
 }
 
 // GetVolumes returns all volumes for a series.
+// For an unknown ID it returns an empty list, or an [APIError] with status 404 for users of Kavita 0.9
+// who are not admins.
 func (c *Client) GetVolumes(ctx context.Context, seriesID int) ([]Volume, error) {
 	var vols []Volume
 	if err := c.do(ctx, http.MethodGet, "/api/Series/volumes?seriesId="+strconv.Itoa(seriesID), nil, &vols); err != nil {
@@ -233,7 +277,7 @@ func (c *Client) GetReadingLists(ctx context.Context) ([]ReadingList, error) {
 	return rls, nil
 }
 
-// GetUsers returns all users.
+// GetUsers returns all users. The user of the API key must be an admin.
 func (c *Client) GetUsers(ctx context.Context) ([]User, error) {
 	var users []User
 	if err := c.do(ctx, http.MethodGet, "/api/Users", nil, &users); err != nil {

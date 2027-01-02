@@ -168,9 +168,27 @@ func TestUnknownID(t *testing.T) {
 				var apiErr *APIError
 				if !errors.As(err, &apiErr) || apiErr.StatusCode != status {
 					t.Errorf("err = %v, want an APIError with status %d", err, status)
+				} else if apiErr.Body != "" {
+					t.Errorf("Body = %q, want the empty body of the answer", apiErr.Body)
 				}
 			}
 		})
+	}
+}
+
+// TestGetVolumesUnknownID checks both answers of Kavita for an unknown series: an empty list and status 404.
+func TestGetVolumesUnknownID(t *testing.T) {
+	t.Parallel()
+
+	empty := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("[]")) })
+	if vols, err := empty.GetVolumes(context.Background(), 99); err != nil || len(vols) != 0 {
+		t.Errorf("GetVolumes = %v, %v, want an empty list", vols, err)
+	}
+	refused := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	_, err := refused.GetVolumes(context.Background(), 99)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound {
+		t.Errorf("err = %v, want an APIError with status 404", err)
 	}
 }
 

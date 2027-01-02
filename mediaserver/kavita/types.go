@@ -102,14 +102,19 @@ type SearchResult struct {
 	ReadingLists []ReadingList `json:"readingLists"`
 }
 
-// APIError is returned when the API responds with a non-2xx status.
+// APIError is returned when the API responds with a non-2xx status, or with 204 where an item is expected.
+// Body is the body that the server sent; it can be empty.
 type APIError struct {
 	StatusCode int
 	Status     string
 	Body       string
 }
 
+// Error returns the status and, when the server sent one, the body.
 func (e *APIError) Error() string {
+	if e.Body == "" {
+		return "kavita: " + e.Status
+	}
 	return fmt.Sprintf("kavita: %s: %s", e.Status, e.Body)
 }
 

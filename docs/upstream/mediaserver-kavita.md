@@ -17,6 +17,8 @@ Kavita — comics/manga/books server. Each request carries the API key in the `X
 
 Kavita accepts the `X-Api-Key` header since version 0.8.9. Versions 0.8.8 and older refuse it, so this client needs 0.8.9 or later. The other way, `POST /api/Plugin/authenticate`, takes the key as a query parameter, where it can end up in access logs and error texts; the client does not use it.
 
+The client refuses a redirect to another scheme, host or port, because Go would send the header along. If a proxy moves HTTP to HTTPS, use the HTTPS address as the base URL.
+
 ## Routes that are easy to mix up
 
 | Purpose | Route |
@@ -26,20 +28,24 @@ Kavita accepts the `X-Api-Key` header since version 0.8.9. Versions 0.8.8 and ol
 | Reading lists | `POST /api/ReadingList/lists` |
 | Version of the server, admins only | `GET /api/Server/server-info-slim` |
 
-## What users who are not admins get
+## What each method gets, by role and version
 
-Checked with version 0.8.9 and 0.9.2, once with the key of an admin and once with the key of a normal user.
+Measured with version 0.8.9 and 0.9.2, once with the key of an admin and once with the key of a normal user who can access one of two libraries. A status outside the 2xx range, and 204, become an `APIError`. An empty list is no error.
 
-| Request | Admin | Normal user, 0.8.9 | Normal user, 0.9.2 |
+| Method | Admin | Normal user, 0.8.9 | Normal user, 0.9.2 |
 | :--- | :--- | :--- | :--- |
-| All libraries | all fields | all fields, only libraries with access | all fields, only libraries with access |
-| One library | all fields | 403 | `id`, `name` and `type` only |
-| Unknown library | 204 | 403 | 404 |
-| Unknown chapter | 204 | 204 | 404 |
-| Unknown series | 204 on 0.8.9, 404 on 0.9.2 | 204 | 404 |
-| Users, server version, library scan | allowed | 403 | 403 |
+| `Authenticate` | no error | no error | no error |
+| `GetLibraries` | all libraries | libraries with access, all fields | libraries with access, all fields |
+| `GetLibrary`, library with access | all fields | 403 | `id`, `name` and `type` only |
+| `GetLibrary`, library without access | does not apply | 403 | 404 |
+| `GetLibrary`, unknown ID | 204 | 403 | 404 |
+| `GetOneSeries`, unknown ID | 204 on 0.8.9, 404 on 0.9.2 | 204 | 404 |
+| `GetVolumes`, unknown series ID | empty list | empty list | 404 |
+| `GetChapter`, unknown ID | 204 | 204 | 404 |
+| `GetSeries`, `GetCollections`, `GetReadingLists`, `Search` | no error | no error | no error |
+| `GetUsers`, `GetServerInfo`, `ScanLibrary` | allowed | 403 | 403 |
 
-An answer with status 204 has no body. The client turns it into an `APIError`, like any status outside the 2xx range.
+Not measured, but in the server code of both versions: `Search` gets status 400 when the user has no library at all.
 
 ## Series of one library
 
