@@ -228,6 +228,7 @@ release-scripts-check: ## Release manifest, tagging, notes, publishing and tool 
 	bash tools/release-manifest.sh check
 	bash tools/release-tag_test.sh
 	bash tools/release-notes_test.sh
+	bash tools/release-package_test.sh
 	bash tools/release-publish_test.sh
 
 .PHONY: module-scripts-check
