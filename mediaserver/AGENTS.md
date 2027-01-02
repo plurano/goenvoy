@@ -19,7 +19,8 @@ Service sub-modules **may** import `mediaserver` for shared types but not each o
   - Jellyfin / Emby — `X-Emby-Token` header (same header name for both, historically).
   - Navidrome — Subsonic API (`u`, `t`, `s` query params) or native token.
   - Audiobookshelf — `Authorization: Bearer <token>`.
-  - Kavita / Komga — Bearer JWT, rotated via refresh endpoint.
+  - Kavita — `X-Api-Key` header, Kavita >= 0.8.9.
+  - Komga — HTTP Basic (username, password).
   - Tautulli — `?apikey=` query.
   - Stash — GraphQL over HTTP POST with `ApiKey` header.
   - Tdarr — Bearer token.

@@ -10,7 +10,7 @@ type Library struct {
 	ID          int    `json:"id"`
 	Name        string `json:"name"`
 	Type        int    `json:"type"`
-	FolderPath  string `json:"folderPath"`
+	FolderPath  string `json:"folderPath"` // First folder of the library, empty if Kavita sends none.
 	LastScanned string `json:"lastScanned"`
 }
 
@@ -67,7 +67,7 @@ type ReadingList struct {
 	Title    string            `json:"title"`
 	Summary  string            `json:"summary"`
 	Promoted bool              `json:"promoted"`
-	Items    []ReadingListItem `json:"items"`
+	Items    []ReadingListItem `json:"items"` // Kavita does not send the items with a list.
 }
 
 // ReadingListItem represents an item within a reading list.
@@ -92,7 +92,7 @@ type User struct {
 type ServerInfo struct {
 	Version   string `json:"version"`
 	InstallID string `json:"installId"`
-	Os        string `json:"os"`
+	Os        string `json:"os"` // Empty: Kavita does not send the operating system.
 }
 
 // SearchResult represents the result of a search query.
@@ -102,14 +102,19 @@ type SearchResult struct {
 	ReadingLists []ReadingList `json:"readingLists"`
 }
 
-// APIError is returned when the API responds with a non-2xx status.
+// APIError is returned when the API responds with a non-2xx status, or with 204 where an item is expected.
+// Body is the body that the server sent; it can be empty.
 type APIError struct {
 	StatusCode int
 	Status     string
 	Body       string
 }
 
+// Error returns the status and, when the server sent one, the body.
 func (e *APIError) Error() string {
+	if e.Body == "" {
+		return "kavita: " + e.Status
+	}
 	return fmt.Sprintf("kavita: %s: %s", e.Status, e.Body)
 }
 
@@ -148,4 +153,48 @@ func newLibraryFilter(libraryID int) seriesFilter {
 		Combination: filterCombinationAnd,
 		EntityType:  filterEntityTypeSeries,
 	}
+}
+
+// libraryRow is a library as Kavita sends it (openapi.json, LibraryDto).
+type libraryRow struct {
+	Library
+	Folders []string `json:"folders"`
+}
+
+// library returns the row as a [Library] with its first folder as the path.
+func (r *libraryRow) library() Library {
+	if len(r.Folders) > 0 {
+		r.FolderPath = r.Folders[0]
+	}
+	return r.Library
+}
+
+// seriesHit is a series in a search result, which has its ID under another name (openapi.json, SearchResultDto).
+type seriesHit struct {
+	Series
+	SeriesID int `json:"seriesId"`
+}
+
+// searchRow is a search result as Kavita sends it (openapi.json, SearchResultGroupDto).
+type searchRow struct {
+	Series       []seriesHit   `json:"series"`
+	Collections  []Collection  `json:"collections"`
+	ReadingLists []ReadingList `json:"readingLists"`
+}
+
+// result returns the row as a [SearchResult].
+func (r *searchRow) result() *SearchResult {
+	series := make([]Series, 0, len(r.Series))
+	for i := range r.Series {
+		hit := &r.Series[i]
+		hit.ID = hit.SeriesID
+		series = append(series, hit.Series)
+	}
+	return &SearchResult{Series: series, Collections: r.Collections, ReadingLists: r.ReadingLists}
+}
+
+// serverInfoRow is the server information as Kavita sends it (openapi.json, ServerInfoSlimDto).
+type serverInfoRow struct {
+	KavitaVersion string `json:"kavitaVersion"`
+	InstallID     string `json:"installId"`
 }

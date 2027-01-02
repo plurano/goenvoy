@@ -20,6 +20,7 @@ func Example() {
 	fmt.Println(len(libs))
 }
 
+// ExampleClient_GetSeries prints the number of series in one library.
 func ExampleClient_GetSeries() {
 	c, err := kavita.New("http://localhost:5000", "your-api-key")
 	if err != nil {

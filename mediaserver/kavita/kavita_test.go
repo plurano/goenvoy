@@ -13,6 +13,7 @@ import (
 	"testing"
 )
 
+// newTestServer returns a client of a test server that answers with handler.
 func newTestServer(t *testing.T, handler http.HandlerFunc) *Client {
 	t.Helper()
 	ts := httptest.NewServer(handler)
@@ -21,123 +22,196 @@ func newTestServer(t *testing.T, handler http.HandlerFunc) *Client {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	c.token = "test-token"
 	return c
 }
 
+// liveRoutes returns the routes of Kavita 0.9.2 that the client uses with answers of a live server, cut to the fields in use.
+func liveRoutes() map[string]string {
+	return map[string]string{
+		"GET /api/Account":                           `{"id":1,"username":"tester"}`,
+		"GET /api/Library/libraries":                 `[{"id":1,"name":"Library one","type":0,"folders":["/data/one","/data/more"]},{"id":2,"name":"Library two","type":0,"folders":[]}]`,
+		"GET /api/Library?libraryId=2":               `{"id":2,"name":"Library two","type":0,"folders":["/data/two"]}`,
+		"POST /api/ReadingList/lists":                `[{"id":1,"title":"Planted list","summary":"","promoted":false,"itemCount":0}]`,
+		"GET /api/Server/server-info-slim":           `{"installId":"fab505f9","isDocker":true,"isWindows":false,"kavitaVersion":"0.9.2.0"}`,
+		"GET /api/Search/search?queryString=Planted": `{"libraries":[],"series":[{"seriesId":7,"name":"Planted Alpha","originalName":"Planted Alpha","sortName":"Planted Alpha","format":1,"libraryName":"Library one","libraryId":1}],"collections":[],"readingLists":[{"id":1,"title":"Planted list"}]}`,
+	}
+}
+
+// kavitaHandler answers as Kavita does: it takes the key from the X-Api-Key header only and knows no other route.
+func kavitaHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-Api-Key") != "test-api-key" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	answer, ok := liveRoutes()[r.Method+" "+r.URL.RequestURI()]
+	if !ok {
+		http.Error(w, "no such route: "+r.URL.RequestURI(), http.StatusNotFound)
+		return
+	}
+	_, _ = w.Write([]byte(answer))
+}
+
+// TestAuthenticate checks that a valid key passes and that the error for a wrong one does not hold the key.
 func TestAuthenticate(t *testing.T) {
 	t.Parallel()
 
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/Plugin/authenticate" {
-			http.Error(w, "not found", http.StatusNotFound)
-			return
-		}
-		var body map[string]string
-		json.NewDecoder(r.Body).Decode(&body)
-		if body["apiKey"] != "test-api-key" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		json.NewEncoder(w).Encode(map[string]string{"token": "jwt-token-123"})
-	}))
-	defer ts.Close()
-
-	c, err := New(ts.URL, "test-api-key")
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	c := newTestServer(t, kavitaHandler)
 	if err := c.Authenticate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if c.token != "jwt-token-123" {
-		t.Fatalf("unexpected token: %s", c.token)
-	}
-}
-
-func TestAutoAuthenticate(t *testing.T) {
-	t.Parallel()
-
-	calls := 0
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/Plugin/authenticate" {
-			calls++
-			json.NewEncoder(w).Encode(map[string]string{"token": "auto-token"})
-			return
-		}
-		if r.Header.Get("Authorization") != "Bearer auto-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		json.NewEncoder(w).Encode([]Library{{ID: 1, Name: "Manga"}})
-	}))
-	defer ts.Close()
-
-	c, err := New(ts.URL, "test-api-key")
+	bad, err := New(c.baseURL, "wrong-secret-key")
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	libs, err := c.GetLibraries(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	err = bad.Authenticate(context.Background())
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("err = %v, want an APIError with status 401", err)
 	}
-	if calls != 1 {
-		t.Fatalf("expected 1 auth call, got %d", calls)
-	}
-	if len(libs) != 1 || libs[0].Name != "Manga" {
-		t.Fatalf("unexpected libraries: %+v", libs)
+	if strings.Contains(err.Error(), "wrong-secret-key") {
+		t.Error("error holds the API key")
 	}
 }
 
-func TestAuthorizationHeader(t *testing.T) {
+// TestUnreachableServerHidesKey checks that the error of a failed connection does not hold the key.
+func TestUnreachableServerHidesKey(t *testing.T) {
 	t.Parallel()
 
-	c := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		json.NewEncoder(w).Encode([]Library{{ID: 1, Name: "Comics"}})
+	fail := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("connection refused")
 	})
-
-	libs, err := c.GetLibraries(context.Background())
+	c, err := New("http://localhost", "wrong-secret-key", WithHTTPClient(&http.Client{Transport: fail}))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("New: %v", err)
 	}
-	if len(libs) != 1 || libs[0].Name != "Comics" {
-		t.Fatalf("unexpected libraries: %+v", libs)
+	err = c.Authenticate(context.Background())
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "wrong-secret-key") {
+		t.Error("error holds the API key")
 	}
 }
 
+// roundTripFunc is a function that serves as an [http.RoundTripper].
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+// RoundTrip calls f.
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestKeyStaysInHeader checks that a request carries the key once, in its header, and no session token.
+func TestKeyStaysInHeader(t *testing.T) {
+	t.Parallel()
+
+	requests := make(chan http.Header, 1)
+	uris := make(chan string, 1)
+	c := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Header.Clone()
+		uris <- r.URL.RequestURI()
+		_, _ = w.Write([]byte("[]"))
+	})
+	if _, err := c.GetLibraries(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	header := <-requests
+	if got := header.Get("X-Api-Key"); got != "test-api-key" {
+		t.Errorf("X-Api-Key = %q, want the key", got)
+	}
+	if got := header.Get("Authorization"); got != "" {
+		t.Errorf("Authorization = %q, want none", got)
+	}
+	if strings.Contains(<-uris, "test-api-key") {
+		t.Error("URL holds the API key")
+	}
+}
+
+// TestGetLibraries checks the route and that the first folder becomes the path.
 func TestGetLibraries(t *testing.T) {
 	t.Parallel()
 
-	c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode([]Library{{ID: 1, Name: "Comics"}, {ID: 2, Name: "Manga"}})
-	})
-
-	libs, err := c.GetLibraries(context.Background())
+	libs, err := newTestServer(t, kavitaHandler).GetLibraries(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(libs) != 2 || libs[0].Name != "Comics" {
-		t.Fatalf("unexpected libraries: %+v", libs)
+	want := []Library{{ID: 1, Name: "Library one", FolderPath: "/data/one"}, {ID: 2, Name: "Library two"}}
+	if !slices.Equal(libs, want) {
+		t.Errorf("libraries = %+v, want %+v", libs, want)
 	}
 }
 
+// TestGetLibrary checks that the ID goes into the query, where Kavita reads it.
 func TestGetLibrary(t *testing.T) {
 	t.Parallel()
 
-	c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(Library{ID: 1, Name: "Manga"})
-	})
-
-	lib, err := c.GetLibrary(context.Background(), 1)
+	lib, err := newTestServer(t, kavitaHandler).GetLibrary(context.Background(), 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lib.Name != "Manga" {
-		t.Fatalf("unexpected library: %+v", lib)
+	if want := (Library{ID: 2, Name: "Library two", FolderPath: "/data/two"}); *lib != want {
+		t.Errorf("library = %+v, want %+v", *lib, want)
+	}
+}
+
+// TestUnknownID checks that the empty 204 answer of Kavita for an unknown ID is an error.
+func TestUnknownID(t *testing.T) {
+	t.Parallel()
+
+	// Why: the status depends on the version of Kavita and on whether the user is an admin.
+	for _, status := range []int{http.StatusNoContent, http.StatusNotFound} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+			_, libErr := c.GetLibrary(context.Background(), 99)
+			_, seriesErr := c.GetOneSeries(context.Background(), 99)
+			_, chapterErr := c.GetChapter(context.Background(), 99)
+			for _, err := range []error{libErr, seriesErr, chapterErr} {
+				var apiErr *APIError
+				if !errors.As(err, &apiErr) || apiErr.StatusCode != status {
+					t.Errorf("err = %v, want an APIError with status %d", err, status)
+				} else if apiErr.Body != "" {
+					t.Errorf("Body = %q, want the empty body of the answer", apiErr.Body)
+				}
+			}
+		})
+	}
+}
+
+// TestGetVolumesUnknownID checks both answers of Kavita for an unknown series: an empty list and status 404.
+func TestGetVolumesUnknownID(t *testing.T) {
+	t.Parallel()
+
+	empty := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("[]")) })
+	if vols, err := empty.GetVolumes(context.Background(), 99); err != nil || len(vols) != 0 {
+		t.Errorf("GetVolumes = %v, %v, want an empty list", vols, err)
+	}
+	refused := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	_, err := refused.GetVolumes(context.Background(), 99)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound {
+		t.Errorf("err = %v, want an APIError with status 404", err)
+	}
+}
+
+// TestRowErrors checks that the methods that convert rows pass on a refusal.
+func TestRowErrors(t *testing.T) {
+	t.Parallel()
+
+	c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) })
+	ctx := context.Background()
+	calls := map[string]func() error{
+		"GetLibraries":  func() error { _, err := c.GetLibraries(ctx); return err },
+		"GetLibrary":    func() error { _, err := c.GetLibrary(ctx, 2); return err },
+		"GetServerInfo": func() error { _, err := c.GetServerInfo(ctx); return err },
+		"Search":        func() error { _, err := c.Search(ctx, "Planted"); return err },
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var apiErr *APIError
+			if err := call(); !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusForbidden {
+				t.Errorf("err = %v, want an APIError with status 403", err)
+			}
+		})
 	}
 }
 
@@ -153,8 +227,8 @@ func TestScanLibrary(t *testing.T) {
 	}
 }
 
-// filterSeries answers POST /api/Series/v2 as SeriesRepository.ApplyLibraryFilter does:
-// it keeps the libraries named by an Equal statement on the Libraries field, and all series without one.
+// filterSeries answers POST /api/Series/v2 for filters that hold only Equal statements on the Libraries field.
+// Without a statement it returns all series, as Kavita does.
 func filterSeries(t *testing.T, stored []Series) http.HandlerFunc {
 	t.Helper()
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -174,6 +248,7 @@ func filterSeries(t *testing.T, stored []Series) http.HandlerFunc {
 }
 
 // matchesLibrary reports whether every statement asks for the library with the given ID.
+// It rejects any other statement; Kavita would apply the filter of that field instead.
 func matchesLibrary(statements []map[string]any, libraryID int) bool {
 	for _, s := range statements {
 		if s["field"] != 19.0 || s["comparison"] != 0.0 || s["value"] != strconv.Itoa(libraryID) {
@@ -319,18 +394,15 @@ func TestGetCollections(t *testing.T) {
 	}
 }
 
+// TestGetReadingLists checks the route of the reading lists.
 func TestGetReadingLists(t *testing.T) {
 	t.Parallel()
 
-	c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode([]ReadingList{{ID: 1, Title: "To Read"}})
-	})
-
-	rls, err := c.GetReadingLists(context.Background())
+	rls, err := newTestServer(t, kavitaHandler).GetReadingLists(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rls) != 1 || rls[0].Title != "To Read" {
+	if len(rls) != 1 || rls[0].Title != "Planted list" {
 		t.Fatalf("unexpected reading lists: %+v", rls)
 	}
 }
@@ -351,58 +423,60 @@ func TestGetUsers(t *testing.T) {
 	}
 }
 
+// TestGetServerInfo checks the route and that kavitaVersion becomes the version.
 func TestGetServerInfo(t *testing.T) {
 	t.Parallel()
 
-	c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(ServerInfo{Version: "0.7.0", Os: "linux"})
-	})
-
-	info, err := c.GetServerInfo(context.Background())
+	info, err := newTestServer(t, kavitaHandler).GetServerInfo(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Version != "0.7.0" {
-		t.Fatalf("unexpected server info: %+v", info)
+	if want := (ServerInfo{Version: "0.9.2.0", InstallID: "fab505f9"}); *info != want {
+		t.Errorf("server info = %+v, want %+v", *info, want)
 	}
 }
 
+// TestSearch checks that a series in the result keeps its ID.
 func TestSearch(t *testing.T) {
 	t.Parallel()
 
-	c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(SearchResult{
-			Series: []Series{{ID: 1, Name: "Bleach"}},
-		})
-	})
-
-	sr, err := c.Search(context.Background(), "Bleach")
+	sr, err := newTestServer(t, kavitaHandler).Search(context.Background(), "Planted")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sr.Series) != 1 || sr.Series[0].Name != "Bleach" {
-		t.Fatalf("unexpected search result: %+v", sr)
+	if len(sr.Series) != 1 || sr.Series[0].ID != 7 || sr.Series[0].Name != "Planted Alpha" || sr.Series[0].LibraryID != 1 {
+		t.Errorf("series = %+v, want Planted Alpha with ID 7", sr.Series)
+	}
+	if len(sr.ReadingLists) != 1 || sr.ReadingLists[0].ID != 1 {
+		t.Errorf("reading lists = %+v, want one with ID 1", sr.ReadingLists)
 	}
 }
 
+// TestAPIError checks the status code, body and text of an APIError with and without a body.
 func TestAPIError(t *testing.T) {
 	t.Parallel()
 
-	c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-	})
-
-	_, err := c.GetLibraries(context.Background())
-	if err == nil {
-		t.Fatal("expected error")
-	}
-
-	var apiErr *APIError
-	if !errors.As(err, &apiErr) {
-		t.Fatalf("expected *APIError, got %T", err)
-	}
-	if apiErr.StatusCode != http.StatusForbidden {
-		t.Fatalf("unexpected status code: %d", apiErr.StatusCode)
+	for name, tc := range map[string]struct {
+		body, want string
+	}{
+		"with body":  {"forbidden", "kavita: 403 Forbidden: forbidden"},
+		"empty body": {"", "kavita: 403 Forbidden"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			_, err := c.GetLibraries(context.Background())
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusForbidden {
+				t.Fatalf("err = %v, want an APIError with status 403", err)
+			}
+			if apiErr.Body != tc.body || apiErr.Error() != tc.want {
+				t.Errorf("Body = %q, Error() = %q, want %q and %q", apiErr.Body, apiErr.Error(), tc.body, tc.want)
+			}
+		})
 	}
 }
 
@@ -434,7 +508,6 @@ func TestWithUserAgent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	c.token = "t"
 	if _, err := c.GetLibraries(context.Background()); err != nil {
 		t.Fatal(err)
 	}
