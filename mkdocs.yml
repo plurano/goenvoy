@@ -56,6 +56,7 @@ nav:
       - "ADR-0007 — OAuth2 flow helpers — device / auth-code / PKCE / refresh": adr/0007-oauth2-flows.md
       - "ADR-0008 — JSON-RPC / XML-RPC / GraphQL clients use the same patterns": adr/0008-non-rest-wire-protocols.md
       - "ADR-0009 — Drop committed replace ../ directives in favour of go.work": adr/0009-local-replace-directives.md
+      - "ADR-0100 — Established parsers for repository checks": adr/0100-parsers-for-repository-checks.md
       - Template: adr/0000-template.md
   - Upstream API notes:
       - anime:
