@@ -41,26 +41,11 @@ private predicate writesText(DataFlow::Node text, Field f, DataFlow::Node base, 
   )
 }
 
-/**
- * Holds if `text` is written as the user name (`part` 0) or the password (`part` 1) of the URL
- * `base`, and `after` is `base` with it.
- */
-private predicate writesUserinfo(
-  DataFlow::Node text, int part, DataFlow::Node base, DataFlow::Node after
-) {
-  exists(Field f, DataFlow::CallNode user, DataFlow::Node stored |
-    DataFlow::localFlow(user, stored)
-  |
-    f.hasQualifiedName("net/url", "URL", "User") and
-    writesText(stored, f, base, after) and
-    user.getTarget().hasQualifiedName("net/url", ["User", "UserPassword"]) and
-    text = user.getArgument(part)
+/** Holds if `made` is the user part of a URL with the password `text`. */
+predicate makesPassword(DataFlow::Node text, DataFlow::Node made) {
+  exists(DataFlow::CallNode call | call.getTarget().hasQualifiedName("net/url", "UserPassword") |
+    text = call.getArgument(1) and made = call.getResult()
   )
-}
-
-/** Holds if `text` is written as the password of a URL, and `after` is that URL. */
-predicate writesPassword(DataFlow::Node text, DataFlow::Node after) {
-  writesUserinfo(text, 1, _, after)
 }
 
 /** Holds if `t` is `url.URL` or a pointer to it. */
@@ -69,15 +54,15 @@ predicate isUrl(Type t) {
   t.(PointerType).getBaseType().hasQualifiedName("net/url", "URL")
 }
 
-/** Holds if `text` is written to a part of the URL `base` that the error of Do repeats. */
-private predicate writesUrl(DataFlow::Node text, DataFlow::Node base) {
-  exists(Field f, string name | f.hasQualifiedName("net/url", "URL", name) |
-    name = ["Fragment", "Host", "Opaque", "Path", "RawFragment", "RawPath", "RawQuery", "Scheme"] and
+/** Holds if `text` is written to the part `name` of the URL `base`, which the error of Do repeats. */
+private predicate writesUrl(DataFlow::Node text, string name, DataFlow::Node base) {
+  exists(Field f | f.hasQualifiedName("net/url", "URL", name) |
+    name =
+      [
+        "Fragment", "Host", "Opaque", "Path", "RawFragment", "RawPath", "RawQuery", "Scheme", "User"
+      ] and
     writesText(text, f, base, _)
   )
-  or
-  // Why: the error hides the password, but not the user name
-  writesUserinfo(text, 0, base, _)
 }
 
 /** Holds if a write puts `text` into the URL of `request`. */
@@ -87,7 +72,7 @@ predicate writesRequestUrl(DataFlow::Node text, DataFlow::Node request) {
     or
     exists(DataFlow::FieldReadNode url, DataFlow::Node base |
       url.getField() = f and
-      writesUrl(text, base) and
+      writesUrl(text, _, base) and
       DataFlow::localFlow(url, base) and
       request.(DataFlow::PostUpdateNode).getPreUpdateNode() = valueBehind(url.getBase())
     )
@@ -141,10 +126,14 @@ private predicate setsQueryValue(DataFlow::Node text, DataFlow::Node after) {
 
 /** Holds if text in `pred` is part of the text in `succ`. */
 predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
-  taintOnlyStep(pred, succ)
-  or
-  // Why: a read of another field stays silent, so only the user name marks the whole URL
-  writesUserinfo(pred, 0, _, succ)
+  taintOnlyStep(pred, succ) and
+  // Why: the error hides a password, but not the user name; the steps of the library inside the
+  // function do not tell them apart
+  not makesPassword(pred, succ) and
+  not pred.(DataFlowPrivate::FlowSummaryNode)
+      .getSummarizedCallable()
+      .asFunction()
+      .hasQualifiedName("net/url", "UserPassword")
   or
   setsQueryValue(pred, succ)
   or
@@ -177,6 +166,21 @@ private predicate keepsFirstArgument(Function f) {
   f.hasQualifiedName("strings", ["TrimRight", "TrimSpace", "TrimSuffix"])
 }
 
+/** Holds if `call` resolves a full URL, visible in the same function, which takes nothing from the base. */
+private predicate resolvesFullUrl(DataFlow::MethodCallNode call) {
+  call.getTarget().hasQualifiedName("net/url", "URL", "ResolveReference") and
+  exists(Write write, Field host, DataFlow::Node literal, DataFlow::AddressOperationNode made |
+    host.hasQualifiedName("net/url", "URL", "Host") and
+    write.writesField(literal, host, _) and
+    made.getOperand() = literal and
+    literal.asExpr() instanceof StructLit and
+    DataFlow::localFlow(made, call.getArgument(0))
+  )
+  or
+  call.getTarget().hasQualifiedName("net/url", "URL", "Parse") and
+  call.getArgument(0).getStringValue().regexpMatch("([A-Za-z][A-Za-z0-9+.-]*:)?//.*")
+}
+
 /**
  * Holds if `succ` is a URL or text that begins with the URL or URL text `pred`. The error of Do
  * hides a password there, and nowhere else, so each step that is not listed here exposes it.
@@ -187,7 +191,13 @@ predicate keepsUrlStart(DataFlow::Node pred, DataFlow::Node succ) {
     call.getCalleeName() = "String"
     or
     call.getTarget()
-        .hasQualifiedName("net/url", "URL", ["JoinPath", "MarshalBinary", "Parse", "ResolveReference"])
+        .hasQualifiedName("net/url", "URL", ["JoinPath", "MarshalBinary", "Parse", "ResolveReference"]) and
+    not resolvesFullUrl(call)
+  )
+  or
+  // Why: a full URL as the reference takes the place of the base URL
+  exists(DataFlow::MethodCallNode call | pred = call.getArgument(0) and succ = call.getResult(0) |
+    call.getTarget().hasQualifiedName("net/url", "URL", ["Parse", "ResolveReference"])
   )
   or
   exists(DataFlow::CallNode call | succ = call.getResult(0) |
@@ -221,13 +231,18 @@ predicate exposesUrl(DataFlow::Node pred, DataFlow::Node succ) {
   not exists(Function f | f = pred.(DataFlowPrivate::FlowSummaryNode).getSummarizedCallable().asFunction() |
     keepsFirstArgument(f) or
     f.hasQualifiedName("fmt", ["Sprint", "Sprintf", "Sprintln"]) or
-    f.(Method).getName() = "String"
+    f.(Method).hasQualifiedName("net/url", "URL", "Parse") or
+    f.(Method).hasQualifiedName("net/url", "Userinfo", "Username")
   ) and
   // Why: the other methods and fields of a URL, such as `RequestURI`, leave the password out
-  (isUrl(pred.getType()) implies isFormatted(pred))
+  (isUrl(pred.getType()) implies isFormatted(pred)) and
+  // Why: the user name leaves the password out
+  not exists(DataFlow::MethodCallNode call | pred = call.getReceiver() |
+    call.getTarget().hasQualifiedName("net/url", "Userinfo", "Username")
+  )
   or
   // Why: a part of another URL; the write keeps the fields apart, so the text changes before it
-  writesUrl(succ, _) and pred = succ
+  exists(string name | writesUrl(succ, name, _) and name != "User") and pred = succ
 }
 
 /**

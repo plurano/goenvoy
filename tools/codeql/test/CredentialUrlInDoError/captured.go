@@ -357,3 +357,11 @@ func (c *keyClient) urlValueReplacedInClosure(ctx context.Context) error {
 	reset()
 	return c.sendTo(ctx, u.String()) // $ SPURIOUS: Alert
 }
+
+// urlPartsInClosure sends, from a closure, only the parts of a URL that do not hold the key.
+func (c *keyClient) urlPartsInClosure(ctx context.Context) (err error) {
+	u := &url.URL{Scheme: "https", Host: "example.org"}
+	u.RawQuery = "key=" + c.apiKey
+	func() { err = c.sendTo(ctx, u.Scheme+"://"+u.Host) }()
+	return err // $ SPURIOUS: Alert
+}

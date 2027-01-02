@@ -102,3 +102,45 @@ func (c *keyClient) unnamedPointerReturned(ctx context.Context) error {
 	var wrapped error = &struct{ error }{error: err}
 	return wrapped // $ Alert
 }
+
+// unnamedVariableLogged logs a variable of an unnamed struct type that got the Do error later.
+func (c *keyClient) unnamedVariableLogged(ctx context.Context) {
+	_, err := c.http.Do(c.request(ctx))
+	var s struct {
+		summaryBase
+		UniqueVariableFailure error
+	}
+	s.UniqueVariableFailure = err
+	var held summary = s
+	log.Print(held) // $ Alert
+}
+
+// unnamedNewLogged logs a pointer to an unnamed struct made with new.
+func (c *keyClient) unnamedNewLogged(ctx context.Context) {
+	_, err := c.http.Do(c.request(ctx))
+	s := new(struct {
+		summaryBase
+		UniqueNewFailure error
+	})
+	s.UniqueNewFailure = err
+	var held summary = s
+	log.Print(held) // $ Alert
+}
+
+// labelBase gives the structs that embed it no method of summary.
+type labelBase struct{}
+
+// labelledResult is a declared struct with an embedded field, and it does not implement summary.
+type labelledResult struct {
+	labelBase
+	UniqueLabelledFailure error
+}
+
+// otherTypeAsserted logs only a summary, which labelledResult is not.
+func (c *keyClient) otherTypeAsserted(ctx context.Context) {
+	_, err := c.http.Do(c.request(ctx))
+	var v any = labelledResult{UniqueLabelledFailure: err}
+	if s, ok := v.(summary); ok {
+		log.Print(s)
+	}
+}

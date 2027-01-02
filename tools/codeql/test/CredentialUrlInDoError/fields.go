@@ -1736,7 +1736,7 @@ func userPart(name string) *url.Userinfo { return url.User(name) }
 func (c *keyClient) userNameFromHelper(ctx context.Context) error {
 	u := &url.URL{Scheme: "https", Host: "example.org"}
 	u.User = userPart(c.apiKey)
-	return c.sendTo(ctx, u.String()) // $ MISSING: Alert
+	return c.sendTo(ctx, u.String()) // $ Alert
 }
 
 // printedThroughCopy prints the error with a local copy of a package variable.
@@ -1760,7 +1760,7 @@ func (c *keyClient) printedThroughCapturedCopy(ctx context.Context) {
 func (c *keyClient) passwordURLMarshaled(ctx context.Context) error {
 	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
 	b, _ := json.Marshal(u)
-	return c.sendTo(ctx, "https://example.com/?next="+url.QueryEscape(string(b))) // $ SPURIOUS: Alert
+	return c.sendTo(ctx, "https://example.com/?next="+url.QueryEscape(string(b)))
 }
 
 // passwordURLResolved resolves a URL with a password against another one, which keeps its user part.
@@ -1776,4 +1776,105 @@ func (c *keyClient) printedThroughWrittenCopy(ctx context.Context) {
 	show := fmt.Println
 	again := show
 	func() { again(err) }() // $ Alert
+}
+
+// userNameFixed sends a fixed user name from the same helper.
+func (c *keyClient) userNameFixed(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: userPart("me")}
+	return c.sendTo(ctx, u.String())
+}
+
+// userNameOtherParts sends only parts of a URL that leave its user name out.
+func (c *keyClient) userNameOtherParts(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.User(c.apiKey)}
+	return c.sendTo(ctx, u.Scheme+"://"+u.Host)
+}
+
+// passwordPart returns the user part of a URL with a password.
+func passwordPart(password string) *url.Userinfo { return url.UserPassword("user", password) }
+
+// passwordFromHelper sends the key as the password in a user part that a helper made.
+func (c *keyClient) passwordFromHelper(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: passwordPart(c.apiKey)}
+	return c.sendTo(ctx, u.String())
+}
+
+// passwordFromHelperInQuery puts the text of a URL with such a password into the query.
+func (c *keyClient) passwordFromHelperInQuery(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: passwordPart(c.apiKey)}
+	return c.sendTo(ctx, "https://example.com/?next="+u.String()) // $ Alert
+}
+
+// userinfo returns the user part with the key as the password.
+func (c *keyClient) userinfo() *url.Userinfo { return url.UserPassword("user", c.apiKey) }
+
+// passwordFromMethodInQuery puts a URL whose password a method reads from the client into the query.
+func (c *keyClient) passwordFromMethodInQuery(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: c.userinfo()}
+	return c.sendTo(ctx, "https://example.com/?next="+u.String()) // $ Alert
+}
+
+// userNameBesidePassword sends only the user name that stands beside the key.
+func (c *keyClient) userNameBesidePassword(ctx context.Context) error {
+	return c.sendTo(ctx, "https://example.com/?user="+url.UserPassword("user", c.apiKey).Username())
+}
+
+// passwordURLResolvedInQuery puts such a resolved URL into the query.
+func (c *keyClient) passwordURLResolvedInQuery(ctx context.Context) error {
+	base := &url.URL{Scheme: "https", Host: "example.com"}
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	return c.sendTo(ctx, "https://example.com/?next="+base.ResolveReference(u).String()) // $ Alert
+}
+
+// passwordURLParsedByBase parses the text of a URL with a password with the method of another one.
+func (c *keyClient) passwordURLParsedByBase(ctx context.Context) error {
+	base := &url.URL{Scheme: "https", Host: "example.com"}
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	v, _ := base.Parse(u.String())
+	return c.sendTo(ctx, v.String())
+}
+
+// passwordURLParsedByBaseInQuery puts such a parsed URL into the query.
+func (c *keyClient) passwordURLParsedByBaseInQuery(ctx context.Context) error {
+	base := &url.URL{Scheme: "https", Host: "example.com"}
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	v, _ := base.Parse(u.String())
+	return c.sendTo(ctx, "https://example.com/?next="+v.String()) // $ Alert
+}
+
+// embeddedURL gets the method String from the URL in it.
+type embeddedURL struct{ *url.URL }
+
+// embeddedURLStringer sends a URL with the key through a struct in an interface.
+func (c *keyClient) embeddedURLStringer(ctx context.Context) error {
+	var s fmt.Stringer = embeddedURL{&url.URL{Scheme: "https", Host: "example.org", RawQuery: "key=" + c.apiKey}}
+	return c.sendTo(ctx, s.String()) // $ MISSING: Alert
+}
+
+// fullReferenceInQuery resolves a full URL, which takes nothing from the base with the password.
+func (c *keyClient) fullReferenceInQuery(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	v := u.ResolveReference(&url.URL{Scheme: "https", Host: "example.net"})
+	return c.sendTo(ctx, "https://example.com/?next="+v.String())
+}
+
+// fullTextInQuery does the same with the text of a full URL.
+func (c *keyClient) fullTextInQuery(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	v, _ := u.Parse("https://example.net/items")
+	return c.sendTo(ctx, "https://example.com/?next="+v.String())
+}
+
+// pathReferenceInQuery resolves a path, which keeps the password of the base.
+func (c *keyClient) pathReferenceInQuery(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	v := u.ResolveReference(&url.URL{Path: "/items"})
+	return c.sendTo(ctx, "https://example.com/?next="+v.String()) // $ Alert
+}
+
+// pathTextInQuery does the same with the text of a path.
+func (c *keyClient) pathTextInQuery(ctx context.Context) error {
+	u := &url.URL{Scheme: "https", Host: "example.org", User: url.UserPassword("user", c.apiKey)}
+	v, _ := u.Parse("/items")
+	return c.sendTo(ctx, "https://example.com/?next="+v.String()) // $ Alert
 }

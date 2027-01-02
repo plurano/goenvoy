@@ -104,8 +104,6 @@ predicate isPartWritten(Field f) {
 /** Holds if the code writes a value to `f` that an error or a log can repeat. */
 predicate isTextField(Field f) {
   (any(Write w).writesField(_, f, _) or isPartWritten(f)) and
-  // Why: `writesUserinfo` follows the user name and the password, and the error hides only the latter
-  not f.hasQualifiedName("net/url", "URL", "User") and
   not exists(Type t | t = f.getType().getUnderlyingType() |
     t instanceof BoolType or t instanceof NumericType or t instanceof SignatureType
   )
@@ -123,9 +121,10 @@ predicate isUsedType(DefinedType t) {
 /** Holds if `t` accepts a value of any type. */
 predicate isOpen(Type t) { not t.(InterfaceType).hasMethod(_, _) and t instanceof InterfaceType }
 
-/** Holds if the code has a literal of the unnamed struct type `s`, which gets methods from an embedded field. */
+/** Holds if the code names the unnamed struct type `s`, which gets methods from an embedded field. */
 predicate isUnnamedWithMethods(StructType s) {
-  exists(StructLit lit | lit.getType() = s) and s.hasOwnField(_, _, _, true)
+  exists(StructTypeExpr e | e.getType() = s and not e = any(TypeSpec t).getTypeExpr()) and
+  s.hasOwnField(_, _, _, true)
 }
 
 /** Gets a type of the scanned code, or a pointer to one, that can implement the interface `t`. */
@@ -316,7 +315,7 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     or
     predState = TText() and succState = TText() and textStep(pred, succ)
     or
-    predState = TText() and succState = TMasked() and writesPassword(pred, succ)
+    predState = TText() and succState = TMasked() and makesPassword(pred, succ)
     or
     predState = TMasked() and succState = TMasked() and keepsUrlStart(pred, succ)
     or
