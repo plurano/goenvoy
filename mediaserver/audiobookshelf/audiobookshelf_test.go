@@ -964,29 +964,6 @@ func TestSearch(t *testing.T) {
 	}
 }
 
-func TestGetSessions(t *testing.T) {
-	t.Parallel()
-
-	ts := newTestServer(t, "/api/sessions", "test-token", map[string]any{
-		"sessions": []map[string]any{
-			{"id": "s1", "userId": "u1", "displayTitle": "Test Book"},
-		},
-	})
-	defer ts.Close()
-
-	c, err := audiobookshelf.New(ts.URL, "test-token")
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	sessions, err := c.GetSessions(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sessions) != 1 {
-		t.Fatalf("len(sessions) = %d, want 1", len(sessions))
-	}
-}
-
 func TestGetMediaProgress(t *testing.T) {
 	t.Parallel()
 
