@@ -12,7 +12,7 @@
 
 - Every request: header `X-Api-Key: <key>`. Server >= 0.8.9 only; 0.8.8 and older -> 401. No session, no token.
 - `Authenticate` = optional key check, `GET /api/Account`; needs `id` > 0 in the answer (proxy login page with 200 -> error).
-- Redirect to other scheme, host or port -> error (`keepOrigin`), also with `WithHTTPClient`: `net/http` copies `X-Api-Key` to every target. Same origin -> policy of the custom client.
+- Redirect to other scheme, host or port -> error (`keepOrigin`), also with `WithHTTPClient`: `net/http` copies `X-Api-Key` to every target. Same origin -> custom client policy; max 10, target re-checked after custom policy.
 - Options compared: `POST /api/Plugin/authenticate?apiKey=&pluginName=` works on all versions, but key in URL -> access logs + error texts; JSON body -> 400 (`apiKey`, `pluginName` = query fields). Header picked.
 
 ## Routes, fields

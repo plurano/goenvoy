@@ -208,8 +208,8 @@ func TestRowErrors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var apiErr *APIError
-			if err := call(); !errors.As(err, &apiErr) {
-				t.Errorf("err = %v, want an APIError", err)
+			if err := call(); !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusForbidden {
+				t.Errorf("err = %v, want an APIError with status 403", err)
 			}
 		})
 	}
@@ -452,24 +452,31 @@ func TestSearch(t *testing.T) {
 	}
 }
 
+// TestAPIError checks the status code, body and text of an APIError with and without a body.
 func TestAPIError(t *testing.T) {
 	t.Parallel()
 
-	c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-	})
-
-	_, err := c.GetLibraries(context.Background())
-	if err == nil {
-		t.Fatal("expected error")
-	}
-
-	var apiErr *APIError
-	if !errors.As(err, &apiErr) {
-		t.Fatalf("expected *APIError, got %T", err)
-	}
-	if apiErr.StatusCode != http.StatusForbidden {
-		t.Fatalf("unexpected status code: %d", apiErr.StatusCode)
+	for name, tc := range map[string]struct {
+		body, want string
+	}{
+		"with body":  {"forbidden", "kavita: 403 Forbidden: forbidden"},
+		"empty body": {"", "kavita: 403 Forbidden"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			_, err := c.GetLibraries(context.Background())
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusForbidden {
+				t.Fatalf("err = %v, want an APIError with status 403", err)
+			}
+			if apiErr.Body != tc.body || apiErr.Error() != tc.want {
+				t.Errorf("Body = %q, Error() = %q, want %q and %q", apiErr.Body, apiErr.Error(), tc.body, tc.want)
+			}
+		})
 	}
 }
 

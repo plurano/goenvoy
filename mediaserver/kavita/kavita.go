@@ -32,7 +32,8 @@ type Client struct {
 type Option func(*Client)
 
 // WithHTTPClient sets a custom HTTP client.
-// Its CheckRedirect decides only on redirects to the scheme and host of the base URL; all others fail.
+// Its CheckRedirect decides only on redirects to the scheme and host of the base URL, and a changed target is checked too;
+// all others fail, and redirects stop after 10.
 func WithHTTPClient(c *http.Client) Option {
 	return func(cl *Client) { cl.http = c }
 }
@@ -125,19 +126,27 @@ func (c *Client) do(ctx context.Context, method, path string, body, v any) error
 }
 
 // keepOrigin returns a copy of hc that refuses redirects to another scheme or host.
-// Redirects within the origin follow the policy of hc.
+// Redirects within the origin follow the policy of hc, up to maxRedirects.
 func keepOrigin(hc *http.Client) *http.Client {
 	kept := *hc
 	kept.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		// Why: net/http copies X-Api-Key to every redirect target, unlike Authorization.
-		if origin(req.URL) != origin(via[0].URL) {
+		base := origin(via[0].URL)
+		if origin(req.URL) != base {
 			return errors.New("redirect to another scheme or host refused")
-		}
-		if hc.CheckRedirect != nil {
-			return hc.CheckRedirect(req, via)
 		}
 		if len(via) >= maxRedirects {
 			return fmt.Errorf("stopped after %d redirects", maxRedirects)
+		}
+		if hc.CheckRedirect == nil {
+			return nil
+		}
+		if err := hc.CheckRedirect(req, via); err != nil {
+			return err //nolint:wrapcheck // net/http compares http.ErrUseLastResponse with ==
+		}
+		// Why: hc.CheckRedirect can change req.URL.
+		if origin(req.URL) != base {
+			return errors.New("redirect to another scheme or host refused")
 		}
 		return nil
 	}
@@ -149,15 +158,20 @@ func origin(u *url.URL) string {
 	port := u.Port()
 	if port == "" {
 		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	} else if n, err := strconv.Atoi(port); err == nil {
+		port = strconv.Itoa(n)
 	}
-	// Why: strings.ToLower also turns letters such as U+0130 into ASCII ones, but net/http dials another host for them.
-	host := strings.Map(func(r rune) rune {
-		if 'A' <= r && r <= 'Z' {
-			return r + 'a' - 'A'
+	// Why: strings.ToLower turns letters such as U+0130 into ASCII, strings.Map turns invalid UTF-8 into U+FFFD, and IPv6 zones after '%' keep case.
+	host := []byte(u.Hostname())
+	for i, b := range host {
+		if b == '%' {
+			break
 		}
-		return r
-	}, u.Hostname())
-	return u.Scheme + "://" + host + ":" + port
+		if 'A' <= b && b <= 'Z' {
+			host[i] = b + 'a' - 'A'
+		}
+	}
+	return u.Scheme + "://" + string(host) + ":" + port
 }
 
 // send sends a request with the API key in its header. The caller closes the body.
