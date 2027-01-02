@@ -3,6 +3,7 @@ package kavita
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -74,6 +75,26 @@ func assertRedirectRefused(t *testing.T, baseURL string, hc *http.Client) {
 	}
 }
 
+// TestRedirectToLookalikeHost checks that a host name that only Unicode lower-casing makes equal gets no request.
+func TestRedirectToLookalikeHost(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.RedirectHandler("http://kav%C4%B0ta.test/x", http.StatusTemporaryRedirect))
+	t.Cleanup(server.Close)
+	var dialed []string
+	hc := &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			dialed = append(dialed, addr)
+			return new(net.Dialer).DialContext(ctx, network, server.Listener.Addr().String())
+		},
+	}}
+	assertRedirectRefused(t, "http://kavita.test", hc)
+	if len(dialed) != 1 || dialed[0] != "kavita.test:80" {
+		t.Errorf("dialed %v, want only kavita.test:80", dialed)
+	}
+}
+
 // TestRedirectWithinOrigin checks that a redirect on the same server works and that an endless one stops.
 func TestRedirectWithinOrigin(t *testing.T) {
 	t.Parallel()
@@ -87,7 +108,7 @@ func TestRedirectWithinOrigin(t *testing.T) {
 			_, _ = w.Write([]byte("[]"))
 		default:
 			endless.Add(1)
-			http.Redirect(w, r, r.URL.Path, http.StatusFound)
+			http.Redirect(w, r, "/endless", http.StatusFound)
 		}
 	})
 	if _, err := c.GetLibraries(context.Background()); err != nil {
@@ -133,6 +154,9 @@ func TestOrigin(t *testing.T) {
 		{"http://kavita.test:5000", "https://kavita.test:5000", false},
 		{"https://kavita.test", "https://kavita.test.example", false},
 		{"http://kavita.test:5000", "http://kavita.test:5001", false},
+		{"http://kavita.test", "http://kav%C4%B0ta.test", false},
+		{"http://kavita.test", "http://kav\u0130ta.test", false},
+		{"http://kav\u00efta.test", "http://KAV\u00efTA.test", true},
 	} {
 		a, errA := url.Parse(tc.a)
 		b, errB := url.Parse(tc.b)

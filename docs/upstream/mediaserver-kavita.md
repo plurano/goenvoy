@@ -30,7 +30,7 @@ The client refuses a redirect to another scheme, host or port, because Go would 
 
 ## What each method gets, by role and version
 
-Measured with version 0.8.9 and 0.9.2, once with the key of an admin and once with the key of a normal user who can access one of two libraries. A status outside the 2xx range, and 204, become an `APIError`. An empty list is no error.
+Measured with version 0.8.9 and 0.9.2, once with the key of an admin and once with the key of a normal user who can access one of two libraries. A status outside the 2xx range becomes an `APIError`, and so does 204 where the method returns data. An empty list is no error.
 
 | Method | Admin | Normal user, 0.8.9 | Normal user, 0.9.2 |
 | :--- | :--- | :--- | :--- |

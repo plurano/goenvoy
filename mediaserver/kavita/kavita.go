@@ -150,7 +150,14 @@ func origin(u *url.URL) string {
 	if port == "" {
 		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
 	}
-	return u.Scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
+	// Why: strings.ToLower also turns letters such as U+0130 into ASCII ones, but net/http dials another host for them.
+	host := strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, u.Hostname())
+	return u.Scheme + "://" + host + ":" + port
 }
 
 // send sends a request with the API key in its header. The caller closes the body.
@@ -201,7 +208,8 @@ func (c *Client) GetLibraries(ctx context.Context) ([]Library, error) {
 // GetLibrary returns a single library by ID.
 // Kavita 0.8.9 answers only admins and gives other users status 403.
 // Kavita 0.9 leaves FolderPath and LastScanned empty for users who are not admins.
-// For an unknown ID it returns an [APIError] with the status of the server: 204, or 404 for such users on 0.9.
+// For an unknown ID it returns an [APIError] with the status of the server:
+// 204 for admins; for other users 403 on 0.8.9 and 404 on 0.9.
 func (c *Client) GetLibrary(ctx context.Context, id int) (*Library, error) {
 	var row libraryRow
 	if err := c.do(ctx, http.MethodGet, "/api/Library?libraryId="+strconv.Itoa(id), nil, &row); err != nil {
