@@ -90,14 +90,9 @@ jobs:
           MOD: ${{ steps.tag.outputs.module }}
           VER: ${{ steps.tag.outputs.version }}
         run: |
-          mkdir -p "${GITHUB_WORKSPACE}/dist"
-          BASENAME="$(echo "$MOD" | tr '/' '_')_${VER}_source"
-          TARBALL="${GITHUB_WORKSPACE}/dist/${BASENAME}.tar.gz"
-          (cd "${MOD}" && \
-             find . -type f -not -path './coverage.out' -not -name '*.out' \
-             | sort | LC_ALL=C tar --owner=0 --group=0 --numeric-owner \
-             --mtime='@0' --sort=name --no-recursion -czf "${TARBALL}" -T - )
-          (cd "${GITHUB_WORKSPACE}/dist" && sha256sum "${BASENAME}.tar.gz" > "${BASENAME}.checksums.txt")
+          set -euo pipefail
+          # Why: GITHUB_WORKSPACE is the tagged checkout, so the packaged LICENSE comes from the tagged revision.
+          BASENAME="$(bash .release-tools/tools/release-package.sh "$GITHUB_WORKSPACE" "$MOD" "$VER" "${GITHUB_WORKSPACE}/dist")"
           echo "basename=${BASENAME}" >> "$GITHUB_OUTPUT"
 
       - name: SBOM (syft → SPDX)
