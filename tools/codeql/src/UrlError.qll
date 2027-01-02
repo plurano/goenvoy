@@ -40,19 +40,100 @@ private predicate writesText(DataFlow::Node text, Field f, DataFlow::Node base, 
   )
 }
 
-/** Holds if `text` is written to a part of the URL `base` that the error of Do repeats. */
-private predicate writesUrl(DataFlow::Node text, DataFlow::Node base, DataFlow::Node after) {
-  exists(Field f, string name | f.hasQualifiedName("net/url", "URL", name) |
-    name = ["Fragment", "Host", "Opaque", "Path", "RawPath", "RawQuery"] and
-    writesText(text, f, base, after)
-    or
-    // Why: the error hides the password, but not the user name
-    exists(DataFlow::CallNode user, DataFlow::Node stored | DataFlow::localFlow(user, stored) |
-      name = "User" and
-      writesText(stored, f, base, after) and
-      user.getTarget().hasQualifiedName("net/url", ["User", "UserPassword"]) and
-      text = user.getArgument(0)
+/** Holds if `text` is written at `at` as the user name of the URL `base`, and `after` is `base` with it. */
+private predicate writesUserName(
+  DataFlow::Node text, DataFlow::Node base, DataFlow::Node after, IR::Instruction at
+) {
+  exists(Field f, DataFlow::CallNode user, DataFlow::Node stored |
+    DataFlow::localFlow(user, stored)
+  |
+    f.hasQualifiedName("net/url", "URL", "User") and
+    writesText(stored, f, base, after) and
+    at.(IR::WriteInstruction).writesField(_, f, stored.asInstruction()) and
+    user.getTarget().hasQualifiedName("net/url", ["User", "UserPassword"]) and
+    text = user.getArgument(0)
+  )
+}
+
+/** Holds if `url` is read from or written to the `URL` field of `request`. */
+private predicate hasRequestUrl(DataFlow::Node request, DataFlow::Node url) {
+  exists(Field f | f.hasQualifiedName("net/http", "Request", "URL") |
+    exists(DataFlow::FieldReadNode read |
+      read = url and read.getField() = f and request = valueBehind(read.getBase())
     )
+    or
+    exists(DataFlow::Node base, DataFlow::Node after |
+      writesText(url, f, base, after) and request = [base, after]
+    )
+  )
+}
+
+/** Holds if `p` is a parameter whose URL fields a write changes. */
+private predicate writesUrlParam(DataFlow::ParameterNode p) {
+  exists(DataFlow::Node base | DataFlow::localFlow(p, base) | writesUrl(_, base, _))
+}
+
+/** Holds if `text` is written at `at` to a part of the URL `base` that the error of Do repeats. */
+private predicate writesUrl(DataFlow::Node text, DataFlow::Node base, IR::Instruction at) {
+  // Why: a RawPath or RawFragment is printed only if it encodes the Path or Fragment, whose write counts
+  exists(Field f |
+    f.hasQualifiedName("net/url", "URL", ["Fragment", "Host", "Opaque", "Path", "RawQuery", "Scheme"]) and
+    writesText(text, f, base, _) and
+    at.(IR::WriteInstruction).writesField(_, f, text.asInstruction())
+  )
+  or
+  // Why: the error hides the password, but not the user name
+  writesUserName(text, base, _, at)
+  or
+  exists(DataFlow::CallNode call, DataFlow::ParameterNode p, DataFlow::ArgumentNode arg |
+    writesUrlParam(p) and
+    p.getRoot() = call.getACallee() and
+    call = arg.getCall() and
+    base = call.getArgument(p.getPosition()) and
+    base = [arg, arg.getACorrespondingSyntacticArgument()] and
+    text.(DataFlow::PostUpdateNode).getPreUpdateNode() = [arg, base] and
+    at = call.asInstruction()
+  )
+}
+
+/** Holds if `text` is written at `at` to a URL linked at `link` to the request variable `v`. */
+private predicate writesUrlOf(
+  DataFlow::Node text, SsaSourceVariable v, ControlFlow::Node link, IR::Instruction at
+) {
+  exists(DataFlow::Node req, DataFlow::Node url, DataFlow::Node base, DataFlow::Node origin |
+    writesUrl(text, base, at) and
+    hasRequestUrl(req, url) and
+    DataFlow::localFlow(origin, url) and
+    DataFlow::localFlow(origin, base)
+  |
+    req.asExpr() = v.getAReference() and link = req.asInstruction()
+    or
+    exists(IR::WriteInstruction w | w.writes(v, req.asInstruction()) and link = w)
+  )
+}
+
+/** Holds if control passes from `link` to `node` without replacing `v`, on the way to a URL write. */
+private predicate reachesUrlWrite(
+  SsaSourceVariable v, ControlFlow::Node link, ControlFlow::Node node
+) {
+  writesUrlOf(_, v, link, _) and node = link
+  or
+  exists(ControlFlow::Node previous |
+    reachesUrlWrite(v, link, previous) and keeps(previous, v, node) and not replaces(node, v)
+  )
+}
+
+/** Holds if `text` is written at `at` into the URL held by `v`. */
+private predicate writesCurrentUrl(DataFlow::Node text, SsaSourceVariable v, IR::Instruction at) {
+  exists(ControlFlow::Node link | writesUrlOf(text, v, link, at) and reachesUrlWrite(v, link, at))
+}
+
+/** Holds if control passes from the URL write `at` of `v` to `node` without replacing `v`. */
+private predicate afterUrlWrite(IR::Instruction at, SsaSourceVariable v, ControlFlow::Node node) {
+  writesCurrentUrl(_, v, at) and keeps(at, v, node) and not replaces(node, v)
+  or
+  exists(ControlFlow::Node previous |
+    afterUrlWrite(at, v, previous) and keeps(previous, v, node) and not replaces(node, v)
   )
 }
 
@@ -61,11 +142,23 @@ predicate writesRequestUrl(DataFlow::Node text, DataFlow::Node request) {
   exists(Field f | f.hasQualifiedName("net/http", "Request", "URL") |
     writesText(text, f, _, request)
     or
-    exists(DataFlow::FieldReadNode url, DataFlow::Node base |
+    exists(DataFlow::FieldReadNode url |
       url.getField() = f and
-      writesUrl(text, base, _) and
-      DataFlow::localFlow(url, base) and
+      writesUrl(text, url, _) and
       request.(DataFlow::PostUpdateNode).getPreUpdateNode() = valueBehind(url.getBase())
+    )
+  )
+  or
+  exists(SsaSourceVariable v, IR::Instruction at | writesCurrentUrl(text, v, at) |
+    request.asExpr() = v.getAReference() and
+    afterUrlWrite(at, v, request.asInstruction())
+    or
+    exists(SsaUncertainWrite read, BasicBlock block, int i |
+      read.definesAt(v, block, i) and
+      holdsAfter(at, v, block.getNode(i), _)
+    |
+      DataFlow::localFlowStep(DataFlow::ssaNode(read), request) or
+      nonNilStep(DataFlow::ssaNode(read), request)
     )
   )
 }
@@ -77,11 +170,33 @@ predicate holdsNoText(DataFlow::Node node) {
   )
 }
 
+/**
+ * Holds if `node` has a container or pointer type, other than `*http.Request` or `*url.URL`.
+ */
+predicate isContainer(DataFlow::Node node) {
+  exists(Type t | t = node.getType().getUnderlyingType() |
+    t instanceof StructType
+    or
+    t instanceof ArrayType
+    or
+    t instanceof SliceType
+    or
+    t instanceof MapType
+    or
+    t instanceof ChanType
+    or
+    t instanceof PointerType and
+    not t.(PointerType).getBaseType().hasQualifiedName("net/http", "Request") and
+    not t.(PointerType).getBaseType().hasQualifiedName("net/url", "URL")
+  )
+}
+
 /** Holds if text in `pred` is part of the text in `succ`. */
 predicate textStep(DataFlow::Node pred, DataFlow::Node succ) {
   TaintTracking::localTaintStep(pred, succ)
   or
-  writesUrl(pred, _, succ)
+  // Why: a read of another field stays silent, so only the user name marks the whole URL
+  writesUserName(pred, _, succ, _)
   or
   exists(DataFlow::MethodCallNode call |
     call.getTarget().hasQualifiedName("net/url", "Values", ["Set", "Add"]) and
@@ -184,10 +299,11 @@ predicate nonNilStep(DataFlow::Node pred, DataFlow::Node succ) {
   )
 }
 
-/** Holds if the captured variable `v` is in scope in `f`. */
+/** Holds if the variable `v` is in scope in `f`. */
 private predicate sees(FuncDef f, SsaSourceVariable v) {
-  v.isCaptured() and
-  (f = v.getDeclaringFunction() or sees(f.(FuncLit).getEnclosingFunction(), v))
+  f = v.getDeclaringFunction()
+  or
+  v.isCaptured() and sees(f.(FuncLit).getEnclosingFunction(), v)
 }
 
 /** Holds if control passes from `node` to `succ` without a write of `v` or a sign that it is nil. */
@@ -294,6 +410,25 @@ private predicate replaces(ControlFlow::Node node, SsaSourceVariable v) {
   )
 }
 
+/** Holds if `pred` sets or updates the captured variable `v` at `write`. */
+private predicate updatesCaptured(DataFlow::Node pred, SsaSourceVariable v, IR::Instruction write) {
+  v.isCaptured() and
+  (
+    exists(SsaExplicitWrite def |
+      v = def.getSourceVariable() and
+      write = def.getDefinition() and
+      // Why: the definition, because a captured parameter has no right-hand side
+      pred = DataFlow::ssaNode(def)
+    )
+    or
+    exists(DataFlow::Node pre |
+      pre = pred.(DataFlow::PostUpdateNode).getPreUpdateNode() and
+      pre.asExpr() = v.getAReference() and
+      write = pre.asInstruction()
+    )
+  )
+}
+
 /**
  * Holds if the captured variable `v` holds the value of `write` right after `node`. If `entered` is
  * true, `node` is in a closure that began to run with that value, so its end leads nowhere new.
@@ -301,7 +436,13 @@ private predicate replaces(ControlFlow::Node node, SsaSourceVariable v) {
 private predicate holdsAfter(
   IR::Instruction write, SsaSourceVariable v, ControlFlow::Node node, boolean entered
 ) {
-  v.isCaptured() and write.writes(v, _) and node = write and entered = false
+  (
+    updatesCaptured(_, v, write)
+    or
+    v.isCaptured() and writesCurrentUrl(_, v, write)
+  ) and
+  node = write and
+  entered = false
   or
   exists(ControlFlow::Node previous |
     holdsAfter(write, v, previous, entered) and keeps(previous, v, node) and not replaces(node, v)
@@ -349,13 +490,11 @@ private predicate leaves(IR::Instruction write, SsaSourceVariable v, FuncLit f, 
 /** Holds if the value that `pred` writes to a captured variable can be read at `succ`. */
 predicate captureStep(DataFlow::Node pred, DataFlow::Node succ) {
   exists(
-    SsaExplicitWrite write, SsaUncertainWrite read, SsaSourceVariable v, BasicBlock block, int i
+    IR::Instruction write, SsaUncertainWrite read, SsaSourceVariable v, BasicBlock block, int i
   |
-    v = write.getSourceVariable() and
+    updatesCaptured(pred, v, write) and
     read.definesAt(v, block, i) and
-    holdsAfter(write.getDefinition(), v, block.getNode(i), _) and
-    // Why: the definition, because a captured parameter has no right-hand side
-    pred = DataFlow::ssaNode(write)
+    holdsAfter(write, v, block.getNode(i), _)
   |
     DataFlow::localFlowStep(DataFlow::ssaNode(read), succ) or
     nonNilStep(DataFlow::ssaNode(read), succ)

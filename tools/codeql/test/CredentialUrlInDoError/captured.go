@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 )
 
 // closeRedacted joins a close error to a named result that never held the Do error.
@@ -212,6 +213,24 @@ func (c *keyClient) replacedBeforeDefer(ctx context.Context) {
 	req := c.request(ctx)
 	defer func() { _, err := c.http.Do(req); log.Print(err) }()
 	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, c.base, http.NoBody)
+}
+
+// urlReplacedBeforeDefer replaces the URL before the deferred closure sends it.
+func (c *keyClient) urlReplacedBeforeDefer(ctx context.Context) {
+	u, _ := url.Parse(c.base + "?key=" + c.apiKey)
+	defer func() {
+		_, err := c.http.Do((&http.Request{Method: http.MethodGet, URL: u}).WithContext(ctx))
+		log.Print(err)
+	}()
+	u, _ = url.Parse(c.base)
+}
+
+// bytesReplacedBeforeDefer replaces the error text before the deferred closure logs it.
+func (c *keyClient) bytesReplacedBeforeDefer(ctx context.Context) {
+	_, err := c.http.Do(c.request(ctx))
+	text := []byte(err.Error())
+	defer func() { log.Print(text) }()
+	text = []byte("failed")
 }
 
 // deferOrder cleans the error between two deferred logs; the last one deferred runs first.

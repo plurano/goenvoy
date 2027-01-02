@@ -76,7 +76,6 @@ func (c *keyClient) urlParts() error {
 	u := &url.URL{Host: c.apiKey}
 	u.Opaque = c.apiKey
 	u.Path = c.apiKey
-	u.RawPath = c.apiKey
 	_, err := c.http.Do(&http.Request{URL: u})
 	return err // $ Alert
 }

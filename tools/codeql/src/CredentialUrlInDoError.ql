@@ -68,9 +68,10 @@ module CredentialConfig implements DataFlow::StateConfigSig {
       exists(DataFlow::CallNode call | node = call.getASyntacticArgument() |
         call.getTarget().getPackage().getPath() = ["log", "log/slog"]
         or
-        // Why: a function value, such as a logger hook
+        // Why: one with a result is taken for a redactor or a check, so a pass-through is missed
         exists(Expr callee | callee = call.getCall().getCalleeExpr() |
-          [callee, callee.(SelectorExpr).getSelector()].(Ident).refersTo(any(Variable v))
+          [callee, callee.(SelectorExpr).getSelector()].(Ident).refersTo(any(Variable v)) and
+          callee.getType().getUnderlyingType().(SignatureType).getNumResult() = 0
         )
       )
     )
@@ -79,8 +80,8 @@ module CredentialConfig implements DataFlow::StateConfigSig {
   predicate isBarrier(DataFlow::Node node) {
     holdsNoText(node)
     or
-    // Why: `captureStep` replaces the unordered flow through a captured variable
-    node = DataFlow::ssaNode(any(SsaUncertainWrite u))
+    // Why: `captureStep` orders this flow but drops contents, so containers keep the library's
+    node = DataFlow::ssaNode(any(SsaUncertainWrite u)) and not isContainer(node)
     or
     isRedactor(node.(DataFlow::CallNode).getTarget())
     or
@@ -88,7 +89,10 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     exists(Function f | isRedactor(f) | node = DataFlow::parameterNode(f.getParameter(_)))
     or
     // Why: `nonNilStep` leads past the test to the uses that a non-nil value reaches
-    isNilTest(node)
+    isNilTest(node) and
+    not isContainer(node) and
+    // Why: `nonNilStep` drops the fields of a URL, and one of them holds the credential
+    not node.getType().(PointerType).getBaseType().hasQualifiedName("net/url", "URL")
     or
     // Why: the cause inside the *url.Error of Do holds no URL
     node.(DataFlow::FieldReadNode).getField().hasQualifiedName("net/url", "Error", ["Err", "Op"])
@@ -98,6 +102,40 @@ module CredentialConfig implements DataFlow::StateConfigSig {
       unwrap.getTarget().hasQualifiedName("errors", "Unwrap") and
       sendsRequest(send, _) and
       DataFlow::localFlow(send.getResult(1), unwrap.getArgument(0))
+    )
+  }
+
+  predicate allowImplicitRead(DataFlow::Node node, DataFlow::ContentSet c) {
+    (
+      isSink(node, _)
+      or
+      writesRequestUrl(node, _)
+      or
+      // Why: the operands of fmt.Errorf arrive as one slice, each operand is read as well
+      exists(DataFlow::ArgumentNode arg | node = arg.getACorrespondingSyntacticArgument())
+      or
+      // Why: these steps drop contents, and an interface has no sibling fields
+      (captureStep(node, _) or nonNilStep(node, _)) and
+      node.getType().getUnderlyingType() instanceof InterfaceType
+      or
+      // Why: a captured URL loses its fields, but one compared with nil keeps them
+      captureStep(node, _) and
+      node.getType().(PointerType).getBaseType().hasQualifiedName("net/url", "URL")
+    ) and
+    (
+      c.asOneContent() instanceof DataFlow::ArrayContent
+      or
+      // Why: `writesUserName` follows the user name, the error hides the password
+      exists(Field f | f = c.asOneContent().(DataFlow::FieldContent).getField() |
+        not f.hasQualifiedName("net/url", "URL", "User")
+      )
+      or
+      c.asOneContent() instanceof DataFlow::MapValueContent
+      or
+      c.asOneContent() instanceof DataFlow::PointerContent
+      or
+      // Why: a logged channel prints an address
+      isReturned(node) and c.asOneContent() instanceof DataFlow::CollectionContent
     )
   }
 
@@ -129,14 +167,6 @@ module CredentialConfig implements DataFlow::StateConfigSig {
     succState = TError() and
     (
       TaintTracking::localTaintStep(pred, succ)
-      or
-      // Why: the literal that holds the error is returned in its place
-      exists(StructLit literal |
-        pred.asExpr() = literal.getAnElement().stripParens() or
-        pred.asExpr() = literal.getAnElement().(KeyValueExpr).getValue()
-      |
-        succ.asExpr() = literal
-      )
       or
       exists(DataFlow::MethodCallNode call |
         call.getCalleeName() = "Error" and pred = call.getReceiver() and succ = call.getResult()
